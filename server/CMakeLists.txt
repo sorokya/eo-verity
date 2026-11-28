@@ -28,6 +28,7 @@ verity_semantics(verity_game)
 add_library(verity_vcl STATIC
     vcl/DBTables.cpp
     vcl/PortPassword.cpp
+    vcl/PortSql.cpp
     vcl/PortResume.cpp
     vcl/ScktComp.cpp
     vcl/VclRuntime.cpp

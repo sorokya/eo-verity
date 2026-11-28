@@ -10,7 +10,10 @@ Steps, in order; the first failure stops the run with exit code 1:
      Windows; linux-clang, linux-gcc on Linux; each in Debug and as its -release (RelWithDebInfo) preset.
      --sanitizers adds the clang asan and ubsan presets. --quick: the primary compiler only, Debug and release.
   4. --tidy: clang-tidy over new code with the primary preset's compile_commands.json.
-  5. --root (a server folder: config/, maps/, pub/ ...): the packet tests (server/tools/packet_tests.py) against the
+  5. --root (a server folder: config/, maps/, pub/ ...): the passwords on a live server (server/tools/account_flow.py:
+     the legacy recording on a database made by verity-dbtool init, and a legacy account upgraded to argon2id at its
+     login), verity-dbtool's export and import round trip (server/tools/dbtool_flow.py), client text in the server's SQL (server/tools/sql_flow.py), a folder without logs/ (server/tools/folder_flow.py); the packet tests
+     (server/tools/packet_tests.py) against the
      primary preset's server; trace-confirmed files read the oracle captures in --oracle (default: oracle-out next to
      the repository); then the seamless reconnect on a live server (server/tools/resume_flow.py), and the steps and
      swings beside npcs (server/tools/walk_flow.py).
@@ -192,6 +195,22 @@ def main() -> int:
         if primary not in presets:
             run(["cmake", "--preset", primary], env)
             run(["cmake", "--build", "--preset", primary, "-j", "4"], env)
+        print("== password flow", flush=True)
+        for mode in (["--mode", "legacy", "--golden", str(REPO / "tests/server/golden/account_flow_legacy.json")],
+                     ["--mode", "upgrade"]):
+            run([sys.executable, "-I", str(REPO / "server/tools/account_flow.py"), "--exe",
+                 str(build / f"verity-server{exe}"), "--dbtool", str(build / f"verity-dbtool{exe}"), "--root",
+                 args.root, *mode], env)
+        print("== dbtool round trip", flush=True)
+        run([sys.executable, "-I", str(REPO / "server/tools/dbtool_flow.py"), "--exe", str(build / f"verity-server{exe}"),
+             "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root], env)
+        print("== sql flow", flush=True)
+        run([sys.executable, "-I", str(REPO / "server/tools/sql_flow.py"), "--exe", str(build / f"verity-server{exe}"),
+             "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root], env)
+        print("== folder flow", flush=True)
+        run([sys.executable, "-I", str(REPO / "server/tools/folder_flow.py"), "--exe",
+             str(build / f"verity-server{exe}"), "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root],
+            env)
         run([sys.executable, "-I", str(REPO / "server/tools/packet_tests.py"), "--exe",
              str(build / f"verity-server{exe}"), "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root,
              "--oracle", args.oracle], env)

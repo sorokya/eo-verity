@@ -206,6 +206,18 @@ def has(packets: list[tuple[int, int, bytes]], family: int, *actions: int) -> li
     return [data for f, a, data in packets if f == family and a in actions]
 
 
+def npc_moves(packets: list[tuple[int, int, bytes]], index: int) -> list[tuple[int, int]]:
+    """The tiles npc `index` stepped to in these packets: NPC SET's moves, before its first break, 4 bytes each (the
+    index, x, y, the direction), sent to every player in range of a moved npc (Npccontrol.cpp Tick, pos_buffer)."""
+    tiles = []
+    for data in has(packets, OP_NPC, AC_SET):
+        moves = data.split(bytes([eo.BREAK]))[0]
+        for at in range(0, len(moves) - 3, 4):
+            if eo.dec_number(moves[at:at + 1]) == index:
+                tiles.append((eo.dec_number(moves[at + 1:at + 2]), eo.dec_number(moves[at + 2:at + 3])))
+    return tiles
+
+
 def start(a, db_name: str, env: dict[str, str]) -> Server:
     tcp = free_port(set())
     ws = free_port({tcp})
@@ -248,11 +260,10 @@ def session(a, label: str, env: dict[str, str], columns: dict[str, int]) -> tupl
         character = new_character(s, name)
         # The login reads the account's characters, so the new place is written between two logins.
         s.close()
-        time.sleep(1)
         place(db, character, columns)
         s = eo.Session.websocket("127.0.0.1", server.ws)
         s.init()
-        if login(s, account, b"secret1") != eo.LOGIN_OK:
+        if login(s, account, b"secret1", until_gone=True) != eo.LOGIN_OK:
             raise SystemExit(f"second login {account!r} failed")
         enter(s, character)
     except BaseException:
@@ -318,10 +329,15 @@ def first_swing(a) -> None:
             direction, index = near
             answers = c.swing(direction)
             answered = has(answers, OP_NPC, eo.AC_RESULT, AC_CONFIRM, AC_HIT)
-            if not answered and c.view().npcs.get(index, (0, -1, -1))[1:] != view.npcs[index][1:]:
-                continue  # the snake stepped away before the swing reached it
+            # A swing at an empty tile gets no answer (Attack_Execute finds no npc there) [code]. The snake wanders on
+            # its own clock, and the swing goes out ACTION_GAP_S after the view: it may step off before the swing
+            # reaches the server and back before the next view. Every step it takes in range is an NPC SET [code], so
+            # a snake that moved since the view is a new try, and one that did not must be hit.
+            moved = npc_moves(answers, index)
+            if not answered and (moved or c.view().npcs.get(index, (0, -1, -1))[1:] != view.npcs[index][1:]):
+                continue
             check(bool(answered), f"the first swing at snake {index} beside the player is answered "
-                  f"({len(answered)} answer(s))")
+                  f"({len(answered)} answer(s); its steps meanwhile: {moved})")
             return
         check(False, f"no swing at a snake beside the player in {DEADLINE_S} s")
     except BaseException:

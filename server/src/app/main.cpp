@@ -50,6 +50,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace asio = boost::asio;
@@ -158,6 +159,14 @@ int main(int argc, char** argv)
             }
         }
         fs::current_path(options.root); // the units open "./config/...", ".\logs\..." relative to their folder
+        // The units write logs/ (boot.log first) and never make it: a folder without it faulted on that first write,
+        // with no message. A fresh server folder has none, so it is made here.
+        std::error_code made;
+        fs::create_directories("logs", made);
+        if (made || !fs::is_directory("logs")) {
+            throw std::runtime_error("cannot make the logs folder " + fs::absolute("logs").string() + ": " +
+                                     (made ? made.message() : "a file of that name is in the way"));
+        }
         const fs::path config = options.config.empty() ? fs::path("config/verity.ini") : options.config;
         settings = verity::app::LoadSettings(config.string());
         for (const int p : options.forbiddenPorts) {

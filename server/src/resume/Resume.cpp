@@ -166,8 +166,7 @@ void Service::start()
     if (!db_->isOpen()) {
         db_->open();
     }
-    db_->exec("CREATE TABLE IF NOT EXISTS endl_resume_tokens (token_hash VARCHAR(64) NOT NULL PRIMARY KEY, "
-              "ident_account INT NOT NULL, ident_character INT NOT NULL, issued BIGINT NOT NULL, expires BIGINT)");
+    db_->exec(kTokensSchema);
     const std::int64_t now = now_();
     if (!settings_.enabled) {
         db_->exec("DELETE FROM endl_resume_tokens");

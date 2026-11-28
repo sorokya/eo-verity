@@ -35,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
-from account_flow import create, settle  # noqa: E402
+from account_flow import create  # noqa: E402
 from smoke_listeners import Server, free_port  # noqa: E402
 
 OP_CHARACTER = 3
@@ -87,25 +87,21 @@ def connect(ws: int, hello: bool = True) -> eo.Session:
     return s
 
 
-def login(s: eo.Session, name: bytes, password: bytes, retry_busy: bool = False) -> int:
-    for _ in range(20):
-        settle()
-        s.send(eo.OP_LOGIN, eo.AC_REQUEST, eo.fields(name, password))
-        code = eo.dec_number(s.expect(eo.OP_LOGIN, eo.AC_RESULT)[:2])
-        if code != LOGIN_BUSY or not retry_busy:
-            return code
-        time.sleep(1)
-    return LOGIN_BUSY
+def login(s: eo.Session, name: bytes, password: bytes, retry_busy: bool = False,
+          until_gone: bool = False) -> int:
+    """`retry_busy`: asked again while the server answers Busy (its login queue is over its threshold); `until_gone`:
+    while it answers LoggedIn, as it does until it has removed the account's last connection."""
+    again = ((eo.enc_number(LOGIN_BUSY, 2),) if retry_busy else ()) + \
+        ((eo.enc_number(LOGIN_LOGGED_IN, 2),) if until_gone else ())
+    return eo.dec_number(s.request(eo.OP_LOGIN, eo.AC_REQUEST, eo.fields(name, password), again_on=again)[:2])
 
 
 def new_character(s: eo.Session, name: bytes) -> int:
-    settle()
     s.send(OP_CHARACTER, eo.AC_REQUEST, b"NEW")
     session = eo.dec_number(s.expect(OP_CHARACTER, eo.AC_RESULT)[:2])
-    time.sleep(4)  # the create cooldown, as account_flow
-    s.send(OP_CHARACTER, AC_NEW, eo.enc_number(session, 2) + bytes([1, 254, 2, 254, 1, 254, 1, 254, 255]) + name +
-           bytes([255]))
-    data = s.expect(OP_CHARACTER, eo.AC_RESULT)
+    # The same create cooldown as an account's (account_flow.create): sent again until it is answered.
+    form = eo.enc_number(session, 2) + bytes([1, 254, 2, 254, 1, 254, 1, 254, 255]) + name + bytes([255])
+    data = s.request(OP_CHARACTER, AC_NEW, form, reply=(OP_CHARACTER, eo.AC_RESULT))
     at = data.index(name + bytes([255])) + len(name) + 1
     return eo.dec_number(data[at:at + 4])
 
@@ -115,7 +111,6 @@ AC_NEW = eo.AC_NEW
 
 def enter(s: eo.Session, character: int) -> str:
     """WELCOME REQUEST then WELCOME MSG; returns the resume line's content fields from the select reply."""
-    settle()
     s.send(OP_PLAY, eo.AC_REQUEST, eo.enc_number(character, 4))
     data = s.expect(OP_PLAY, eo.AC_RESULT)
     if eo.dec_number(data[:2]) != 1:
@@ -127,7 +122,6 @@ def enter(s: eo.Session, character: int) -> str:
     content = (f" item={pubs[0]},{pubs[1]},{pubs[2]} npc={pubs[3]},{pubs[4]},{pubs[5]}"
                f" spell={pubs[6]},{pubs[7]},{pubs[8]} class={pubs[9]},{pubs[10]},{pubs[11]}"
                f" map={fields[0]},{fields[1]},{fields[2]},{fields[3]}")
-    settle()
     s.send(OP_PLAY, AC_MSG, eo.enc_number(welcome, 3) + eo.enc_number(character, 4))
     data = s.expect(OP_PLAY, eo.AC_RESULT)
     if eo.dec_number(data[:2]) != 2:

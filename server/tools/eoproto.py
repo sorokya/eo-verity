@@ -34,6 +34,12 @@ AC_REQUEST = 1
 AC_RESULT = 3
 AC_UPDATE = 5
 AC_NEW = 6
+AC_SET = 8
+AC_SYN1 = 240
+
+# Request: how long a request waits for its reply before it is sent again, and for how long in all.
+RESEND_S = 3.0
+REQUEST_S = 60.0
 
 LOGIN_WRONG_USER = 1
 LOGIN_WRONG_PASSWORD = 2
@@ -124,6 +130,11 @@ class Session:
         self.buffer = b""
         self.count = 0
         self.seq_start = 0
+        # Off: pings are only returned, as the packet tests' exact streams expect. On: answered as a client does,
+        # for a session longer than the 40 s or so the server keeps a player who does not answer (recv).
+        self.answer_pings = False
+        # The reply a request got after it was sent again (request): a copy of it that comes later is dropped.
+        self.stale: tuple[int, int, bytes] | None = None
         self.server_multiple = 0
         self.client_multiple = 0
         self.player_id = 0
@@ -277,15 +288,57 @@ class Session:
 
     def recv(self, timeout: float = 10) -> tuple[int, int, bytes]:
         plain = deinterleave(self.server_multiple, flip(self._packet(timeout)))
+        if self.answer_pings and (plain[1], plain[0]) == (OP_SECURITY, AC_SET) and len(plain) >= 5:
+            # The ping (Packets.cpp Connection_Ping, every 20 s): its value, sent as value + offset and the offset,
+            # starts the sequence from now on, and the answer (OP_SECURITY AC_SYN1) clears ping_timeout, which
+            # removes a player who missed two pings. The packet is still returned.
+            self.seq_start = dec_number(plain[2:4]) - dec_number(plain[4:5])
+            self.send(OP_SECURITY, AC_SYN1, b"k")
         return plain[0], plain[1], plain[2:]
 
     def expect(self, family: int, action: int, timeout: float = 10) -> bytes:
-        """The data of the next packet of this family and action (others are skipped)."""
+        """The data of the next packet of this family and action (others are skipped, and so is one late copy of the
+        reply a request got after it was sent again)."""
         end = time.time() + timeout
         while True:
             a, f, data = self.recv(max(0.1, end - time.time()))
+            if self.stale == (f, a, data):
+                self.stale = None
+                continue
             if (f, a) == (family, action):
                 return data
+
+    def request(self, family: int, action: int, data: bytes, reply: tuple[int, int] | None = None,
+                again_on: tuple[bytes, ...] = (), every: float = RESEND_S, timeout: float = REQUEST_S) -> bytes:
+        """Sends a request and returns its reply (`reply`: family and action, by default the family's RESULT).
+
+        The original answers some requests only when it is ready for them and drops the others without a word: a
+        create inside the create cooldown (it counts down once a game second, which runs long on a starved server),
+        and a query the database queue drops (the same kind from the same player as the one it last ran, until its
+        thread has slept 25 ms after it). A request with no reply within `every` seconds is sent again, as a player
+        presses the button again. A reply whose data starts with one of `again_on` (a "not yet", such as LoggedIn
+        while the server still removes the account's last connection) is also asked again after `every` seconds.
+        Each is a request the original ignores or refuses with no change, so asking again is what a player does; a
+        late copy of a reply to a request sent twice is dropped (expect). TimeoutError after `timeout` seconds."""
+        family_out, action_out = reply or (family, AC_RESULT)
+        end = time.time() + timeout
+        sent_again = False
+        while True:
+            self.send(family, action, data)
+            wait_end = min(end, time.time() + every)
+            try:
+                answer = self.expect(family_out, action_out, max(0.1, wait_end - time.time()))
+            except TimeoutError:
+                if time.time() >= end:
+                    raise
+                sent_again = True
+                continue
+            if any(answer.startswith(prefix) for prefix in again_on) and time.time() + every < end:
+                time.sleep(every)
+                continue
+            if sent_again:
+                self.stale = (family_out, action_out, answer)
+            return answer
 
     def close(self) -> None:
         self.sock.close()

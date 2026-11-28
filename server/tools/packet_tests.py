@@ -11,14 +11,22 @@ Each test is a data file in tests/server/packets/ (all of them when none is name
       "steps": [
         {"connect": "a"},                            # a WebSocket from a fresh forwarded address and hardware id;
                                                      # "version": [0, 0, 27], "init_reply": template (default ff ff 02 ..)
-        {"account": ["fuzzaa", "secret1"], "on": "a"},  # made through the protocol (with its 4 s cooldown)
+        {"account": ["fuzzaa", "secret1"], "on": "a"},  # made through the protocol (account_flow.create)
         {"send": "a", "packet": [2, 1, "'name'"]},   # family, action, data template
         {"expect": "a", "packet": [2, 3, "<id:2> 'OK'"]},
+        {"expect": "a", "packet": [2, 3, "04 fe 'GO'"], "again": true},  # the send before it is a request: sent
+                                                     # again until it is answered (eoproto Session.request); "again":
+                                                     # ["05 fe"] also asks again on a reply that starts so
         {"silence": "a", "seconds": 1},              # nothing arrives
         {"closed": "a"},                             # the server closes the connection
-        {"sleep": 0.3}
+        {"sleep": 0.3}                               # a fixed wait: for what no reply shows (none of the tests)
       ]
     }
+
+A request the original answers only when it is ready (a create inside its cooldown, a query the database queue drops)
+gets no reply at all, so a fixed wait before it would hold on an idle server and fail on a starved one. Its expect
+carries "again" instead: the request is sent, and sent again while it gets no reply, as a player presses the button
+again, for at most "timeout" seconds (default 60).
 
 Data templates are space-separated tokens: hex bytes (`01 ff`), `'text'`, `${var:N}` (a captured value as an
 N-byte EO number), `..` (in an expectation: any remaining bytes), `??` (any one byte) and `<var:N>` (in an
@@ -49,7 +57,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
-from account_flow import create  # noqa: E402
 from smoke_listeners import FORBIDDEN, Server, free_port  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -187,6 +194,12 @@ def check(template: str, data: bytes, values: dict[str, int], trace: Trace | Non
     match(trace_template(template, traced), data, values)
 
 
+def following_again(steps: list[dict], step: dict) -> bool:
+    """The step after this send is an expect with "again": the send is made there, as a request."""
+    at = next(i for i, s in enumerate(steps) if s is step)
+    return at + 1 < len(steps) and "expect" in steps[at + 1] and bool(steps[at + 1].get("again"))
+
+
 def run_test(a, path: Path) -> str:
     test = json.loads(path.read_text(encoding="utf-8"))
     provenance = test.get("provenance", "derived")
@@ -211,6 +224,7 @@ def run_test(a, path: Path) -> str:
     sessions: dict[str, eo.Session] = {}
     values: dict[str, int] = {}
     trace_values: dict[str, int] = {}  # what the trace captured: its own session ids
+    request: tuple[int, int, bytes] = (0, 0, b"")  # a send an "again" expect makes (following_again)
     try:
         if not server.wait_for("listening:"):
             raise Mismatch("server did not start")
@@ -225,17 +239,32 @@ def run_test(a, path: Path) -> str:
                 if reply[2] == 2:
                     s.accept(reply)
             elif "account" in step:
-                name, password = step["account"]
+                name, password = (text.encode() for text in step["account"])
                 s = sessions[step["on"]]
-                result = create(s, name.encode(), password.encode())
-                if result.get("create", {}).get("code") != eo.ACCOUNT_CREATED:
-                    raise Mismatch(f"account {name}: {result}")
+                checked = s.request(eo.OP_ACCOUNT, eo.AC_REQUEST, name)
+                if checked.endswith(b"NO"):
+                    raise Mismatch(f"account {name!r}: the name check says {checked.hex(' ')}")
+                form = (eo.enc_number(eo.dec_number(checked[:2]), 2) + bytes([eo.BREAK]) +
+                        eo.fields(name, password, b"Real Name", b"Location", b"mail@example.com", b"serialc",
+                                  b"serialh"))
+                created = s.request(eo.OP_ACCOUNT, eo.AC_NEW, form, reply=(eo.OP_ACCOUNT, eo.AC_RESULT))
+                if eo.dec_number(created[:2]) != eo.ACCOUNT_CREATED:
+                    raise Mismatch(f"account {name!r}: the create says {created.hex(' ')}")
             elif "send" in step:
                 family, action, template = step["packet"]
-                sessions[step["send"]].send(family, action, build(template, values))
+                request = (family, action, build(template, values))
+                if not following_again(test["steps"], step):
+                    sessions[step["send"]].send(*request)
             elif "expect" in step:
                 family, action, template = step["packet"]
-                data = sessions[step["expect"]].expect(family, action, step.get("timeout", 10))
+                s = sessions[step["expect"]]
+                if step.get("again"):
+                    again_on = tuple(build(prefix, values) for prefix in step["again"]) \
+                        if isinstance(step["again"], list) else ()
+                    data = s.request(*request, reply=(family, action), again_on=again_on,
+                                     timeout=step.get("timeout", eo.REQUEST_S))
+                else:
+                    data = s.expect(family, action, step.get("timeout", 10))
                 check(template, data, values, trace, (family, action), trace_values, step.get("mask", []))
             elif "silence" in step:
                 try:

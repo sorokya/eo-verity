@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -274,6 +276,17 @@ def main() -> int:
 
     # Bad settings: the server stops before listening, with the documented message and exit code.
     port = free_port(taken)
+    # argon2id on a database without the password_hash column: a copy of the folder's without it (verity-dbtool init
+    # makes a new database with the column)
+    no_column = a.root / "data" / "smoke_no_password_hash.sqlite"
+    shutil.copyfile(a.root / "data" / "endless_db.sqlite", no_column)
+    con = sqlite3.connect(str(no_column))
+    try:
+        if "password_hash" in [row[1] for row in con.execute("PRAGMA table_info(endl_accounts)")]:
+            con.execute("ALTER TABLE endl_accounts DROP COLUMN password_hash")
+            con.commit()
+    finally:
+        con.close()
     cases = [
         ("both listeners off", {"VERITY_NETWORK_TCP_ENABLED": "off", "VERITY_NETWORK_WS_ENABLED": "off"}, 2,
          "nothing to listen on"),
@@ -286,7 +299,8 @@ def main() -> int:
         ("no database", {"VERITY_DATABASE_SQLITE_PATH": "data/missing.sqlite"}, 2, "does not exist"),
         ("bad argon2id parameter", {"VERITY_SECURITY_MEMORY_KIB": "1024"}, 2,
          "[security] memory_kib must be from 8192 to 1048576, got 1024"),
-        ("argon2id without the column", {"VERITY_SECURITY_PASSWORD_HASH": "argon2id"}, 2,
+        ("argon2id without the column", {"VERITY_SECURITY_PASSWORD_HASH": "argon2id",
+                                         "VERITY_DATABASE_SQLITE_PATH": f"data/{no_column.name}"}, 2,
          "needs the password_hash column; add it with: verity-dbtool upgrade-schema"),
     ]
     for name, extra, want_code, want_text in cases:
@@ -296,6 +310,7 @@ def main() -> int:
         code, err = Server(a.exe, a.root, env).finish()
         check(f"bad settings, {name}: exit {want_code} with message", code == want_code and want_text in err,
               f"exit {code}: {err.strip()}")
+    no_column.unlink(missing_ok=True)
 
     # A port already taken by another listener: the server says so and stops (as the original's Terminate did).
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:

@@ -33,41 +33,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
 from smoke_listeners import FORBIDDEN, Server, free_port  # noqa: E402
 
+LOGIN_LOGGED_IN = 5  # LoginReply_LoggedIn
+
 
 def reply_code(data: bytes) -> dict:
     return {"code": eo.dec_number(data[:2]), "tail": data[-2:].decode("latin-1")}
 
 
 def create(s: eo.Session, name: bytes, password: bytes) -> dict:
-    s.send(eo.OP_ACCOUNT, eo.AC_REQUEST, name)
-    check = s.expect(eo.OP_ACCOUNT, eo.AC_RESULT)
+    check = s.request(eo.OP_ACCOUNT, eo.AC_REQUEST, name)
     if check.endswith(b"NO"):
         return {"check": reply_code(check)}
     session_id = eo.dec_number(check[:2])
-    time.sleep(4)  # account_create_cooldown: 6 at the request, must be down to 4 (one a second, tick aligned)
-    s.send(eo.OP_ACCOUNT, eo.AC_NEW,
-           eo.enc_number(session_id, 2) + bytes([eo.BREAK]) +
-           eo.fields(name, password, b"Real Name", b"Location", b"mail@example.com", b"serialc", b"serialh"))
-    return {"check": {"tail": "OK"}, "create": reply_code(s.expect(eo.OP_ACCOUNT, eo.AC_RESULT))}
+    form = (eo.enc_number(session_id, 2) + bytes([eo.BREAK]) +
+            eo.fields(name, password, b"Real Name", b"Location", b"mail@example.com", b"serialc", b"serialh"))
+    # account_create_cooldown is 6 after the request and must be down to 4 when the create's query returns, or the
+    # original drops the create without a word (Packets.cpp, DbQueryType_AccountCreate); it counts down once a game
+    # second, which runs long on a starved server. The request is sent again until it is answered, as a player
+    # presses Create again (eoproto Session.request); its own result sets the cooldown back to 6, so a copy is dropped.
+    return {"check": {"tail": "OK"},
+            "create": reply_code(s.request(eo.OP_ACCOUNT, eo.AC_NEW, form, reply=(eo.OP_ACCOUNT, eo.AC_RESULT)))}
 
 
 def settle() -> None:
     # The database queue drops a query of the same type from the same player until 25 ms after the last one ended
-    # (mySQLbuffer::EnqueueTask, MySQLthread's Sleep(25)): a request right after a reply would get no answer.
+    # (mySQLbuffer::EnqueueTask, MySQLthread's Sleep(25)). The tools that replay packets as they were captured
+    # (fuzz_packets, oracle_replay) space them so; the flows send requests instead (eoproto Session.request).
     time.sleep(0.3)
 
 
-def login(s: eo.Session, name: bytes, password: bytes) -> dict:
-    settle()
-    s.send(eo.OP_LOGIN, eo.AC_REQUEST, eo.fields(name, password))
-    data = s.expect(eo.OP_LOGIN, eo.AC_RESULT)
+def login(s: eo.Session, name: bytes, password: bytes, until_gone: bool = False) -> dict:
+    """`until_gone`: asked again while the server says LoggedIn, as it does until it has removed the account's last
+    connection."""
+    again = (eo.enc_number(LOGIN_LOGGED_IN, 2),) if until_gone else ()
+    data = s.request(eo.OP_LOGIN, eo.AC_REQUEST, eo.fields(name, password), again_on=again)
     return {"code": eo.dec_number(data[:2])}
 
 
 def change(s: eo.Session, name: bytes, old: bytes, new: bytes) -> dict:
-    settle()
-    s.send(eo.OP_ACCOUNT, eo.AC_UPDATE, eo.fields(name, old, new))
-    return reply_code(s.expect(eo.OP_ACCOUNT, eo.AC_RESULT))
+    return reply_code(s.request(eo.OP_ACCOUNT, eo.AC_UPDATE, eo.fields(name, old, new)))
 
 
 def stored(db: Path, name: str) -> dict:
@@ -143,11 +147,11 @@ def run_upgrade(a) -> dict:
             result["login_wrong"] = login(s, b"tester1", b"wrong12")
             result["login_ok"] = login(s, b"tester1", b"secret12")
             s.close()
-            time.sleep(5.0)  # the first session's player must be gone, or the account counts as taken (a ban)
             result["stored_after_login"] = stored(db, "tester1")
             s = eo.Session.tcp("127.0.0.1", tcp)
             s.init()
-            result["login_wrong_again"] = login(s, b"tester1", b"other99")  # wrong first: a logged-in session
+            # wrong first: a logged-in session; asked again until the first session's player is gone
+            result["login_wrong_again"] = login(s, b"tester1", b"other99", until_gone=True)
             result["login_again"] = login(s, b"tester1", b"secret12")  # takes no second login
             s.close()
         finally:
@@ -188,7 +192,6 @@ def run(a, mode: str) -> dict:
         s = eo.Session.tcp("127.0.0.1", tcp)
         s.init()
         result["create"] = create(s, b"tester1", b"secret12")
-        time.sleep(4)  # a request inside the cooldown gets no answer at all
         result["create_again"] = create(s, b"tester1", b"other")
         s.close()
         time.sleep(1.0)
