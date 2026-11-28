@@ -1,0 +1,532 @@
+"""The release packages: what an operator downloads, one command from a clean tree.
+
+Usage: python -I tools/release.py [--out DIR] [--no-build] [--no-linux] [--verify PACKAGE ...]
+
+Builds, then packs, into out/release/ (or --out):
+  eo-verity-VERSION-server-windows-x64.zip   verity-server.exe, verity-dbtool.exe (preset windows-clang-release)
+  eo-verity-VERSION-server-linux-x64.tar.gz  verity-server, verity-dbtool (server/docker/Dockerfile, stage release-bin)
+  eo-verity-VERSION-web.zip                  the operator release of the page (client/tools/build.py web --operator)
+  eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, soundfont.py,
+                                             startup-assets.json) with the client's faces drawn from freely
+                                             licensed fonts (tools/release/fonts.py), for any OS with Python
+  SHA256SUMS                                 the packages' SHA-256
+Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
+LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time.
+
+VERSION (the repository's VERSION file) is the one source of the version: the CMake projects read it, the server and
+the dbtool print it, the page's verity-version.json carries it. Packing checks each build says the same.
+
+--no-build   packs what is already built (build/windows-clang-release/server, build/client-web-release-operator,
+             out/release-linux-bin, build/client-native-release/verity_fontgen.exe); the fonts are drawn again.
+--no-linux   no Linux package (no Docker on this machine): the Windows server and the web packages only.
+--verify     checks packages already made (the same checks as after packing) and builds nothing.
+
+What may be in a package is an allow-list (PACKAGES): a file that matches none of its patterns, or a pattern a
+required file is missing from, stops the packing. A deny-list (DENIED_*) stops it as well for anything that looks like
+game data, fonts, sound banks, the TDx library, databases, keys or debug files, wherever it is. The one kind of
+font file a package holds is the tools package's .eofont faces, and only the ones this run drew from the free fonts:
+any other .eofont stops the packing too. Each package carries
+MANIFEST.txt, the SHA-256 and the path of every other file in it; verify() unpacks a package and checks all three.
+The archives are reproducible: entries sorted, one timestamp (SOURCE_DATE_EPOCH, else the last commit's time),
+no owner names, fixed permissions, gzip without a name or a time.
+
+Every child process runs at Idle priority with no console window. The builds need what the gates need: VCPKG_ROOT,
+the LLVM toolchain on PATH, Visual Studio (its environment is loaded when missing), emsdk and, for Linux, Docker.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+REPO = Path(__file__).resolve().parents[1]
+IS_WINDOWS = os.name == "nt"
+PROJECT = "eo-verity"
+MANIFEST = "MANIFEST.txt"
+WINDOWS_BUILD = REPO / "build" / "windows-clang-release" / "server"
+WEB_BUILD = REPO / "build" / "client-web-release-operator"
+LINUX_BUILD = REPO / "out" / "release-linux-bin"
+FONTGEN = REPO / "build" / "client-native-release" / "verity_fontgen.exe"
+FREE_FONTS = REPO / "out" / "release-fonts"
+DOCKER_JOBS = "2"
+# The root files copied into every package when they exist (the licence and the notices).
+ROOT_NOTICES = ("LICENSE*", "NOTICE*", "THIRD_PARTY_NOTICES*", "COPYING*")
+
+# Nothing licensed or private ever goes in a package, wherever it sits. Extensions: the 0.0.28 data files (graphics,
+# maps, pub files, quests, sounds, music), fonts, sound banks, databases, certificates and keys, debug files.
+DENIED_SUFFIXES = {
+    ".egf", ".emf", ".eif", ".enf", ".esf", ".ecf", ".edf", ".eqf", ".ems", ".mid", ".midi", ".wav", ".mp3", ".ogg",
+    ".dls", ".sf2", ".sf3", ".ttf", ".otf", ".ttc", ".fon", ".fnt", ".woff", ".woff2", ".bmp",
+    ".sqlite", ".sqlite3", ".db", ".pem", ".key", ".crt", ".p12", ".pfx", ".pdb", ".ilk", ".idb", ".map", ".pw",
+}
+# Folder names the game data and the asset step use, and the TDx library's.
+DENIED_FOLDERS = {"assets", "gfx", "sfx", "mfx", "jbox", "maps", "pub", "quests", "help", "screen", "data", "music",
+                  "egf", "startup", "logs", "tdx"}
+# File names, matched without case: the music bank and anything derived from it, the TDx library, a live server
+# config (it can hold a database password), environment files.
+DENIED_NAMES = ("*gm.dls*", "gm-*", "tdx*", "verity.ini", "server.ini", ".env*", "*.sqlite", "*.sqlite-*",
+                "*.db-*")
+# Text that has no business in a package.
+DENIED_TEXT = (b"PRIVATE KEY-----",)
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str  # after eo-verity-VERSION-
+    archive: str  # "zip" or "tar.gz"
+    allowed: tuple[str, ...]  # fnmatch patterns, relative to the package's top folder
+    required: tuple[str, ...]  # files that must be there
+
+
+COMMON_ALLOWED = (MANIFEST, "QUICKSTART.md", "CHANGELOG.md", "VERSION", "LICENSE*", "NOTICE*",
+                  "THIRD_PARTY_NOTICES*", "COPYING*")
+# The licence and the third-party notices at the repository's root: a package without them is not packed.
+COMMON_REQUIRED = (MANIFEST, "QUICKSTART.md", "CHANGELOG.md", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md")
+SERVER_EXTRAS = ("config/verity.example.ini", "sql/schema.sqlite.sql", "sql/schema.mysql.sql")
+# The Wine face's corresponding source (LGPL 2.1 section 4) and the conversion programs, from tools/release/fonts.py.
+FONT_SOURCE = tuple(f"fonts/source/{name}" for name in (
+    "README.txt", "ms_sans_serif.sfd", "debian-fstype.patch", "genttf.ff", "sfnt2fon.c", "sfnt2fon-Makefile.in",
+    "Wine-LICENSE", "Wine-AUTHORS", "verity-fonts.py", "verity-FontGen.cpp"))
+TOOLS_FILES = ("assets.py", "soundfont.py", "startup-assets.json", "LICENSE-GeneralUser-GS.txt", "fonts/README.txt",
+               "fonts/LICENSE-Wine-fonts.txt", "fonts/LICENSE-Liberation.txt") + FONT_SOURCE
+WEB_SITE = ("site/index.html", "site/verity_client.js", "site/verity_client.wasm", "site/verity-loader.js",
+            "site/verity-build.js", "site/verity-site.json", "site/verity-version.json")
+
+PACKAGES = {
+    "windows": Package("server-windows-x64", "zip",
+                       COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
+                       COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe")),
+    "linux": Package("server-linux-x64", "tar.gz",
+                     COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
+                     COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool")),
+    "web": Package("web", "zip",
+                   COMMON_ALLOWED + WEB_SITE + ("site/verity-*.js", "examples/setup.ini"),
+                   COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",)),
+    "tools": Package("tools", "zip",
+                     COMMON_ALLOWED + TOOLS_FILES + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
+                     COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont")),
+}
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def version() -> str:
+    text = (REPO / "VERSION").read_text(encoding="utf-8").strip()
+    parts = text.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise ReleaseError(f"VERSION is {text!r}, not MAJOR.MINOR.PATCH")
+    return text
+
+
+def package_stem(ver: str, package: Package) -> str:
+    return f"{PROJECT}-{ver}-{package.name}"
+
+
+def package_file(ver: str, package: Package) -> str:
+    return f"{package_stem(ver, package)}.{package.archive}"
+
+
+# --- the checks ---------------------------------------------------------------------------------------------------
+
+def denied_reason(path: str, data: bytes | None = None) -> str | None:
+    """Why `path` (relative, with /) may not be in any package, or None."""
+    pure = PurePosixPath(path)
+    name = pure.name.lower()
+    if pure.suffix.lower() in DENIED_SUFFIXES:
+        return f"its type ({pure.suffix}) is game data, a font, a sound bank, a database, a key or a debug file"
+    for folder in pure.parts[:-1]:
+        if folder.lower() in DENIED_FOLDERS or folder.lower().startswith("tdx"):
+            return f"it is under {folder}/, a game data or library folder"
+    for pattern in DENIED_NAMES:
+        if fnmatch.fnmatchcase(name, pattern):
+            return f"its name matches {pattern}"
+    if data is not None:
+        for text in DENIED_TEXT:
+            if text in data:
+                return f"it contains {text.decode()}"
+    return None
+
+
+def check_files(package: Package, files: dict[str, bytes]) -> list[str]:
+    """Every problem with a package's files (relative path -> bytes): denied, not allowed, required and missing."""
+    problems = []
+    for path in sorted(files):
+        reason = denied_reason(path, files[path])
+        if reason:
+            problems.append(f"{path}: denied: {reason}")
+        elif not any(fnmatch.fnmatchcase(path, pattern) for pattern in package.allowed):
+            problems.append(f"{path}: not on the {package.name} allow-list")
+    for path in package.required:
+        if path not in files:
+            problems.append(f"{path}: required and missing")
+    return problems
+
+
+def manifest_text(files: dict[str, bytes]) -> str:
+    lines = [f"{hashlib.sha256(files[path]).hexdigest()}  {path}" for path in sorted(files) if path != MANIFEST]
+    return "\n".join(lines) + "\n"
+
+
+def check_manifest(files: dict[str, bytes]) -> list[str]:
+    if MANIFEST not in files:
+        return [f"{MANIFEST}: missing"]
+    listed = {}
+    for line in files[MANIFEST].decode("utf-8").splitlines():
+        digest, _, path = line.partition("  ")
+        listed[path] = digest
+    problems = [f"{path}: in the package, not in {MANIFEST}" for path in sorted(set(files) - set(listed) - {MANIFEST})]
+    problems += [f"{path}: in {MANIFEST}, not in the package" for path in sorted(set(listed) - set(files))]
+    for path in sorted(set(listed) & set(files)):
+        if hashlib.sha256(files[path]).hexdigest() != listed[path]:
+            problems.append(f"{path}: its SHA-256 differs from {MANIFEST}")
+    return problems
+
+
+# --- reading and writing the archives -----------------------------------------------------------------------------
+
+def source_date() -> int:
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch:
+        return int(epoch)
+    try:
+        out = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=REPO, capture_output=True, text=True,
+                             check=True, **quiet()).stdout.strip()
+        return int(out)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return 315532800  # 1980-01-01, the earliest time a zip holds
+
+
+def is_executable(path: str) -> bool:
+    return "/" not in path and path in ("verity-server", "verity-dbtool")
+
+
+def write_archive(target: Path, stem: str, kind: str, files: dict[str, bytes], when: int) -> None:
+    """`files` under the folder `stem`, sorted, with one timestamp and fixed permissions."""
+    if kind == "zip":
+        stamp = time.gmtime(max(when, 315532800))[:6]
+        with zipfile.ZipFile(target, "w") as archive:
+            for path in sorted(files):
+                info = zipfile.ZipInfo(f"{stem}/{path}", date_time=stamp)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3  # unix, so the permissions below are read
+                info.external_attr = (0o100644 << 16)
+                archive.writestr(info, files[path], compresslevel=9)
+        return
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        folders = sorted({str(PurePosixPath(stem, path).parent) for path in files} | {stem})
+        for folder in folders:
+            info = tarfile.TarInfo(folder)
+            info.type, info.mode, info.mtime = tarfile.DIRTYPE, 0o755, when
+            archive.addfile(info)
+        for path in sorted(files):
+            info = tarfile.TarInfo(f"{stem}/{path}")
+            info.size, info.mtime = len(files[path]), when
+            info.mode = 0o755 if is_executable(path) else 0o644
+            archive.addfile(info, io.BytesIO(files[path]))
+    with open(target, "wb") as out, gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0,
+                                                  compresslevel=9) as packed:
+        packed.write(raw.getvalue())
+
+
+def read_archive(path: Path, stem: str, scratch: Path) -> dict[str, bytes]:
+    """Unpacks `path` into `scratch` (a new, empty folder) and reads every file back, relative to the top folder.
+    An entry outside the top folder, a link or a device is a problem, not something to follow."""
+    if path.name.endswith(".zip"):
+        with zipfile.ZipFile(path) as archive:
+            for name in archive.namelist():
+                check_entry(name, stem)
+            archive.extractall(scratch)
+    else:
+        with tarfile.open(path, "r:gz") as archive:
+            for member in archive.getmembers():
+                check_entry(member.name, stem)
+                if not (member.isfile() or member.isdir()):
+                    raise ReleaseError(f"{path.name}: {member.name} is not a plain file or folder")
+            archive.extractall(scratch, filter="data")
+    top = scratch / stem
+    files = {}
+    for file in sorted(top.rglob("*")):
+        if file.is_file():
+            files[file.relative_to(top).as_posix()] = file.read_bytes()
+    return files
+
+
+def check_entry(name: str, stem: str) -> None:
+    pure = PurePosixPath(name)
+    if pure.is_absolute() or ".." in pure.parts or pure.parts[0] != stem:
+        raise ReleaseError(f"{name}: outside the package's folder {stem}/")
+
+
+def verify(path: Path, package: Package, ver: str) -> list[str]:
+    """Unpacks a package into a scratch folder and checks its name, its allow-list and deny-list, its manifest, and
+    that its VERSION is `ver`."""
+    expected = package_file(ver, package)
+    if path.name != expected:
+        return [f"{path.name}: expected the name {expected}"]
+    with tempfile.TemporaryDirectory(prefix="verity-release-") as scratch:
+        files = read_archive(path, package_stem(ver, package), Path(scratch))
+    problems = check_files(package, files) + check_manifest(files)
+    if files.get("VERSION", b"").decode("utf-8").strip() != ver:
+        problems.append(f"VERSION: not {ver}")
+    return [f"{path.name}: {problem}" for problem in problems]
+
+
+# --- building --------------------------------------------------------------------------------------------------------
+
+def quiet() -> dict:
+    if IS_WINDOWS:
+        return {"creationflags": getattr(subprocess, "IDLE_PRIORITY_CLASS", 0x40)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {"preexec_fn": lambda: os.nice(19)}  # noqa: PLW1509 - nice before exec is the point
+
+
+def run(cmd: list[str], env: dict | None = None) -> None:
+    print("$ " + " ".join(cmd), flush=True)
+    code = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL, **quiet()).returncode
+    if code:
+        raise ReleaseError(f"failed ({code}): {' '.join(cmd)}")
+
+
+def msvc_environment() -> dict:
+    env = dict(os.environ)
+    if not IS_WINDOWS or "VCINSTALLDIR" in env:
+        return env
+    program_files = Path(env.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
+    vswhere = program_files / "Microsoft Visual Studio/Installer/vswhere.exe"
+    if not vswhere.exists():
+        raise ReleaseError("Visual Studio not found (vswhere.exe missing)")
+    install = subprocess.run([str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
+                             capture_output=True, text=True, check=True, **quiet()).stdout.strip()
+    vcvars = Path(install) / "VC/Auxiliary/Build/vcvars64.bat"
+    dump = subprocess.run(f'cmd /d /c ""{vcvars}" >nul && set"', capture_output=True, text=True, check=True,
+                          **quiet()).stdout
+    for line in dump.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            env[key] = value
+    return env
+
+
+def build_windows() -> None:
+    env = msvc_environment()
+    run(["cmake", "--preset", "windows-clang-release"], env)
+    run(["cmake", "--build", "--preset", "windows-clang-release", "--target", "verity-server", "verity-dbtool"], env)
+
+
+def build_web() -> None:
+    run([sys.executable, "-I", str(REPO / "client" / "tools" / "build.py"), "web", "--config", "Release",
+         "--operator"])
+
+
+def build_fontgen() -> None:
+    run([sys.executable, "-I", str(REPO / "client" / "tools" / "build.py"), "native", "--config", "Release",
+         "--target", "verity_fontgen"])
+
+
+def draw_fonts() -> dict[str, bytes]:
+    """The client's faces from the free fonts (tools/release/fonts.py), drawn afresh into out/release-fonts."""
+    run([sys.executable, "-I", str(REPO / "tools" / "release" / "fonts.py"), str(FREE_FONTS), "--fontgen",
+         str(FONTGEN)])
+    return {f"fonts/{path.relative_to(FREE_FONTS).as_posix()}": path.read_bytes()
+            for path in sorted(FREE_FONTS.rglob("*")) if path.is_file()}
+
+
+def music_licence() -> bytes:
+    """The music bank's licence text at soundfont.py's pinned commit (kept in out/release-cache), so the tools
+    package's asset step needs no download for it."""
+    sys.path.insert(0, str(REPO / "client" / "tools"))
+    import soundfont  # noqa: PLC0415 - the asset step's own module, for its pins
+
+    cached = REPO / "out" / "release-cache" / soundfont.LICENSE_NAME
+    if cached.is_file() and hashlib.sha256(cached.read_bytes()).hexdigest() == soundfont.LICENSE_SHA256:
+        return cached.read_bytes()
+    data = soundfont.fetch(soundfont.LICENSE_URL, soundfont.LICENSE_SHA256)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(data)
+    return data
+
+
+def tools_files(ver: str, fonts: dict[str, bytes]) -> dict[str, bytes]:
+    files = common_files(ver, REPO / "tools" / "release" / "tools" / "QUICKSTART.md")
+    for name in ("assets.py", "soundfont.py", "startup-assets.json"):
+        files[name] = read(REPO / "client" / "tools" / name)
+    files["LICENSE-GeneralUser-GS.txt"] = music_licence()
+    files.update(fonts)
+    return files
+
+
+def check_fonts(files: dict[str, bytes], drawn: dict[str, bytes]) -> list[str]:
+    """Every .eofont in a package must be one this run drew from the free fonts, byte for byte."""
+    return [f"{path}: a font this run did not draw from the free fonts" for path, data in sorted(files.items())
+            if path.endswith(".eofont") and drawn.get(path) != data]
+
+
+def build_linux() -> None:
+    if shutil.which("docker") is None:
+        raise ReleaseError("docker not found: install Docker for the Linux package, or pass --no-linux")
+    if LINUX_BUILD.exists():
+        shutil.rmtree(LINUX_BUILD)
+    run(["docker", "build", "-f", "server/docker/Dockerfile", "--build-arg", f"JOBS={DOCKER_JOBS}", "--target",
+         "release-bin", "--output", f"type=local,dest={LINUX_BUILD}", "."])
+
+
+# --- staging ---------------------------------------------------------------------------------------------------------
+
+def read(path: Path) -> bytes:
+    if not path.is_file():
+        raise ReleaseError(f"{path}: not built (run without --no-build)")
+    return path.read_bytes()
+
+
+def common_files(ver: str, quickstart: Path) -> dict[str, bytes]:
+    files = {"QUICKSTART.md": read(quickstart), "CHANGELOG.md": read(REPO / "CHANGELOG.md"),
+             "VERSION": f"{ver}\n".encode()}
+    for pattern in ROOT_NOTICES:
+        for notice in sorted(REPO.glob(pattern)):
+            if notice.is_file():
+                files[notice.name] = notice.read_bytes()
+    return files
+
+
+def changelog_has(ver: str) -> bool:
+    text = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    return any(line.strip() == f"## {ver}" for line in text.splitlines())
+
+
+def server_files(ver: str, binaries: dict[str, Path]) -> dict[str, bytes]:
+    files = common_files(ver, REPO / "tools" / "release" / "server" / "QUICKSTART.md")
+    files["config/verity.example.ini"] = read(REPO / "server" / "config" / "verity.example.ini")
+    for schema in ("schema.sqlite.sql", "schema.mysql.sql"):
+        files[f"sql/{schema}"] = read(REPO / "server" / "sql" / schema)
+    for name, path in binaries.items():
+        files[name] = read(path)
+    return files
+
+
+def check_windows_version(ver: str) -> None:
+    """The built server and dbtool print VERSION (they read it at configure time)."""
+    for exe in ("verity-server.exe", "verity-dbtool.exe"):
+        out = subprocess.run([str(WINDOWS_BUILD / exe), "--version"], capture_output=True, text=True, timeout=60,
+                             stdin=subprocess.DEVNULL, **quiet()).stdout.strip()
+        if out != f"{exe[:-4]} {ver}":
+            raise ReleaseError(f"{exe} --version printed {out!r}, not {exe[:-4]} {ver}: rebuild it")
+
+
+def check_linux_version(ver: str) -> None:
+    for name in ("verity-server", "verity-dbtool"):
+        if f"{ver}".encode() + b"\0" not in read(LINUX_BUILD / name):
+            raise ReleaseError(f"{name} (Linux) does not carry the version {ver}: rebuild it")
+
+
+def web_files(ver: str) -> dict[str, bytes]:
+    files = common_files(ver, REPO / "tools" / "release" / "web" / "QUICKSTART.md")
+    files["examples/setup.ini"] = read(REPO / "tools" / "release" / "web" / "setup.ini")
+    names = ["index.html", "verity_client.js", "verity_client.wasm", "verity-site.json", "verity-version.json"]
+    names += sorted(path.name for path in WEB_BUILD.glob("verity-*.js"))
+    for name in names:
+        files[f"site/{name}"] = read(WEB_BUILD / name)
+    stamped = json.loads(files["site/verity-version.json"])
+    if stamped.get("version") != ver:
+        raise ReleaseError(f"the page's verity-version.json says {stamped.get('version')!r}, not {ver}: rebuild it")
+    if b"verityTestHooks = false" not in files["site/verity-build.js"]:
+        raise ReleaseError("the page is not the operator release (verity-build.js keeps test hooks)")
+    return files
+
+
+def pack(out: Path, ver: str, key: str, files: dict[str, bytes], when: int,
+         fonts: dict[str, bytes] | None = None) -> Path:
+    """`fonts`: the faces this run drew; any other .eofont stops the packing."""
+    package = PACKAGES[key]
+    files = {path: data for path, data in files.items() if path != MANIFEST}
+    files[MANIFEST] = manifest_text(files).encode()
+    problems = check_files(package, files) + check_fonts(files, fonts or {})
+    if problems:
+        raise ReleaseError(f"{package.name}: refusing to pack:\n  " + "\n  ".join(problems))
+    target = out / package_file(ver, package)
+    write_archive(target, package_stem(ver, package), package.archive, files, when)
+    problems = verify(target, package, ver)
+    if problems:
+        target.unlink()
+        raise ReleaseError("the package failed its own check:\n  " + "\n  ".join(problems))
+    print(f"packed {target.name}: {len(files)} files, {target.stat().st_size} bytes", flush=True)
+    return target
+
+
+def write_sums(out: Path, targets: list[Path]) -> None:
+    lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in sorted(targets)]
+    (out / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def package_for(path: Path, ver: str) -> Package:
+    for package in PACKAGES.values():
+        if path.name == package_file(ver, package):
+            return package
+    raise ReleaseError(f"{path.name}: not a {PROJECT} {ver} package name")
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, default=REPO / "out" / "release")
+    parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--no-linux", action="store_true")
+    parser.add_argument("--verify", nargs="+", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        ver = version()
+        if args.verify:
+            problems = [problem for path in args.verify for problem in verify(path, package_for(path, ver), ver)]
+            for problem in problems:
+                print(problem)
+            print("release: verify FAILED" if problems else f"release: {len(args.verify)} package(s) verified")
+            return 1 if problems else 0
+        if not changelog_has(ver):
+            raise ReleaseError(f"CHANGELOG.md has no '## {ver}' entry")
+        if not args.no_build:
+            build_windows()
+            build_web()
+            build_fontgen()
+            if not args.no_linux:
+                build_linux()
+        check_windows_version(ver)
+        if not args.no_linux:
+            check_linux_version(ver)
+        when = source_date()
+        args.out.mkdir(parents=True, exist_ok=True)
+        for stale in args.out.glob(f"{PROJECT}-*"):
+            stale.unlink()
+        targets = [pack(args.out, ver, "windows", server_files(ver, {
+            "verity-server.exe": WINDOWS_BUILD / "verity-server.exe",
+            "verity-dbtool.exe": WINDOWS_BUILD / "verity-dbtool.exe"}), when)]
+        if not args.no_linux:
+            targets.append(pack(args.out, ver, "linux", server_files(ver, {
+                "verity-server": LINUX_BUILD / "verity-server", "verity-dbtool": LINUX_BUILD / "verity-dbtool"}), when))
+        targets.append(pack(args.out, ver, "web", web_files(ver), when))
+        fonts = draw_fonts()
+        targets.append(pack(args.out, ver, "tools", tools_files(ver, fonts), when, fonts))
+        write_sums(args.out, targets)
+        print(f"release: {ver} in {args.out}" + (" (no Linux package: --no-linux)" if args.no_linux else ""))
+        return 0
+    except ReleaseError as error:
+        print(f"release: FAILED: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,12 @@
+# The build context is the repository root; only what the server build reads goes in.
+**
+!CMakeLists.txt
+!VERSION
+!CMakePresets.json
+!vcpkg.json
+!vcpkg-configuration.json
+!cmake/**
+!compat/**
+!server/**
+!tests/server/**
+server/**/__pycache__
