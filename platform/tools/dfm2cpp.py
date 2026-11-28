@@ -1,4 +1,5 @@
-"""Turns a C++Builder 5 text .dfm into the C++ that builds the same form at run time.
+"""Turns a C++Builder 5 .dfm (text, or the binary form the IDE can also save) into the C++ that builds the same form
+at run time.
 
 The VCL streamed a form's .dfm resource when the form was created: it made each component (owned by the form),
 set its published properties, resolved references between components, and connected the event handlers to the
@@ -42,6 +43,10 @@ FORM_PROPERTIES = {
     "Font.Name": "string",
     "Font.Style": "set:TFontStyles",
     "FormStyle": "enum",
+    # The 0.3 forms (client/game-0.3.29k) keep the window's outer size and its placement instead of the client size.
+    "Width": "int",
+    "Height": "int",
+    "Position": "enum",
 }
 
 # Component properties emitted as assignments. A TDx set property (Flags_, Caps_) holds the lower-case names of
@@ -238,14 +243,137 @@ def generate(root: DfmObject, header: str) -> str:
     return "\n".join(out)
 
 
+# The binary .dfm's value types (Classes.TValueType).
+VA_NULL, VA_LIST, VA_INT8, VA_INT16, VA_INT32, VA_EXTENDED, VA_STRING, VA_IDENT, VA_FALSE, VA_TRUE, VA_BINARY, \
+    VA_SET, VA_LSTRING, VA_NIL, VA_COLLECTION, VA_SINGLE, VA_CURRENCY, VA_DATE, VA_WSTRING, VA_INT64, \
+    VA_UTF8STRING = range(21)
+
+
+def text_string(value: str) -> str:
+    """A string as the text .dfm writes it: printable runs quoted (a quote doubled), other characters as #N."""
+    out = []
+    quoted = False
+    for char in value:
+        if 32 <= ord(char) < 127:
+            if not quoted:
+                out.append("'")
+                quoted = True
+            out.append("''" if char == "'" else char)
+        else:
+            if quoted:
+                out.append("'")
+                quoted = False
+            out.append(f"#{ord(char)}")
+    if quoted:
+        out.append("'")
+    return "".join(out) or "''"
+
+
+def binary_to_text(data: bytes) -> str:
+    """The text .dfm of a binary one (TPF0, with or without its 16-bit resource header), as the IDE's "View as Text"
+    shows it; only the value types a C++Builder 5 form uses."""
+    at = 0
+    if data[:3] == b"\xff\x0a\x00":
+        at = data.index(b"\0", 3) + 1 + 2 + 4  # the resource name, its memory flags and its size
+    if data[at:at + 4] != b"TPF0":
+        raise DfmError("not a binary .dfm (no TPF0 signature)")
+    at += 4
+
+    def byte():
+        nonlocal at
+        at += 1
+        return data[at - 1]
+
+    def short_string():
+        nonlocal at
+        length = byte()
+        at += length
+        return data[at - length:at].decode("latin-1")
+
+    def number(size, signed=True):
+        nonlocal at
+        at += size
+        return int.from_bytes(data[at - size:at], "little", signed=signed)
+
+    def value(indent):
+        kind = byte()
+        if kind in (VA_INT8, VA_INT16, VA_INT32, VA_INT64):
+            return str(number({VA_INT8: 1, VA_INT16: 2, VA_INT32: 4, VA_INT64: 8}[kind]))
+        if kind == VA_STRING:
+            return text_string(short_string())
+        if kind == VA_LSTRING:
+            length = number(4, False)
+            return text_string(data[at:at + length].decode("latin-1")) if not advance(length) else ""
+        if kind == VA_IDENT:
+            return short_string()
+        if kind in (VA_FALSE, VA_TRUE):
+            return "True" if kind == VA_TRUE else "False"
+        if kind == VA_NIL:
+            return "nil"
+        if kind == VA_SET:
+            names = []
+            while True:
+                name = short_string()
+                if not name:
+                    break
+                names.append(name)
+            return f"[{', '.join(names)}]"
+        if kind == VA_BINARY:
+            length = number(4, False)
+            blob = data[at:at + length]
+            advance(length)
+            return "{" + blob.hex().upper() + "}"
+        if kind == VA_LIST:
+            items = []
+            while data[at] != VA_NULL:
+                items.append(value(indent))
+            advance(1)
+            return "(" + " ".join(items) + ")"
+        raise DfmError(f"value type {kind} at byte {at - 1} is not supported")
+
+    def advance(count):
+        nonlocal at
+        at += count
+        return False
+
+    lines = []
+
+    def read_object(indent):
+        nonlocal at
+        if data[at] & 0xF0 == 0xF0:
+            flags = byte()
+            if flags & 2:  # ffChildPos
+                value(indent)
+            if flags != 0xF0:
+                raise DfmError(f"object flags {flags:#x} (inherited or inline) are not supported")
+        class_name = short_string()
+        name = short_string()
+        pad = "  " * indent
+        lines.append(f"{pad}object {name}: {class_name}")
+        while True:
+            prop = short_string()
+            if not prop:
+                break
+            lines.append(f"{pad}  {prop} = {value(indent + 1)}")
+        while data[at] != 0:
+            read_object(indent + 1)
+        advance(1)
+        lines.append(f"{pad}end")
+
+    read_object(0)
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
         return 2
     dfm_path, header, output = argv
-    with open(dfm_path, encoding="latin-1") as handle:
-        text = handle.read()
+    with open(dfm_path, "rb") as handle:
+        raw = handle.read()
     try:
+        is_binary = raw[:3] == b"\xff\x0a\x00" or raw[:4] == b"TPF0"
+        text = binary_to_text(raw) if is_binary else raw.decode("latin-1")
         code = generate(parse(text), header)
     except DfmError as error:
         print(f"{dfm_path}: {error}", file=sys.stderr)

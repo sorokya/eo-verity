@@ -111,6 +111,20 @@ class SourceDiffTest(unittest.TestCase):
         self.write(os.path.join(self.repo, "client", "game", "New.cpp"), "x\n")
         self.assertTrue(any("no archive original" in e for e in source_diff.check(self.archive, self.repo)))
 
+    def test_each_tree_has_its_own_ledger(self):
+        # The 0.3.29K tree is checked against its own archive with its own adaptations.json; the shared doc's ids.
+        tree = os.path.join("client", "game-0.3.29k")
+        os.makedirs(os.path.join(self.repo, tree))
+        self.write(os.path.join(self.repo, tree, "Unit.cpp"), PORTED)
+        self.port(ORIGINAL)
+        self.doc(["A001"])
+        errors = source_diff.check(self.archive, self.repo, tree)
+        self.assertTrue(any("unrecorded hunk" in e for e in errors))
+        self.write(os.path.join(self.repo, tree, "adaptations.json"), json.dumps({"hunks": [self.entry()]}))
+        self.assertEqual(source_diff.check(self.archive, self.repo, tree), [])
+        # The 0.0.28 tree's ledger is untouched by it: its copy is identical, so it has no hunk.
+        self.assertEqual(source_diff.check(self.archive, self.repo), [])
+
 
 if __name__ == "__main__":
     unittest.main()

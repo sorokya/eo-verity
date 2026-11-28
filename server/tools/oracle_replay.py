@@ -6,7 +6,7 @@ compared byte for byte on the wire.
 
 The server must be a -DVERITY_TEST_HOOKS=ON build (the *-hooks presets); it runs with VERITY_TEST_LOCKSTEP=1, so its
 game timer, clock seeds, socket handles and database results are the replay's to give (server/src/app/TestHooks.h).
-The trace is the ORACLE lane's full-run JSONL from the original's start (tick 0): optional header lines without "ev",
+The trace is the oracle capture's full-run JSONL from the original's start (tick 0): optional header lines without "ev",
 then records in true order:
 
     {"ev": "start", "tick": 0, "rng_boot"}     the process started (srand(1) of the RTL's startup)
@@ -28,8 +28,8 @@ are the original's, so those bytes stay valid. Every byte the server sends must 
 socket. Without dbresult records a held result is released when an expected packet does not come.
 
 The first mismatch stops the run: its record number, the expected and received bytes, and the decoded packets.
-Listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at the lowest CPU priority; a new SQLite
-database.
+Listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at below-normal CPU priority
+(smoke_listeners.Server); a new SQLite database.
 """
 
 from __future__ import annotations

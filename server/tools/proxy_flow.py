@@ -5,8 +5,8 @@ With 127.0.0.1 as the trusted proxy, the rule must apply per forwarded client ad
 
     python -I server/tools/proxy_flow.py --exe <verity-server> --root <server folder>
 
-Listeners on 127.0.0.1 only, proved-free high ports (never 8078), lowest CPU priority. Expected behaviour derived
-from Logins.cpp, not yet trace-confirmed.
+Listeners on 127.0.0.1 only, proved-free high ports (never 8078), below-normal CPU priority (smoke_listeners.Server).
+Expected behaviour derived from Logins.cpp, not yet trace-confirmed.
 """
 
 from __future__ import annotations

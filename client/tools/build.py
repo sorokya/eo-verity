@@ -7,7 +7,7 @@ Tool locations (all user-level, outside the repository) come from the environmen
   VERITY_LLVM    LLVM 23.1.5 (clang-cl, sanitizers, clang-format, clang-tidy)  default C:/Tools/llvm-23.1.5
 Build trees go to build/client-<platform>-<config>[-san] (gitignored).
 
---operator is the operator release, the build a private server's site serves (README.md, "Site configuration"):
+--operator is the operator release, the build a private server's site serves (docs/OPERATING.md, "Site configuration"):
 web Release only, its connection guard dials any well-formed host the site's setup.ini names (never port 8078), no
 test hooks; build dir build/client-web-release-operator.
 
@@ -42,12 +42,15 @@ def run(cmd: list[str], env: dict | None = None) -> None:
     print("+", " ".join(cmd), flush=True)
     flags = IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW if os.name == "nt" else 0
     preexec = None if os.name == "nt" else (lambda: os.nice(19))
-    result = subprocess.run(cmd, env=env, creationflags=flags, preexec_fn=preexec, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace")
-    sys.stdout.write(result.stdout)
-    sys.stdout.flush()
-    if result.returncode != 0:
-        raise SystemExit(f"command failed with exit code {result.returncode}: {cmd[0]}")
+    # The output comes through as it is written, so a long build shows its progress.
+    child = subprocess.Popen(cmd, env=env, creationflags=flags, preexec_fn=preexec, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace")
+    for line in child.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+    code = child.wait()
+    if code != 0:
+        raise SystemExit(f"command failed with exit code {code}: {cmd[0]}")
 
 
 def web_env() -> dict:
@@ -147,6 +150,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--operator", action="store_true",
                         help="operator release: the guard dials any host the site configures, never port 8078; "
                              "no test hooks; web Release only (dir suffix -operator)")
+    parser.add_argument("--client", choices=["0.0.28", "0.3.29k", "both"], default="0.0.28",
+                        help="the archived client to build: 0.0.28 (client/game) or 0.3.29k (client/game-0.3.29k, "
+                             "dir suffix -0.3.29k; docs/VERSIONS_PLAN.md), or both in one tree (dir suffix -both: "
+                             "the platform built once, as the quick suite's tests use it)")
+    parser.add_argument("--tests-only", action="store_true",
+                        help="the unit test programs only (dir suffix -tests): no SDL3 is fetched or configured "
+                             "(VERITY_SDL3=OFF), and the game's executables cannot be built in that tree")
+    parser.add_argument("--jobs", type=int, default=int(os.environ.get("VERITY_BUILD_JOBS", "0")) or os.cpu_count(),
+                        help="parallel compile jobs (default VERITY_BUILD_JOBS, else every core: every job runs at "
+                             "the lowest priority)")
     parser.add_argument("--keep-going", action="store_true", help="build every unit even after errors")
     parser.add_argument("--probe", nargs="?", const="both", default=None, choices=["stack", "heap", "both"],
                         help="the uninitialised-memory probe, never for players: locals 0xAA (stack), new 0xA5 "
@@ -170,7 +183,8 @@ def main(argv: list[str]) -> int:
     suffix = ("-san" if args.sanitize else "") + ("-play" if args.play_lan else "") + (
         "-operator" if args.operator else "") + (
         f"-{opt.lower()}" if opt and opt != default_opt else "") + (
-        "" if not args.probe else "-probe" if args.probe == "both" else f"-probe-{args.probe}")
+        "" if not args.probe else "-probe" if args.probe == "both" else f"-probe-{args.probe}") + (
+        "" if args.client == "0.0.28" else f"-{args.client}") + ("-tests" if args.tests_only else "")
     build_dir = os.path.join(REPO, "build", f"client-{args.platform}-{args.config.lower()}{suffix}")
     source = os.path.join(REPO, "client")
     configure = ["cmake", "-S", source, "-B", build_dir, "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={args.config}"]
@@ -192,13 +206,19 @@ def main(argv: list[str]) -> int:
     configure.append(f"-DVERITY_OPERATOR_BUILD={'ON' if args.operator else 'OFF'}")
     # The play and operator builds keep no test hooks (the logs and stats only the e2e tests read).
     configure.append(f"-DVERITY_TEST_HOOKS={'OFF' if args.play_lan or args.operator else 'ON'}")
+    # Which game tree the build makes (client/CMakeLists.txt): 0.0.28's by default, as every 1.0.0 build did.
+    game_0028 = args.client in ("0.0.28", "both")
+    game_0329k = args.client in ("0.3.29k", "both")
+    configure.append(f"-DVERITY_CLIENT_GAME={'ON' if game_0028 else 'OFF'}")
+    configure.append(f"-DVERITY_CLIENT_GAME_0329K={'ON' if game_0329k else 'OFF'}")
+    configure.append(f"-DVERITY_SDL3={'OFF' if args.tests_only else 'ON'}")
     if opt:
         # CMake passes the configuration's flags to the link step too, where emcc runs wasm-opt at the same level.
         configure += [f"-DCMAKE_C_FLAGS_RELEASE=-{opt} -DNDEBUG",
                       f"-DCMAKE_CXX_FLAGS_RELEASE=-{opt} -DNDEBUG"]
     # Configure every time: cheap on a configured tree, and it picks up new CMakeLists before a targeted build.
     run(configure, env)
-    build = ["cmake", "--build", build_dir, "--parallel", "4"]
+    build = ["cmake", "--build", build_dir, "--parallel", str(max(1, args.jobs))]
     if args.target:
         build += ["--target", *args.target]
     if args.keep_going:

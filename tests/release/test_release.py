@@ -10,12 +10,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
@@ -36,20 +41,23 @@ def server(binaries: tuple[str, str]) -> dict[str, bytes]:
                   "sql/schema.mysql.sql": b"CREATE TABLE a(b INT);\n"})
     for name in binaries:
         files[name] = b"\x7fELF binary " + name.encode()
+    for path in release.SERVER_PRESETS:
+        files[path] = f"; {path}\n".encode()
     return files
 
 
 def web() -> dict[str, bytes]:
     files = common()
     files["examples/setup.ini"] = b"[CONNECTION]\nHost=eo.example.org\nPort=443\n"
-    for path in release.WEB_SITE + ("site/verity-present.js",):
+    for path in (release.WEB_SITE + ("site/verity-present.js",) + release.WEB_PRESETS + release.WEB_SITE_0329K
+                 + (f"{release.SITE_0329K}/verity-present.js",)):
         files[path] = f"// {path}\n".encode()
     return files
 
 
 def tools() -> dict[str, bytes]:
     files = common()
-    for path in release.TOOLS_FILES:
+    for path in release.TOOLS_FILES + release.TOOLS_SINCE_1_1:
         files[path] = f"# {path}\n".encode()
     files.update(drawn_fonts())
     return files
@@ -202,15 +210,224 @@ class PackTest(unittest.TestCase):
             release.verify(target, release.PACKAGES["web"], VER)
 
 
+class PresetsTest(unittest.TestCase):
+    """The presets/ folder (docs/VERSIONS_PLAN.md, 3.4): each file in the package its settings belong to, and the
+    1.1.0 additions not asked of a 1.0.0 package."""
+
+    def test_site_files_go_in_the_web_package_and_server_files_in_the_server_packages(self) -> None:
+        site = release.preset_files(release.PRESET_SITE)
+        self.assertEqual(sorted(site), sorted(release.WEB_PRESETS))
+        for path, data in site.items():
+            self.assertEqual(data, (REPO / path).read_bytes())
+        web_package, windows = release.PACKAGES["web"], release.PACKAGES["windows"]
+        self.assertEqual(checked(web_package, {**web_stand_in(), **site}, VER), [])
+        fragment = release.preset_files(release.PRESET_SERVER + (release.PRESET_README,))
+        self.assertEqual(sorted(fragment), sorted(release.SERVER_PRESETS))
+        server_files = without_presets(server(("verity-server.exe", "verity-dbtool.exe")))
+        self.assertEqual(checked(windows, {**server_files, **fragment}, VER), [])
+        self.assertEqual(checked(windows, server_files, VER),
+                         [f"{path}: required and missing" for path in release.SERVER_PRESETS])
+        self.assertIn("presets/0.3.29k/verity.ini.fragment: not on the web allow-list",
+                      checked(web_package, {**web(), **fragment}, VER))
+        self.assertIn("presets/0.0.28/setup.ini: not on the server-windows-x64 allow-list",
+                      checked(windows, {**server_files, **site}, VER))
+
+    def test_both_server_packages_ship_each_presets_readme_from_1_1_0(self) -> None:
+        readmes = {f"presets/{v}/README.txt" for v in release.PRESET_VERSIONS}
+        for v in release.PRESET_VERSIONS:
+            self.assertTrue((REPO / "presets" / v / "README.txt").is_file(), v)
+        packed = release.server_files(VER, {})
+        self.assertTrue(readmes <= packed.keys())
+        for path in readmes:
+            self.assertEqual(packed[path], (REPO / path).read_bytes())
+        for key, binaries in (("windows", ("verity-server.exe", "verity-dbtool.exe")),
+                              ("linux", ("verity-server", "verity-dbtool"))):
+            with self.subTest(package=key):
+                package = release.PACKAGES[key]
+                files = server(binaries)
+                self.assertTrue(readmes <= files.keys())
+                self.assertEqual(checked(package, files, "1.1.0"), [])
+                without = {path: data for path, data in files.items() if path not in readmes}
+                self.assertEqual(sorted(checked(package, without, "1.1.0")),
+                                 sorted(f"{path}: required and missing" for path in readmes))
+                self.assertEqual(checked(package, as_1_0_0(files), "1.0.0"), [])
+
+    def test_the_0028_preset_is_1_0_0s_shipped_files(self) -> None:
+        self.assertEqual((REPO / "presets" / "0.0.28" / "setup.ini").read_bytes(),
+                         (REPO / "tools" / "release" / "web" / "setup.ini").read_bytes())
+        self.assertEqual((REPO / "presets" / "0.0.28" / "verity-site.json").read_bytes(),
+                         (REPO / "client" / "web" / "verity-site.json").read_bytes())
+
+    def test_a_1_0_0_package_is_complete_without_the_1_1_0_files(self) -> None:
+        old_web = as_1_0_0(web())
+        old_tools = {path: data for path, data in tools().items() if path not in release.TOOLS_SINCE_1_1}
+        old_windows = as_1_0_0(server(("verity-server.exe", "verity-dbtool.exe")))
+        old_linux = as_1_0_0(server(("verity-server", "verity-dbtool")))
+        for key, files in (("web", old_web), ("tools", old_tools), ("windows", old_windows), ("linux", old_linux)):
+            with self.subTest(package=key):
+                self.assertEqual(checked(release.PACKAGES[key], files, "1.0.0"), [])
+                missing = checked(release.PACKAGES[key], files, "1.1.0")
+                self.assertTrue(missing and all(problem.endswith("required and missing") for problem in missing))
+
+    def test_the_tools_package_ships_0329ks_start_up_list_from_1_1_0(self) -> None:
+        name = "startup-assets-0.3.29k.json"
+        files = {path: data for path, data in tools().items() if path != name}
+        self.assertEqual(checked(release.PACKAGES["tools"], files, "1.1.0"), [f"{name}: required and missing"])
+        self.assertEqual(checked(release.PACKAGES["tools"], files, "1.0.0"), [])
+        with mock.patch.object(release, "music_licence", return_value=b"licence"):
+            packed = release.tools_files("1.1.0", drawn_fonts())
+        self.assertEqual(packed[name], (REPO / "client" / "tools" / name).read_bytes())
+        self.assertIn("stages", json.loads(packed[name]))
+
+    def test_the_web_package_holds_0329ks_page_from_1_1_0(self) -> None:
+        web_package = release.PACKAGES["web"]
+        for path in release.WEB_SITE_0329K:
+            with self.subTest(missing=path):
+                files = {name: data for name, data in web().items() if name != path}
+                self.assertEqual(checked(web_package, files, "1.1.0"), [f"{path}: required and missing"])
+        self.assertEqual(checked(web_package, web(), "1.1.0"), [])
+        self.assertIn(f"{release.SITE_0329K}/verity_client.wasm: not on the web allow-list",
+                      checked(web_package, {**web(), f"{release.SITE_0329K}/verity_client.wasm": b"\0asm"}, "1.1.0"))
+
+    def test_the_packed_0329k_page_is_its_operator_build(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            build = Path(scratch)
+            page = {"index.html": b"<html>", "verity_client-0.3.29k.js": b"// K",
+                    "verity_client-0.3.29k.wasm": b"\0asm", "verity-loader.js": b"// loader", "verity-present.js": b"// present",
+                    "verity-build.js": b"self.verityTestHooks = false;\n",
+                    "verity-site.json": b'{"client": {"version": "0.3.29k"}}',
+                    "verity-version.json": b'{"build": "0123456789abcdef", "version": "1.1.0"}',
+                    "CMakeCache.txt": b"not the page", "libverity_game_0329k.a": b"not the page"}
+            for name, data in page.items():
+                (build / name).write_bytes(data)
+            packed = release.site_files("1.1.0", release.SITE_0329K, build, "verity_client-0.3.29k", "0.3.29k")
+            self.assertEqual(packed, {f"{release.SITE_0329K}/{name}": data for name, data in page.items()
+                                      if not name.endswith((".txt", ".a"))})
+            (build / "verity-build.js").write_bytes(b"self.verityTestHooks = true;\n")
+            with self.assertRaisesRegex(release.ReleaseError, "not the operator release"):
+                release.site_files("1.1.0", release.SITE_0329K, build, "verity_client-0.3.29k", "0.3.29k")
+            (build / "verity-build.js").write_bytes(page["verity-build.js"])
+            (build / "verity-site.json").write_bytes(b'{"drawing": {}}')
+            with self.assertRaisesRegex(release.ReleaseError, "does not load the 0.3.29k client"):
+                release.site_files("1.1.0", release.SITE_0329K, build, "verity_client-0.3.29k", "0.3.29k")
+            with self.assertRaisesRegex(release.ReleaseError, "not 1.2.0"):
+                release.site_files("1.2.0", release.SITE_0329K, build, "verity_client-0.3.29k", "0.0.28")
+
+
+def checked(package: release.Package, files: dict[str, bytes], ver: str) -> list[str]:
+    """check_files on a package's files as packed (pack adds the manifest)."""
+    return release.check_files(package, {**files, release.MANIFEST: b""}, ver)
+
+
+def without_presets(files: dict[str, bytes]) -> dict[str, bytes]:
+    """A package's stand-in files without presets/."""
+    return {path: data for path, data in files.items() if not path.startswith("presets/")}
+
+
+def as_1_0_0(files: dict[str, bytes]) -> dict[str, bytes]:
+    """A package's stand-in files as a 1.0.0 package had them: without presets/ and the 0.3.29K page."""
+    return {path: data for path, data in without_presets(files).items()
+            if not path.startswith(f"{release.SITE_0329K}/")}
+
+
+def web_stand_in() -> dict[str, bytes]:
+    return without_presets(web())
+
+
+def stand_in_library(bitmaps: dict[int, bytes]) -> bytes:
+    """A resource-only PE file of RT_BITMAPs, as an .egf is: one .rsrc section."""
+    sys.path.insert(0, str(REPO / "client" / "tools"))
+    import egfpatch  # noqa: PLC0415
+
+    rva, align, headers = 0x1000, 0x200, 0x400
+    section = egfpatch._build({egfpatch.RT_BITMAP: {rid: [(1033, dib, 0)] for rid, dib in bitmaps.items()}}, rva)
+    raw = egfpatch._align(len(section), align)
+    out = bytearray(headers)
+    out[:2] = b"MZ"
+    struct.pack_into("<I", out, 0x3C, 0x40)
+    out[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", out, 0x44, 0x14C, 1, 0, 0, 0, 0xE0, 0x2102)
+    struct.pack_into("<H", out, 0x58, 0x10B)
+    struct.pack_into("<II", out, 0x58 + 32, rva, align)
+    struct.pack_into("<II", out, 0x58 + 56, rva + egfpatch._align(len(section), rva), headers)
+    struct.pack_into("<I", out, 0x58 + 92, 16)
+    struct.pack_into("<II", out, 0x58 + 96 + 16, rva, len(section))
+    struct.pack_into("<8sIIIIIIHHI", out, 0x58 + 0xE0, b".rsrc\0\0\0", len(section), rva, raw, headers, 0, 0, 0, 0,
+                     0x40000040)
+    return bytes(out) + section + bytes(raw - len(section))
+
+
+def stand_in_dib(fill: int) -> bytes:
+    return struct.pack("<IiiHHIIiiII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0) + bytes([fill]) * 4
+
+
+class ToolsPackageTest(unittest.TestCase):
+    """The tools package's asset step, laid out as the package lays it out, run on stand-in data for 0.3.29K."""
+
+    def test_assets_py_version_0329k_runs_from_the_package(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="verity-tools-test-") as scratch:
+            root = Path(scratch)
+            package = root / "eo-verity-tools"
+            package.mkdir()
+            for name in ("assets.py", "egfpatch.py", "soundfont.py", "startup-assets.json"):
+                shutil.copyfile(REPO / "client" / "tools" / name, package / name)
+            (package / "fonts").mkdir()
+            (package / "fonts" / "Arial-7.eofont").write_bytes(b"EOFN arial 7")
+            data = root / "data-0.0.28"
+            for folder in ("gfx", "sfx", "mfx", "jbox", "data", "pub", "maps", "help", "screen", "config"):
+                (data / folder).mkdir(parents=True)
+            (data / "gfx" / "gfx002.egf").write_bytes(stand_in_library({101: stand_in_dib(1)}))
+            (data / "mfx" / "mfx001.mid").write_bytes(b"MThd")
+            (data / "config" / "setup.ini").write_bytes(b"Host=eo.example.org\nPort=443\n")
+            release_k = root / "Endless03X-K"
+            (release_k / "gfx-update").mkdir(parents=True)
+            new = stand_in_dib(9)
+            (release_k / "gfx-update" / "002-00170.bmp").write_bytes(
+                b"BM" + struct.pack("<IHHI", 14 + len(new), 0, 0, 54) + new)
+            (release_k / "gfx").mkdir()
+            (release_k / "gfx" / "gfx026.egf").write_bytes(stand_in_library({101: stand_in_dib(2)}))
+            (release_k / "data").mkdir()
+            (release_k / "data" / "dat013.edf").write_bytes(b"captcha")
+            (release_k / "Endless.exe").write_bytes(b"MZ never run")
+            out = root / "assets-0.3.29k"
+            # The music bank is made once per data set; a fresh one is kept (no download in a test).
+            music = out / "verity" / "music"
+            music.mkdir(parents=True)
+            (music / "GeneralUser-GS.sf2").write_bytes(b"bank")
+            (music / "LICENSE-GeneralUser-GS.txt").write_bytes(b"licence")
+            later = time.time() + 3600
+            for path in music.iterdir():
+                os.utime(path, (later, later))
+            done = subprocess.run([sys.executable, "-I", str(package / "assets.py"), "--version", "0.3.29k",
+                                   "--from", str(data), "--update", str(release_k), "--out", str(out)],
+                                  capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+                                  **release.quiet())
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("update: 2 files copied, 1 bitmaps written into the libraries", done.stdout)
+            self.assertTrue((out / "gfx" / "gfx026.egf").is_file())
+            self.assertTrue((out / "data" / "dat013.edf").is_file())
+            self.assertFalse((out / "Endless.exe").exists())
+            sys.path.insert(0, str(REPO / "client" / "tools"))
+            import assets  # noqa: PLC0415
+
+            patched = (out / "gfx" / "gfx002.egf").read_bytes()
+            ids = {rid: patched[start:start + size] for rid, start, size in assets.bitmap_resources(patched)}
+            self.assertEqual(ids[170], new)
+            self.assertEqual(ids[101], stand_in_dib(1))
+            self.assertTrue((out / "verity" / "manifest.json").is_file())
+            self.assertFalse((out / "verity" / "startup").exists())  # no 0.3.29K start-up list learned yet
+
+
 class VersionTest(unittest.TestCase):
     def test_one_version_everywhere(self) -> None:
         ver = release.version()
         manifest = json.loads((REPO / "vcpkg.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["version-string"], ver, "vcpkg.json's version-string is not VERSION")
         self.assertTrue(release.changelog_has(ver), f"CHANGELOG.md has no '## {ver}' entry")
+        # An "## Unreleased" entry may stand above it: the next version's draft.
         first = next(line for line in (REPO / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
-                     if line.startswith("## "))
-        self.assertEqual(first, f"## {ver}", "the newest CHANGELOG.md entry is not VERSION")
+                     if line.startswith("## ") and line.strip() != "## Unreleased")
+        self.assertEqual(first, f"## {ver}", "the newest released CHANGELOG.md entry is not VERSION")
 
 
 class BuiltPackagesTest(unittest.TestCase):

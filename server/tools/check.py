@@ -1,7 +1,7 @@
 """The one gate before every commit: format, source ledger, build and test on each compiler, sanitizers.
 
     python -I server/tools/check.py [--archive DIR] [--presets a,b,...] [--sanitizers] [--tidy] [--quick]
-        [--root SERVER_FOLDER [--oracle DIR] [--replays run,...]]
+        [--root SERVER_FOLDER [--oracle DIR] [--replays run,...] [--no-fuzz]]
 
 Steps, in order; the first failure stops the run with exit code 1:
   1. clang-format --dry-run -Werror over new code (compat/, server/ outside src/game, tests/; not golden/).
@@ -15,16 +15,24 @@ Steps, in order; the first failure stops the run with exit code 1:
      login), verity-dbtool's export and import round trip (server/tools/dbtool_flow.py), client text in the server's SQL (server/tools/sql_flow.py), a folder without logs/ (server/tools/folder_flow.py); the packet tests
      (server/tools/packet_tests.py) against the
      primary preset's server; trace-confirmed files read the oracle captures in --oracle (default: oracle-out next to
-     the repository); then the seamless reconnect on a live server (server/tools/resume_flow.py), and the steps and
-     swings beside npcs (server/tools/walk_flow.py).
+     the repository); then the seamless reconnect on a live server (server/tools/resume_flow.py), the steps and
+     swings beside npcs (server/tools/walk_flow.py), the 0.3.29K client's in-game requests
+     (server/tools/v03_flow.py), and the packet fuzzer's short run (server/tools/fuzz_packets.py --short: the families
+     the 0.3 work touches, from 0.0.28 and 0.3.29K connections, a few minutes), which fails on a crash, a hang or
+     a sanitizer report; with --sanitizers it fuzzes the asan build, whose reports it collects. --no-fuzz leaves it
+     out. The longer run is fuzz_packets.py itself (every family, every payload, --rounds, --seed), or
+     server/docker/fuzz.sh under AddressSanitizer with the same options.
   6. --replays runA2_v3,...: the clang hooks preset (VERITY_TEST_HOOKS) is built and each named oracle run
      (<oracle>/runs/<run>/full_trace.jsonl) is replayed in lockstep (server/tools/oracle_replay.py); needs --root.
 
-Every child runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere) with no console window; its stdout and
+Every child runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere) with no console window (the test
+servers the live stages start run at BelowNormal: smoke_listeners.Server); its stdout and
 stderr come through check.py's own output, and a failing step ends with its last 40 lines. On Windows the
 MSVC environment (vcvars64) is loaded automatically when it is not already present; VCPKG_ROOT must be set.
 The archive (--archive, else VERITY_ARCHIVE, else VERITY_GAME_DATA's GameServer, VERITY_GAME_DATA being a folder laid
-out as the 0.0.28 archive) is the 0.0.28 GameServer folder containing src/; without one the ledger step stops.
+out as the 0.0.28 archive) is the 0.0.28 GameServer folder containing src/. Without one the ledger step is skipped,
+by name ("== check: ledger SKIPPED: ...", and the last line is "check: OK (skipped: ledger)"); one that is named but
+has no src/ stops the run, and so does --replays without one.
 """
 
 from __future__ import annotations
@@ -120,6 +128,21 @@ def new_code_files() -> list[Path]:
     return files
 
 
+LEDGER_NEEDS = "needs the 0.0.28 GameServer source (--archive, VERITY_ARCHIVE or VERITY_GAME_DATA)"
+
+
+def ledger_archive(value: str) -> Path | None:
+    """The archive's GameServer folder for the ledger step: None when none was named (the step is skipped, and says
+    so); an archive that was named (by --archive, VERITY_ARCHIVE or VERITY_GAME_DATA) but has no src/ stops the run."""
+    if not value:
+        return None
+    archive = Path(value)
+    if not (archive / "src").is_dir():
+        raise SystemExit(f"check: archive GameServer folder not found: {value} (pass --archive, or set "
+                         "VERITY_ARCHIVE or VERITY_GAME_DATA)")
+    return archive
+
+
 def tool(name: str, env: dict[str, str]) -> str:
     found = shutil.which(name, path=env.get("PATH"))
     if found is None:
@@ -137,9 +160,12 @@ def main() -> int:
     parser.add_argument("--root", help="a server folder: runs the packet tests (and --replays)")
     parser.add_argument("--oracle", default=str(REPO.parent / "oracle-out"))
     parser.add_argument("--replays", default="", help="oracle runs to replay in lockstep, e.g. runA2_v3,runC_v3")
+    parser.add_argument("--no-fuzz", action="store_true", help="leave out the packet fuzzer's short run")
     args = parser.parse_args()
     if args.replays and not args.root:
         raise SystemExit("check: --replays needs --root")
+    if args.replays and not args.archive:
+        raise SystemExit(f"check: --replays reads the archive's cache: {LEDGER_NEEDS}")
 
     env = msvc_environment(dict(os.environ))
     if "VCPKG_ROOT" not in env:
@@ -162,12 +188,14 @@ def main() -> int:
     print(f"== format: {len(files)} files", flush=True)
     run([tool("clang-format", env), "--dry-run", "-Werror", *files], env)
 
+    skipped = []
     print("== source ledger", flush=True)
-    archive = Path(args.archive)
-    if not args.archive or not (archive / "src").is_dir():
-        raise SystemExit(f"check: archive GameServer folder not found: {args.archive} (pass --archive, or set "
-                         "VERITY_ARCHIVE or VERITY_GAME_DATA)")
-    run([sys.executable, "-I", str(REPO / "server/tools/source_ledger.py"), str(archive)], env)
+    archive = ledger_archive(args.archive)
+    if archive is None:
+        print(f"== check: ledger SKIPPED: {LEDGER_NEEDS}", flush=True)
+        skipped.append("ledger")
+    else:
+        run([sys.executable, "-I", str(REPO / "server/tools/source_ledger.py"), str(archive)], env)
 
     pending = []
     for preset in presets:
@@ -220,6 +248,21 @@ def main() -> int:
         print("== walk flow", flush=True)
         run([sys.executable, "-I", str(REPO / "server/tools/walk_flow.py"), "--exe", str(build / f"verity-server{exe}"),
              "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root], env)
+        print("== v03 flow", flush=True)
+        run([sys.executable, "-I", str(REPO / "server/tools/v03_flow.py"), "--exe", str(build / f"verity-server{exe}"),
+             "--dbtool", str(build / f"verity-dbtool{exe}"), "--root", args.root], env)
+        if not args.no_fuzz:
+            print("== fuzz", flush=True)
+            fuzzed = REPO / "build" / (f"{primary}-asan" if args.sanitizers else primary) / "server"
+            out = REPO / "out" / "check-fuzz"
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+            # quoted: a Windows path's drive colon would end the option, and ASan then refuses to start every child
+            # ("expected '=' in ASAN_OPTIONS"), the dbtool included
+            fuzz_env = {**env, "ASAN_OPTIONS": f"log_path=\"{out / 'asan'}\":detect_leaks=0"}
+            run([sys.executable, "-I", str(REPO / "server/tools/fuzz_packets.py"), "--exe",
+                 str(fuzzed / f"verity-server{exe}"), "--dbtool", str(fuzzed / f"verity-dbtool{exe}"), "--root",
+                 args.root, "--out", str(out), "--short"], fuzz_env)
 
     if args.replays:
         hooks = f"{primary}-hooks"
@@ -234,7 +277,9 @@ def main() -> int:
                  args.root, "--trace", str(Path(args.oracle) / "runs" / name / "full_trace.jsonl"), "--cache",
                  str(archive / "src" / "cache")], env)
 
-    print("check: OK" + (f" (known-pending: {', '.join(pending)})" if pending else ""), flush=True)
+    notes = ([f"known-pending: {', '.join(pending)}"] if pending else []) + \
+        ([f"skipped: {', '.join(skipped)}"] if skipped else [])
+    print("check: OK" + (f" ({'; '.join(notes)})" if notes else ""), flush=True)
     return 0
 
 

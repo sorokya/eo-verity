@@ -11,8 +11,13 @@ The server folder holds the game's runtime files (config/server.ini, maps/, pub/
 (verity-dbtool init). Nothing in it is changed: every setting is given through VERITY_* environment overrides.
 
 Safety: listeners bind 127.0.0.1 only, on ports proven free just before (never 8078); a result counts only when the
-PID listening on the port is the server this script started; every server runs at the lowest CPU priority with no
-window and is stopped through its console (shutdown), or killed by its own PID if it does not end.
+PID listening on the port is the server this script started; every server runs with no window and is stopped
+through its console (shutdown), or killed by its own PID if it does not end.
+
+Priority: a test server runs at BelowNormal on Windows, as the play watchdog starts the play server, while the
+tool that drives it stays at Idle. At Idle a busy machine starves the server: its replies come seconds late and a
+flow's fixed waits (10 s for a reply) fail for no fault of the code. BelowNormal still yields to every normal
+program. Elsewhere the server keeps the driver's niceness: an unprivileged process cannot lower it.
 """
 
 from __future__ import annotations
@@ -143,9 +148,7 @@ class Server:
         full_env.update(env)
         kwargs: dict = {}
         if os.name == "nt":
-            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.IDLE_PRIORITY_CLASS
-        else:
-            kwargs["preexec_fn"] = lambda: os.nice(19)
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
         self.proc = subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=full_env, **kwargs
         )

@@ -14,9 +14,9 @@ Modes:
                login it holds a hash and no legacy value, and its password still works.
 
 Each run uses a new SQLite database in <root>/data (made with verity-dbtool init, removed afterwards), listeners on
-127.0.0.1 only, on proved-free high ports (never 8078), at the lowest CPU priority. --golden compares the run with a
-recorded one: the legacy path must stay byte-identical (SEMANTICS.md S-PWHASH). Expected bytes are derived from the
-original code paths, not yet trace-confirmed.
+127.0.0.1 only, on proved-free high ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). --golden
+compares the run with a recorded one: the legacy path must stay byte-identical (SEMANTICS.md S-PWHASH). Expected bytes
+are derived from the original code paths, not yet trace-confirmed.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ import eoproto as eo  # noqa: E402
 from smoke_listeners import FORBIDDEN, Server, free_port  # noqa: E402
 
 LOGIN_LOGGED_IN = 5  # LoginReply_LoggedIn
-
 
 def reply_code(data: bytes) -> dict:
     return {"code": eo.dec_number(data[:2]), "tail": data[-2:].decode("latin-1")}

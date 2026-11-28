@@ -37,6 +37,31 @@ AC_NEW = 6
 AC_SET = 8
 AC_SYN1 = 240
 
+# The 0.3.29K client's own numbers, which the 0.0.28 units do not name (K Packetcontrols.h PacketFamily, PacketAction)
+OP_ITEM = 14
+OP_ADMIN = 48
+OP_BOSS = 52
+OP_CAPTCHA = 249
+AC_GET = 9
+AC_PUBLIC = 21
+AC_SWAP = 35
+AC_CONFIG = 220
+AC_ERROR = 250
+
+# The 0.3.29K client's requests the original has no handler for (docs/VERSIONS_PLAN.md 1.1; ADAPTATIONS.md
+# A-V03-PAIRS, A-V03-ITEMS, A-V03-CAPTCHA), as (family, action, what). The original drops a connection on each.
+V03_REQUESTS = [
+    (OP_LOGIN, AC_GET, "recovery: the recover button"),
+    (OP_LOGIN, AC_NEW, "recovery: the account and the mail"),
+    (OP_LOGIN, AC_CONFIRM, "recovery: the code"),
+    (OP_LOGIN, AC_UPDATE, "recovery: the new password"),
+    (OP_ACCOUNT, AC_CONFIRM, "signup: the code, when ACCOUNT CONFIG turned confirmation on"),
+    (OP_ITEM, AC_PUBLIC, "a title certificate's title (item type 28)"),
+    (OP_CAPTCHA, AC_RESULT, "a captcha's answer"),
+    (OP_CAPTCHA, AC_REQUEST, "a new captcha picture"),
+    (OP_ADMIN, AC_GET, "the #item and #npc lookups"),
+]
+
 # Request: how long a request waits for its reply before it is sent again, and for how long in all.
 RESEND_S = 3.0
 REQUEST_S = 60.0

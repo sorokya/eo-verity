@@ -1,8 +1,9 @@
 """Source diff ledger: the ported game code may differ from the archive only in recorded hunks.
 
-Every file under client/game/ is a copy of the archive's GameClient/src file with the same name. This script diffs
-each copy against the original (zero lines of context, so every changed run of lines is its own hunk) and checks
-that each hunk is recorded in client/game/adaptations.json:
+Every file under a game tree (client/game/ for 0.0.28, client/game-0.3.29k/ for 0.3.29K; --tree picks one) is a copy
+of that client's archived GameClient/src file with the same name. This script diffs each copy against the original
+(zero lines of context, so every changed run of lines is its own hunk) and checks that each hunk is recorded in the
+tree's adaptations.json:
 
     {"hunks": [{"id": "A001", "file": "Endless.cpp", "removed_sha256": "...", "added_sha256": "...", "count": 1}]}
 
@@ -11,7 +12,7 @@ exact hunk occurs in the file (1 when absent). Each id must also appear as a row
 docs/client/ADAPTATIONS.md ("| A001 | ..."). The check fails on: an unrecorded hunk, a recorded hunk that no longer
 exists (stale entry), an id with no ADAPTATIONS.md row, a game file with no archive original.
 
-File names are git's (`git ls-files client/game`), compared case-sensitively, so a ledger entry spelled differently
+File names are git's (`git ls-files client/<tree>`), compared case-sensitively, so a ledger entry spelled differently
 from the committed file fails here as it does on a case-sensitive file system, even on Windows, where the checkout's
 own spelling on disk may differ from git's. The archive original is found by name ignoring case (it comes from
 Windows, where case never mattered).
@@ -21,6 +22,7 @@ Usage:
   python -I client/tools/source_diff.py --archive <GameClient/src> --print-hunks       show hunks with digests
   python -I client/tools/source_diff.py --archive <GameClient/src> --record A003=Unit.cpp,Other.cpp
                                      add the unrecorded hunks of those files to the ledger under that id
+  ... --tree game-0.3.29k --archive <0.3.x/GameClient/src>        any of the above for the 0.3.29K tree
 """
 
 from __future__ import annotations
@@ -36,7 +38,6 @@ import sys
 from dataclasses import dataclass
 
 GAME_DIR = os.path.join("client", "game")
-LEDGER = os.path.join(GAME_DIR, "adaptations.json")
 DOC = os.path.join("docs", "client", "ADAPTATIONS.md")
 SOURCE_SUFFIXES = (".cpp", ".h", ".dfm")
 
@@ -77,11 +78,11 @@ def hunks_for(name: str, original: list[str], ported: list[str]) -> list[Hunk]:
     return result
 
 
-def game_files(repo: str) -> list[str]:
+def game_files(repo: str, tree: str = GAME_DIR) -> list[str]:
     """The game units' names as git has them (exact case); the directory's own listing outside a git checkout."""
-    game = os.path.join(repo, GAME_DIR)
+    game = os.path.join(repo, tree)
     try:
-        listed = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--", GAME_DIR.replace(os.sep, "/")],
+        listed = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--", tree.replace(os.sep, "/")],
                                 capture_output=True, check=True, timeout=60).stdout.decode("utf-8")
         names = [path.rsplit("/", 1)[-1] for path in listed.split("\0") if path]
     except (OSError, subprocess.SubprocessError):
@@ -93,24 +94,28 @@ def game_files(repo: str) -> list[str]:
     return sorted(name for name in names if name.endswith(SOURCE_SUFFIXES))
 
 
-def collect_hunks(archive: str, repo: str) -> tuple[list[Hunk], list[str]]:
+def collect_hunks(archive: str, repo: str, tree: str = GAME_DIR) -> tuple[list[Hunk], list[str]]:
     errors = []
     hunks: list[Hunk] = []
-    game = os.path.join(repo, GAME_DIR)
+    game = os.path.join(repo, tree)
     if not os.path.isdir(game):
         return hunks, errors
     originals = {name.lower(): name for name in os.listdir(archive)} if os.path.isdir(archive) else {}
-    for name in game_files(repo):
+    for name in game_files(repo, tree):
         original = originals.get(name.lower())
         if original is None:
-            errors.append(f"{name}: no archive original (new files belong under platform/, not client/game/)")
+            errors.append(f"{name}: no archive original (new files belong under platform/, not {tree})")
             continue
         hunks.extend(hunks_for(name, read_lines(os.path.join(archive, original)), read_lines(os.path.join(game, name))))
     return hunks, errors
 
 
-def load_ledger(repo: str) -> list[dict]:
-    path = os.path.join(repo, LEDGER)
+def ledger_of(tree: str) -> str:
+    return os.path.join(tree, "adaptations.json")
+
+
+def load_ledger(repo: str, tree: str = GAME_DIR) -> list[dict]:
+    path = os.path.join(repo, ledger_of(tree))
     if not os.path.isfile(path):
         return []
     with open(path, encoding="utf-8") as handle:
@@ -125,9 +130,9 @@ def documented_ids(repo: str) -> set[str]:
         return set(re.findall(r"^\|\s*(A\d{3,})\s*\|", handle.read(), re.M))
 
 
-def check(archive: str, repo: str) -> list[str]:
-    hunks, errors = collect_hunks(archive, repo)
-    ledger = load_ledger(repo)
+def check(archive: str, repo: str, tree: str = GAME_DIR) -> list[str]:
+    hunks, errors = collect_hunks(archive, repo, tree)
+    ledger = load_ledger(repo, tree)
     documented = documented_ids(repo)
     keyed = {(e["file"], e["removed_sha256"], e["added_sha256"]): e for e in ledger}
     seen: dict[tuple[str, str, str], int] = {}
@@ -151,15 +156,15 @@ def check(archive: str, repo: str) -> list[str]:
     return errors
 
 
-def record(archive: str, repo: str, spec: str) -> int:
+def record(archive: str, repo: str, spec: str, tree: str = GAME_DIR) -> int:
     """Adds the unrecorded hunks of the named files to the ledger under one id."""
     hunk_id, _, files = spec.partition("=")
     if not re.fullmatch(r"A\d{3,}", hunk_id) or not files:
         print("source_diff: --record takes A###=File.cpp[,File.cpp...]")
         return 2
     names = set(files.split(","))
-    hunks, _ = collect_hunks(archive, repo)
-    ledger = load_ledger(repo)
+    hunks, _ = collect_hunks(archive, repo, tree)
+    ledger = load_ledger(repo, tree)
     keyed = {(e["file"], e["removed_sha256"], e["added_sha256"]): e for e in ledger}
     added = 0
     for hunk in hunks:
@@ -178,7 +183,7 @@ def record(archive: str, repo: str, spec: str) -> int:
             entry["count"] = sum(1 for h in hunks if (h.file, h.removed_sha256, h.added_sha256) ==
                                  (entry["file"], entry["removed_sha256"], entry["added_sha256"]))
     ledger.sort(key=lambda e: (e["id"], e["file"], e["removed_sha256"], e["added_sha256"]))
-    with open(os.path.join(repo, LEDGER), "w", encoding="utf-8", newline="\n") as handle:
+    with open(os.path.join(repo, ledger_of(tree)), "w", encoding="utf-8", newline="\n") as handle:
         json.dump({"hunks": ledger}, handle, indent=2)
         handle.write("\n")
     print(f"source_diff: {added} hunk entries recorded under {hunk_id}")
@@ -189,13 +194,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--archive", required=True, help="the archive's GameClient/src folder")
     parser.add_argument("--repo", default=".")
+    parser.add_argument("--tree", default="game",
+                        help="the game tree under client/: game (0.0.28, the default) or game-0.3.29k")
     parser.add_argument("--print-hunks", action="store_true")
     parser.add_argument("--record", metavar="A###=FILES", help="record the unrecorded hunks of FILES under an id")
     args = parser.parse_args(argv)
+    tree = os.path.join("client", args.tree)
     if args.record:
-        return record(args.archive, args.repo, args.record)
+        return record(args.archive, args.repo, args.record, tree)
     if args.print_hunks:
-        hunks, errors = collect_hunks(args.archive, args.repo)
+        hunks, errors = collect_hunks(args.archive, args.repo, tree)
         for hunk in hunks:
             print(f"== {hunk.file}:{hunk.old_start} removed={hunk.removed_sha256} added={hunk.added_sha256}")
             for line in hunk.removed:
@@ -205,10 +213,10 @@ def main(argv: list[str]) -> int:
         for error in errors:
             print(f"ERROR {error}")
         return 1 if errors else 0
-    errors = check(args.archive, args.repo)
+    errors = check(args.archive, args.repo, tree)
     for error in errors:
         print(f"source_diff: {error}")
-    hunks, _ = collect_hunks(args.archive, args.repo)
+    hunks, _ = collect_hunks(args.archive, args.repo, tree)
     print(f"source_diff: {len(hunks)} hunks, {len(errors)} errors")
     return 1 if errors else 0
 

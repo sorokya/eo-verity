@@ -16,8 +16,8 @@ WebSocket clients (server/tools/eoproto.py) play through the original packets, p
      token then resumes on the new process.
 
 Each run copies <root> to a temporary folder (MaxClones raised to 20 there) and uses a new SQLite database in it
-(verity-dbtool init); listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at the lowest CPU priority.
-Exit code 0 when every check passes.
+(verity-dbtool init); listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at below-normal CPU priority
+(smoke_listeners.Server). Exit code 0 when every check passes.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ AC_MSG = 15
 LOGIN_BANNED = 4
 LOGIN_LOGGED_IN = 5
 LOGIN_BUSY = 6
+CHARACTER_REPLY_OK = 5  # CharacterReply_Ok, Packets.h
 COMPAT = "verity-0.0.28-r1"
 RESTARTING = 4001
 
@@ -98,10 +99,22 @@ def login(s: eo.Session, name: bytes, password: bytes, retry_busy: bool = False,
 
 def new_character(s: eo.Session, name: bytes) -> int:
     s.send(OP_CHARACTER, eo.AC_REQUEST, b"NEW")
-    session = eo.dec_number(s.expect(OP_CHARACTER, eo.AC_RESULT)[:2])
+    asked = s.expect(OP_CHARACTER, eo.AC_RESULT)
+    session = eo.dec_number(asked[:2])
     # The same create cooldown as an account's (account_flow.create): sent again until it is answered.
     form = eo.enc_number(session, 2) + bytes([1, 254, 2, 254, 1, 254, 1, 254, 255]) + name + bytes([255])
+    started = time.time()
     data = s.request(OP_CHARACTER, AC_NEW, form, reply=(OP_CHARACTER, eo.AC_RESULT))
+    resent = s.stale == (OP_CHARACTER, eo.AC_RESULT, data)  # request() keeps the reply it got after a resend
+    if name + bytes([255]) not in data:
+        # CHARACTER RESULT without the new name: its reply code (CharacterReply_*, Packets.cpp) says why. Ok (5)
+        # without it: the INSERT failed, and the original answers with the list as it stands (A-DBERROR).
+        code = eo.dec_number(data[:2])
+        why = ("the server answered Ok but the character was not stored (see the database error in the server log)"
+               if code == CHARACTER_REPLY_OK else f"reply code {code} (CharacterReply_*, Packets.h)")
+        raise SystemExit(f"create {name!r}: {why}. CHARACTER RESULT (family {OP_CHARACTER}, action {eo.AC_RESULT}) "
+                         f"after {time.time() - started:.1f} s{', sent again' if resent else ''}, data {data.hex()}; "
+                         f"the NEW request's reply was {asked.hex()}")
     at = data.index(name + bytes([255])) + len(name) + 1
     return eo.dec_number(data[at:at + 4])
 

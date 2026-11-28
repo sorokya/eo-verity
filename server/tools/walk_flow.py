@@ -14,7 +14,7 @@ The character is put beside the npcs in the database before it enters the game: 
 places with the slowest spawn kind (7, one npc), for 3 by the snakes of map 1. An npc that steps away in the moment
 between the refresh and the step or swing makes that try inconclusive; the client follows it and tries again.
 Each run uses a new SQLite database (verity-dbtool init); listeners on 127.0.0.1 only, on proved-free high ports
-(never 8078), at the lowest CPU priority. Exit code 0 when every check passes.
+(never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
 """
 
 from __future__ import annotations
@@ -111,8 +111,8 @@ def slow_spawn(maps: Path) -> tuple[int, int, int]:
     raise SystemExit(f"no map in {maps} has a spawn of kind {SLOW_SPAWN_KIND} or more")
 
 
-def place(db: Path, character: int, columns: dict[str, int]) -> None:
-    """Integer columns of a character that is not in the game. The table's update trigger re-applies the server's
+def place(db: Path, character: int, columns: dict[str, int | str]) -> None:
+    """Columns of a character that is not in the game. The table's update trigger re-applies the server's
     MySQL rules through functions only the server registers: it is set aside for this one write and put back."""
     con = sqlite3.connect(str(db), timeout=10, isolation_level=None)
     try:
@@ -240,8 +240,10 @@ def start(a, db_name: str, env: dict[str, str]) -> Server:
     return server
 
 
-def session(a, label: str, env: dict[str, str], columns: dict[str, int]) -> tuple[Server, Client, Path]:
-    """A new database and server, an account and character placed by `columns`, in the game."""
+def session(a, label: str, env: dict[str, str], columns: dict[str, int | str],
+            version: tuple[int, int, int] = (0, 0, 28)) -> tuple[Server, Client, Path]:
+    """A new database and server, an account and character placed by `columns`, in the game, from a client that
+    gives `version` at init."""
     db_name = f"walk_flow_{label}.sqlite"
     db = a.root / "data" / db_name
     db.unlink(missing_ok=True)
@@ -250,28 +252,36 @@ def session(a, label: str, env: dict[str, str], columns: dict[str, int]) -> tupl
         raise SystemExit(f"dbtool init: {tool.stderr}")
     server = start(a, db_name, env)
     try:
-        account = f"walk{label}".encode()
-        name = f"walker{label}".encode()
-        s = eo.Session.websocket("127.0.0.1", server.ws)
-        s.init()
-        create(s, account, b"secret1")
-        if login(s, account, b"secret1") != eo.LOGIN_OK:
-            raise SystemExit(f"login {account!r} failed")
-        character = new_character(s, name)
-        # The login reads the account's characters, so the new place is written between two logins.
-        s.close()
-        place(db, character, columns)
-        s = eo.Session.websocket("127.0.0.1", server.ws)
-        s.init()
-        if login(s, account, b"secret1", until_gone=True) != eo.LOGIN_OK:
-            raise SystemExit(f"second login {account!r} failed")
-        enter(s, character)
+        c = join(server, db, label, columns, version)
     except BaseException:
         server.stop()
         raise
+    return server, c, db
+
+
+def join(server: Server, db: Path, label: str, columns: dict[str, int | str],
+         version: tuple[int, int, int] = (0, 0, 28)) -> Client:
+    """An account and character on a running server, placed by `columns`, in the game, from a client that gives
+    `version` at init."""
+    account = f"walk{label}".encode()
+    name = f"walker{label}".encode()
+    s = eo.Session.websocket("127.0.0.1", server.ws)
+    s.init(version=version)
+    create(s, account, b"secret1")
+    if login(s, account, b"secret1") != eo.LOGIN_OK:
+        raise SystemExit(f"login {account!r} failed")
+    character = new_character(s, name)
+    # The login reads the account's characters, so the new place is written between two logins.
+    s.close()
+    place(db, character, columns)
+    s = eo.Session.websocket("127.0.0.1", server.ws)
+    s.init(version=version)
+    if login(s, account, b"secret1", until_gone=True) != eo.LOGIN_OK:
+        raise SystemExit(f"second login {account!r} failed")
+    enter(s, character)
     c = Client(s, name)
     c.packets(1.0)  # the welcome's packets; entering counts as an action (last_action_tick)
-    return server, c, db
+    return c
 
 
 def refused_step(a, refresh: bool) -> None:

@@ -5,19 +5,25 @@ Usage: python -I tools/release.py [--out DIR] [--no-build] [--no-linux] [--verif
 Builds, then packs, into out/release/ (or --out):
   eo-verity-VERSION-server-windows-x64.zip   verity-server.exe, verity-dbtool.exe (preset windows-clang-release)
   eo-verity-VERSION-server-linux-x64.tar.gz  verity-server, verity-dbtool (server/docker/Dockerfile, stage release-bin)
-  eo-verity-VERSION-web.zip                  the operator release of the page (client/tools/build.py web --operator)
-  eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, soundfont.py,
-                                             startup-assets.json) with the client's faces drawn from freely
-                                             licensed fonts (tools/release/fonts.py), for any OS with Python
+  eo-verity-VERSION-web.zip                  the operator release of the page (client/tools/build.py web --operator):
+                                             site/ the 0.0.28 client's, site-0.3.29k/ the 0.3.29K client's
+                                             (--client 0.3.29k), each a whole page
+  eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, egfpatch.py, soundfont.py,
+                                             startup-assets.json, startup-assets-0.3.29k.json) with the
+                                             client's faces drawn from freely licensed fonts
+                                             (tools/release/fonts.py), for any OS with Python
   SHA256SUMS                                 the packages' SHA-256
 Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
-LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time.
+LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time. The presets/ folder's
+per-version files (docs/VERSIONS_PLAN.md, 3.4) go where what they configure is: a preset's setup.ini and
+verity-site.json in the web package, its verity.ini.fragment in the server packages.
 
 VERSION (the repository's VERSION file) is the one source of the version: the CMake projects read it, the server and
 the dbtool print it, the page's verity-version.json carries it. Packing checks each build says the same.
 
 --no-build   packs what is already built (build/windows-clang-release/server, build/client-web-release-operator,
-             out/release-linux-bin, build/client-native-release/verity_fontgen.exe); the fonts are drawn again.
+             build/client-web-release-operator-0.3.29k, out/release-linux-bin,
+             build/client-native-release/verity_fontgen.exe); the fonts are drawn again.
 --no-linux   no Linux package (no Docker on this machine): the Windows server and the web packages only.
 --verify     checks packages already made (the same checks as after packing) and builds nothing.
 
@@ -59,6 +65,7 @@ PROJECT = "eo-verity"
 MANIFEST = "MANIFEST.txt"
 WINDOWS_BUILD = REPO / "build" / "windows-clang-release" / "server"
 WEB_BUILD = REPO / "build" / "client-web-release-operator"
+WEB_BUILD_0329K = REPO / "build" / "client-web-release-operator-0.3.29k"
 LINUX_BUILD = REPO / "out" / "release-linux-bin"
 FONTGEN = REPO / "build" / "client-native-release" / "verity_fontgen.exe"
 FREE_FONTS = REPO / "out" / "release-fonts"
@@ -90,6 +97,20 @@ class Package:
     archive: str  # "zip" or "tar.gz"
     allowed: tuple[str, ...]  # fnmatch patterns, relative to the package's top folder
     required: tuple[str, ...]  # files that must be there
+    # Files required from a version on, as (version, files): a package of an earlier version (1.0.0's, which
+    # verify still checks) is complete without them.
+    required_since: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def required_for(self, ver: str | None) -> tuple[str, ...]:
+        files = self.required
+        for since, added in self.required_since:
+            if ver is None or version_key(ver) >= version_key(since):
+                files += added
+        return files
+
+
+def version_key(ver: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in ver.split("."))
 
 
 COMMON_ALLOWED = (MANIFEST, "QUICKSTART.md", "CHANGELOG.md", "VERSION", "LICENSE*", "NOTICE*",
@@ -105,20 +126,44 @@ TOOLS_FILES = ("assets.py", "soundfont.py", "startup-assets.json", "LICENSE-Gene
                "fonts/LICENSE-Wine-fonts.txt", "fonts/LICENSE-Liberation.txt") + FONT_SOURCE
 WEB_SITE = ("site/index.html", "site/verity_client.js", "site/verity_client.wasm", "site/verity-loader.js",
             "site/verity-build.js", "site/verity-site.json", "site/verity-version.json")
+# 1.1.0 (docs/VERSIONS_PLAN.md): the 0.3 graphics updates' module, 0.3.29K's start-up list, and the presets.
+TOOLS_SINCE_1_1 = ("egfpatch.py", "startup-assets-0.3.29k.json")
+# 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
+# one client (3.3), and each page's verity-version.json is its own build's.
+SITE_0329K = "site-0.3.29k"
+WEB_SITE_0329K = tuple(f"{SITE_0329K}/{name}" for name in (
+    "index.html", "verity_client-0.3.29k.js", "verity_client-0.3.29k.wasm", "verity-loader.js", "verity-build.js",
+    "verity-site.json", "verity-version.json"))
+PRESETS = REPO / "presets"
+PRESET_VERSIONS = ("0.0.28", "0.3.29k")
+PRESET_SITE = ("setup.ini", "verity-site.json")
+PRESET_SERVER = ("verity.ini.fragment",)
+# Each preset's README (what the preset is and how to use it) goes in every package that ships the preset.
+PRESET_README = "README.txt"
+WEB_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS for name in PRESET_SITE)
+SERVER_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS for name in PRESET_SERVER + (PRESET_README,))
 
 PACKAGES = {
     "windows": Package("server-windows-x64", "zip",
-                       COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
-                       COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe")),
+                       COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe",
+                                                         "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                       COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
+                       (("1.1.0", SERVER_PRESETS),)),
     "linux": Package("server-linux-x64", "tar.gz",
-                     COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
-                     COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool")),
+                     COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool",
+                                                       "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                     COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
+                     (("1.1.0", SERVER_PRESETS),)),
     "web": Package("web", "zip",
-                   COMMON_ALLOWED + WEB_SITE + ("site/verity-*.js", "examples/setup.ini"),
-                   COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",)),
+                   COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
+                   + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
+                      "presets/*/verity-site.json", "presets/*/README.txt"),
+                   COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",), (("1.1.0", WEB_PRESETS + WEB_SITE_0329K),)),
     "tools": Package("tools", "zip",
-                     COMMON_ALLOWED + TOOLS_FILES + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
-                     COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont")),
+                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1
+                     + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
+                     COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"),
+                     (("1.1.0", TOOLS_SINCE_1_1),)),
 }
 
 
@@ -163,8 +208,9 @@ def denied_reason(path: str, data: bytes | None = None) -> str | None:
     return None
 
 
-def check_files(package: Package, files: dict[str, bytes]) -> list[str]:
-    """Every problem with a package's files (relative path -> bytes): denied, not allowed, required and missing."""
+def check_files(package: Package, files: dict[str, bytes], ver: str | None = None) -> list[str]:
+    """Every problem with a package's files (relative path -> bytes): denied, not allowed, required and missing.
+    `ver`: the package's version, for the files required from a version on (None: all of them)."""
     problems = []
     for path in sorted(files):
         reason = denied_reason(path, files[path])
@@ -172,7 +218,7 @@ def check_files(package: Package, files: dict[str, bytes]) -> list[str]:
             problems.append(f"{path}: denied: {reason}")
         elif not any(fnmatch.fnmatchcase(path, pattern) for pattern in package.allowed):
             problems.append(f"{path}: not on the {package.name} allow-list")
-    for path in package.required:
+    for path in package.required_for(ver):
         if path not in files:
             problems.append(f"{path}: required and missing")
     return problems
@@ -282,7 +328,7 @@ def verify(path: Path, package: Package, ver: str) -> list[str]:
         return [f"{path.name}: expected the name {expected}"]
     with tempfile.TemporaryDirectory(prefix="verity-release-") as scratch:
         files = read_archive(path, package_stem(ver, package), Path(scratch))
-    problems = check_files(package, files) + check_manifest(files)
+    problems = check_files(package, files, ver) + check_manifest(files)
     if files.get("VERSION", b"").decode("utf-8").strip() != ver:
         problems.append(f"VERSION: not {ver}")
     return [f"{path.name}: {problem}" for problem in problems]
@@ -331,8 +377,9 @@ def build_windows() -> None:
 
 
 def build_web() -> None:
-    run([sys.executable, "-I", str(REPO / "client" / "tools" / "build.py"), "web", "--config", "Release",
-         "--operator"])
+    for client in ("0.0.28", "0.3.29k"):
+        run([sys.executable, "-I", str(REPO / "client" / "tools" / "build.py"), "web", "--config", "Release",
+             "--operator", "--client", client])
 
 
 def build_fontgen() -> None:
@@ -365,7 +412,7 @@ def music_licence() -> bytes:
 
 def tools_files(ver: str, fonts: dict[str, bytes]) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "tools" / "QUICKSTART.md")
-    for name in ("assets.py", "soundfont.py", "startup-assets.json"):
+    for name in ("assets.py", "egfpatch.py", "soundfont.py", "startup-assets.json", "startup-assets-0.3.29k.json"):
         files[name] = read(REPO / "client" / "tools" / name)
     files["LICENSE-GeneralUser-GS.txt"] = music_licence()
     files.update(fonts)
@@ -410,8 +457,20 @@ def changelog_has(ver: str) -> bool:
     return any(line.strip() == f"## {ver}" for line in text.splitlines())
 
 
+def preset_files(names: tuple[str, ...]) -> dict[str, bytes]:
+    """The presets' files of these names (presets/VERSION/NAME), those that exist."""
+    files = {}
+    for ver in PRESET_VERSIONS:
+        for name in names:
+            path = PRESETS / ver / name
+            if path.is_file():
+                files[f"presets/{ver}/{name}"] = path.read_bytes()
+    return files
+
+
 def server_files(ver: str, binaries: dict[str, Path]) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "server" / "QUICKSTART.md")
+    files.update(preset_files(PRESET_SERVER + (PRESET_README,)))
     files["config/verity.example.ini"] = read(REPO / "server" / "config" / "verity.example.ini")
     for schema in ("schema.sqlite.sql", "schema.mysql.sql"):
         files[f"sql/{schema}"] = read(REPO / "server" / "sql" / schema)
@@ -438,15 +497,26 @@ def check_linux_version(ver: str) -> None:
 def web_files(ver: str) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "web" / "QUICKSTART.md")
     files["examples/setup.ini"] = read(REPO / "tools" / "release" / "web" / "setup.ini")
-    names = ["index.html", "verity_client.js", "verity_client.wasm", "verity-site.json", "verity-version.json"]
-    names += sorted(path.name for path in WEB_BUILD.glob("verity-*.js"))
-    for name in names:
-        files[f"site/{name}"] = read(WEB_BUILD / name)
-    stamped = json.loads(files["site/verity-version.json"])
+    files.update(preset_files(PRESET_SITE + (PRESET_README,)))
+    files.update(site_files(ver, "site", WEB_BUILD, "verity_client", "0.0.28"))
+    files.update(site_files(ver, SITE_0329K, WEB_BUILD_0329K, "verity_client-0.3.29k", "0.3.29k"))
+    return files
+
+
+def site_files(ver: str, folder: str, build: Path, program: str, client: str) -> dict[str, bytes]:
+    """One client's page from its operator build, as the package's FOLDER/: checked to be that build of VERSION, of
+    that client (its verity-site.json), and without test hooks."""
+    names = ["index.html", f"{program}.js", f"{program}.wasm", "verity-site.json", "verity-version.json"]
+    names += sorted(path.name for path in build.glob("verity-*.js"))
+    files = {f"{folder}/{name}": read(build / name) for name in names}
+    stamped = json.loads(files[f"{folder}/verity-version.json"])
     if stamped.get("version") != ver:
-        raise ReleaseError(f"the page's verity-version.json says {stamped.get('version')!r}, not {ver}: rebuild it")
-    if b"verityTestHooks = false" not in files["site/verity-build.js"]:
-        raise ReleaseError("the page is not the operator release (verity-build.js keeps test hooks)")
+        raise ReleaseError(f"{folder}'s verity-version.json says {stamped.get('version')!r}, not {ver}: rebuild it")
+    if b"verityTestHooks = false" not in files[f"{folder}/verity-build.js"]:
+        raise ReleaseError(f"{folder} is not the operator release (verity-build.js keeps test hooks)")
+    site = json.loads(files[f"{folder}/verity-site.json"])
+    if site.get("client", {}).get("version", "0.0.28") != client:
+        raise ReleaseError(f"{folder}'s verity-site.json does not load the {client} client")
     return files
 
 
@@ -456,7 +526,7 @@ def pack(out: Path, ver: str, key: str, files: dict[str, bytes], when: int,
     package = PACKAGES[key]
     files = {path: data for path, data in files.items() if path != MANIFEST}
     files[MANIFEST] = manifest_text(files).encode()
-    problems = check_files(package, files) + check_fonts(files, fonts or {})
+    problems = check_files(package, files, ver) + check_fonts(files, fonts or {})
     if problems:
         raise ReleaseError(f"{package.name}: refusing to pack:\n  " + "\n  ".join(problems))
     target = out / package_file(ver, package)

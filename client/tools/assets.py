@@ -28,6 +28,15 @@ startup-assets.json and a fonts/ folder, and runs on Windows, Linux or macOS wit
               one the page dials (443 behind an https proxy, or the server's ws_port); never port 8078.
 
 --manifest-only  only the manifest and the compressed copies (after the data changed).
+--version     the archived client the assets are for: 0.0.28 (the default, everything as in 1.0.0) or 0.3.29k
+              (docs/VERSIONS_PLAN.md), whose default --out is the repository's assets-0.3.29k/.
+--update DIR  with --version 0.3.29k: the 0.3.29K release folder (default VERITY_GAME_DATA_03). The 0.3 releases
+              shipped no graphics libraries: --from gives the 0.0.28 data they update, and DIR adds the release's own
+              files (gfx/gfx026.egf and gfx/themes/, data/dat013.edf, the sfx/client, ctrl, effect and instr
+              folders) and its gfx-update/LLL-IIIII.bmp bitmaps, which are written into the copied libraries
+              (client/tools/egfpatch.py) as the release's updater did. No program of the release is run. Each
+              release's set holds every earlier one's bitmaps (0.3.29K's holds all of 0.3X's, four of them redrawn),
+              so the K folder alone is enough; --update may still be given more than once, applied in order.
 --map-index DIR  writes assets/verity/map-index.json from the server's map files in DIR (its maps/ folder; the
               client ships only a few maps, the server sends the rest when a player first warps there): per map, the
               maps its warps lead to and the bitmaps its tiles draw, by graphics library. The page fetches the
@@ -86,6 +95,12 @@ MANIFEST_PATH = "verity/manifest.json"
 # page fetches one bitmap with an HTTP Range request, or the whole pack (docs/client/ARCHITECTURE.md, asset loading).
 EGF_INDEX_PATH = "verity/egf-index.json"
 STARTUP_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "startup-assets.json")
+# The archived clients the assets can be made for (docs/VERSIONS_PLAN.md); 0.0.28 is the default and 1.0.0's.
+VERSIONS = ("0.0.28", "0.3.29k")
+# What a 0.3 release folder adds to the 0.0.28 data, besides its graphics updates.
+UPDATE_FOLDERS = ("gfx", "data", "sfx")
+UPDATE_BITMAPS = "gfx-update"
+UPDATE_SOURCE = os.environ.get("VERITY_GAME_DATA_03")
 STARTUP_FOLDER = "verity/startup"
 MAP_INDEX_PATH = "verity/map-index.json"
 # A map file's tile layers in file order (MapController::LoadMap), each with the graphics library its graphics come
@@ -151,6 +166,39 @@ def copy_data(source):
                 shutil.copy2(origin, target)
                 copied += 1
     print(f"data: {copied} files copied into {ASSETS}")
+
+
+def apply_update(update):
+    """A 0.3 release folder over the copied 0.0.28 data: its own files copied in, then its graphics updates written
+    into the copied libraries (egfpatch.py). Only files are read from the folder; nothing in it is run."""
+    import egfpatch  # noqa: PLC0415  (client/tools/egfpatch.py; only a 0.3 run needs it)
+
+    if not os.path.isdir(os.path.join(update, UPDATE_BITMAPS)):
+        sys.exit(f"not a 0.3 release folder (no {UPDATE_BITMAPS}/): {update}")
+    copied = 0
+    for folder in UPDATE_FOLDERS:
+        src = os.path.join(update, folder)
+        if not os.path.isdir(src):
+            continue
+        for root, _dirs, files in os.walk(src):
+            out = os.path.normpath(os.path.join(ASSETS, folder, os.path.relpath(root, src)))
+            os.makedirs(out, exist_ok=True)
+            for name in files:
+                if name.lower().endswith((".exe", ".dll")):
+                    continue
+                shutil.copy2(os.path.join(root, name), os.path.join(out, name))
+                copied += 1
+    patched = 0
+    for library, bitmaps in sorted(egfpatch.updates_in(os.path.join(update, UPDATE_BITMAPS)).items()):
+        path = os.path.join(ASSETS, "gfx", f"gfx{library:03d}.egf")
+        if not os.path.exists(path):
+            sys.exit(f"the update writes into gfx{library:03d}.egf, which --from does not have")
+        with open(path, "rb") as handle:
+            data = egfpatch.patch_library(handle.read(), bitmaps)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        patched += len(bitmaps)
+    print(f"update: {copied} files copied, {patched} bitmaps written into the libraries")
 
 
 def make_fonts(quality):
@@ -226,7 +274,20 @@ def main():
     parser.add_argument("--manifest-only", action="store_true")
     parser.add_argument("--map-index", default=None)
     parser.add_argument("--music-bank", default=None)
+    parser.add_argument("--version", choices=VERSIONS, default="0.0.28")
+    parser.add_argument("--update", action="append", default=None)
     args = parser.parse_args()
+    if args.version == "0.0.28" and args.update is not None:
+        sys.exit("--update is for --version 0.3.29k")
+    if args.update is None and UPDATE_SOURCE:
+        args.update = [UPDATE_SOURCE]
+    if args.version != "0.0.28":
+        if not (args.update or args.fonts_only or args.manifest_only):
+            sys.exit("--version 0.3.29k needs --update <the 0.3.29K release folder> (or VERITY_GAME_DATA_03)")
+        args.out = args.out or os.path.join(REPO, f"assets-{args.version}")
+        # Each version's start-up list is learned from its own client (learn_startup.py); none yet means no packs.
+        global STARTUP_LIST  # noqa: PLW0603
+        STARTUP_LIST = os.path.join(os.path.dirname(STARTUP_LIST), f"startup-assets-{args.version}.json")
     if args.site_server:
         site_address(args.site_server)  # a wrong address stops the run before anything is copied
     if args.source is None and not (args.fonts_only or args.manifest_only):
@@ -243,6 +304,9 @@ def main():
         return
     if not args.fonts_only:
         copy_data(args.source)
+        if args.version != "0.0.28":
+            for update in args.update:
+                apply_update(update)
         soundfont.make_bank(args.music_bank, soundfont.OUT)
     if fonts:
         copy_fonts(fonts)

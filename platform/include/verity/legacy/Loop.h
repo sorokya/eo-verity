@@ -13,6 +13,12 @@ void AddIdleHooks(std::function<void()> before, std::function<void()> after);
 void RunBeforeIdleHook();
 void RunAfterIdleHook();
 
+// Run by the application loop once a pass, after the input and the sockets' messages, in the order they were added:
+// messages from outside the game, delivered as the message loop delivered Windows' own (0.3.29K: the page's window
+// menu, platform/src/legacy-0.3/Legacy03.cpp).
+void AddMessageHook(std::function<void()> hook);
+void RunMessageHooks();
+
 // The multimedia timer ticks run since start, and the program clock time (ms) the latest one was due at.
 std::uint64_t MultimediaTicks();
 double LastMultimediaTickMs();

@@ -10,7 +10,7 @@ author to approve. Each quirk below is listed with the code that has it and wher
 | quirk | where | reference |
 |---|---|---|
 | Creating a guild adds only the first player who accepted the invite; the others stay without a guild | `Packets.cpp`, the guild handler (`AC_NEW`: only the player whose `guild_inviter_id` is the creator's own id goes on) | FEATURES.md row 38 (creation needs 10 guildless players on the map, beyond the two-player harness) |
-| A ban on one address covers its whole /24 | `Banned.cpp` (`AddBan`, `IsBanned`) | no test of its own yet (the server lane's to add) |
+| A ban on one address covers its whole /24 | `Banned.cpp` (`AddBan`, `IsBanned`) | no test of its own yet |
 | The bank deposit's limit is a balance over 100000000000, which the 32-bit balance can never hold, so the check never refuses a deposit, even one that takes the balance past 2^31 | `Packets.cpp`, the bank deposit (`OP_BANK AC_ADD`) | server ADAPTATIONS A-WARN-1 (the comparison kept as written) |
 | A login with the account name in another case works: the account lookup compares names without case (MySQL's case-insensitive collation) | `Packets.cpp`, the login (`WHERE account = '...'`); `MYSQL_CI` on SQLite | [docs/server/SCHEMA.md](server/SCHEMA.md) (the `MYSQL_CI` collation) |
 | A query that repeats one of the same player and kind still queued, or run within about 25 ms, is dropped | `Mysqltask.cpp`, `mySQLbuffer::EnqueueTask` | [docs/server/SEMANTICS.md](server/SEMANTICS.md) S-DBDEDUPE |

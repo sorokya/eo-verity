@@ -1,4 +1,4 @@
-"""Inventory of the platform surface the 0.0.28 GameClient source uses.
+"""Inventory of the platform surface an archived GameClient source uses (0.0.28, or 0.3.29K: 0.3.x/GameClient/src).
 
 Reads the archived C++ Builder 5 source (read-only) and counts every use of an API the game code does not define
 itself: Borland language extensions, VCL classes and their members, the TDx DirectX wrappers, DirectX constants,
@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 BORLAND_EXTENSIONS = {
     "__fastcall", "__property", "__closure", "__published", "__classid", "__finally", "__stdcall", "PACKAGE",
     "WINAPI", "USEUNIT", "USEOBJ", "USERES", "USEFORM", "USELIB", "hdrstop", "smart_init", "package",
+    # 0.3.29K: the form's message map (Sysmenu: the system menu's commands)
+    "BEGIN_MESSAGE_MAP", "END_MESSAGE_MAP",
 }
 
 VCL_TYPES = {
@@ -39,6 +41,8 @@ VCL_TYPES = {
     # namespaces the VCL headers declare
     "System", "Classes", "Controls", "Forms", "Graphics", "Windows", "Sysutils", "SysUtils", "Scktcomp",
     "ScktComp", "Registry", "Clipbrd", "AppEvnts", "ExtCtrls", "DBTables",
+    # 0.3.29K
+    "TAbstractSocket", "TCustomForm", "TWMSysCommand", "Dialogs",
 }
 
 VCL_GLOBALS = {"Application", "Screen", "Mouse", "Clipboard"}
@@ -47,12 +51,15 @@ VCL_CONSTANTS = {
     "clBlack", "clWhite", "clGray", "clGreen", "bsClear", "bsSolid", "bsNone", "bsSizeable", "bsSingle",
     "psSolid", "psClear", "fsUnderline", "fsBold", "fsNormal", "poScreenCenter", "crDefault", "ssAlt", "biMaximize",
     "fmOpenRead", "mtError", "mbOK", "mrOk",
+    # 0.3.29K
+    "mtWarning", "mtInformation", "mbAbort", "mbIgnore", "mrAbort", "mbLeft", "poDesktopCenter", "poDesigned",
+    "crNone",
 }
 
 FORM_IMPLICIT_MEMBERS = {
     # TForm members used without `this->` inside TMainForm's own methods
     "Height", "Width", "ClientHeight", "ClientWidth", "BorderStyle", "Position", "Handle", "FormStyle",
-    "BorderIcons", "BoundsRect",
+    "BorderIcons", "BoundsRect", "Left", "Top",
 }
 
 SYSUTILS_FUNCTIONS = {
@@ -82,12 +89,21 @@ WIN32_FUNCTIONS = {
     "GetGValue": "gdi32 macro", "GetBValue": "gdi32 macro", "SelectObject": "gdi32",
     "CreateCompatibleDC": "gdi32", "DeleteDC": "gdi32", "timeSetEvent": "winmm", "timeKillEvent": "winmm",
     "CoInitialize": "ole32", "CoUninitialize": "ole32", "CoCreateInstance": "ole32",
+    # 0.3.29K
+    "LoadLibraryExA": "kernel32", "GetSystemMenu": "user32", "CreatePopupMenu": "user32", "InsertMenuA": "user32",
+    "CheckMenuItem": "user32", "CheckMenuRadioItem": "user32", "GetDC": "user32", "ReleaseDC": "user32",
+    "SetPixel": "gdi32", "SetStretchBltMode": "gdi32", "StretchBlt": "gdi32", "xMonitorFromWindow": "multimon.h",
+    "xGetMonitorInfo": "multimon.h",
 }
 
 WIN32_TYPES_CONSTANTS = {
     "HDC", "HMODULE", "HINSTANCE", "HANDLE", "HWND", "DWORD", "DWORD_PTR", "WORD", "Word", "BYTE", "UINT", "LPCSTR",
     "LPSTR", "LPVOID", "WCHAR", "GUID", "SRCCOPY", "CP_ACP", "MB_PRECOMPOSED", "HKEY_CURRENT_USER",
     "SW_SHOWMAXIMIZED", "VK_F4", "VK_SNAPSHOT", "TIME_PERIODIC", "CLSCTX_INPROC",
+    # 0.3.29K
+    "_GUID", "HMENU", "MF_BYPOSITION", "MF_BYCOMMAND", "MF_CHECKED", "MF_UNCHECKED", "MF_SEPARATOR", "MF_POPUP",
+    "CF_TEXT", "VK_F10", "COLORONCOLOR", "WM_SYSCOMMAND", "tagMONITORINFO", "MONITOR_DEFAULTTONEAREST",
+    "MONITORINFOF_PRIMARY",
 }
 
 DIRECTMUSIC = {
@@ -95,6 +111,7 @@ DIRECTMUSIC = {
     "CLSID_DirectMusicPerformance", "IID_IDirectMusicPerformance", "CLSID_DirectMusicLoader",
     "IID_IDirectMusicLoader", "GUID_Unload", "DMUS_OBJECTDESC", "GUID_DirectMusicAllTypes",
     "CLSID_DirectMusicSegment", "IID_IDirectMusicSegment", "GUID_StandardMIDIFile", "GUID_Download",
+    "GUID_PerfMasterVolume",
 }
 
 TDX_TYPES = {
@@ -103,6 +120,7 @@ TDX_TYPES = {
     "TDIDevCaps", "TDIKeyboardState", "TDx_Draw_Library_Install", "TDx_Input_Library_Install",
     "TDx_Sound_Library_Install", "TDx_Input_Library_Defns", "TDx_Draw_Library_Icons", "TDx_Sound_Library_Icons",
     "TDx_Input_Library_Icons", "TDx_SoundBuffer", "TDx_Sound", "TDSBufferDesc", "TDx_InputDevice", "TDx_Input",
+    "TDIData",
 }
 
 DX_CONSTANT_PREFIXES = ("DDBLTFAST_", "DDBLT_", "DDCKEY_", "DDSD_", "DDSCAPS_", "DDERR_", "DDLOCK_", "DDFLIP_",
@@ -390,7 +408,10 @@ def main(argv: list[str]) -> int:
         for name, count in result["unclassified"].most_common():
             print(name, count)
         return 1 if result["unclassified"] else 0
-    text = render(result, "endless-online-archive/0.0.x/0.0.28/GameClient/src")
+    # The archive's own path for the source line: 0.0.x/0.0.28/GameClient/src or 0.3.x/GameClient/src.
+    parts = os.path.normpath(os.path.abspath(args.src)).replace(os.sep, "/").split("/")
+    line = "0.3.x" if "0.3.x" in parts else "0.0.x/0.0.28"
+    text = render(result, f"endless-online-archive/{line}/GameClient/src")
     if args.out:
         with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text + "\n")

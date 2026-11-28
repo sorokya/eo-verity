@@ -19,7 +19,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(VerityWarnings)
 include(VeritySanitizers)
 
-# The server does not build for the browser; the client lane owns the client and platform trees.
+# The server does not build for the browser.
 if(EMSCRIPTEN)
     set(_verity_server_default OFF)
 else()

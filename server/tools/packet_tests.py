@@ -36,13 +36,13 @@ the end) blanks bytes that differ by design in both the packet and the trace: a 
 position.
 
 provenance "derived": the expectations were read from the original code, not yet trace-confirmed. A trace provenance
-names a capture of the original 0.0.28 server (the ORACLE lane's oracle-out/ JSONL, one session per file: see
+names a capture of the original 0.0.28 server (the oracle captures' oracle-out/ JSONL, one session per file: see
 Trace). The runner then takes each expectation's bytes from that trace instead: the k-th expected packet of a family/action on a
 connection is checked against the k-th server packet of that family/action in the session, through the same `??`,
 `..` and `<var>` masks. Switching a test to trace-confirmed is an edit of its provenance field only.
 
-Listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at the lowest CPU priority; a new SQLite
-database per test.
+Listeners on 127.0.0.1 only, on proved-free high ports (never 8078), at below-normal CPU priority
+(smoke_listeners.Server); a new SQLite database per test.
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ def match(template: str, data: bytes, values: dict[str, int]) -> None:
 class Trace:
     """The server packets of one oracle session, by family/action, in order.
 
-    The ORACLE lane's format: a header line {"session": n, "name": ...}, then records {"ev": "connect" | "in" |
+    The oracle captures' format: a header line {"session": n, "name": ...}, then records {"ev": "connect" | "in" |
     "out" | "disconnect" | ..., "sock", "tick", "ms", "hex"} with the bytes as they crossed the wire. Each socket's
     first server packet is the raw init reply (kept under INIT); the later ones are decoded with the server multiple
     it announced.
