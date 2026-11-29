@@ -92,11 +92,11 @@ def stage_tools(_args) -> int:
     code = run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "client", "tools")])
     if code:
         return code
-    # The repository's own tools (tools/: doctor.py).
+    # The repository's own Python tests: its docs, the suite, the migration harness and the world tool.
     code = run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "tools")])
     if code:
         return code
-    # The release packages' checks (tools/release.py): allow-list, deny-list, manifest, one version.
+    # The tools package's asset step as verity-release lays it out (the packages' own checks are tools/release/tests).
     return run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "release")])
 
 

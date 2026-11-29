@@ -470,10 +470,10 @@ One importer serves both: `--source eoserv` and `--source etheos` differ only in
 | database | normalised (`character_inventory`, `character_bank`, `character_spells`, `guild_ranks`), numeric ids, foreign keys, `DATETIME`, UTF-8 | its own reader; ids are kept as `ident` |
 | passwords | Argon2id of name + password | carried as they are (2.3) |
 | bans | per account or IP, `duration` in minutes | 1.6 |
-| pubs | single binary files; optional JSON pubs (`generate_pub`, [R] `config/Config.toml:50`) | re-split; with `generate_pub`, read from the JSON REOSERV builds them from |
-| server pubs | the original's own five files | copied |
+| pubs | single binary files; optional JSON pubs (`generate_pub`, [R] `config/Config.toml:50`) | re-split; with `generate_pub`, read from the JSON REOSERV builds them from. A JSON number beyond a double's range is refused, as REOSERV's reader (serde_json) refuses it: the file is reported unreadable |
+| server pubs | the original's own five files, or the older `serv_*.epf`; numbers in eolib's encoding (a 0 byte is a zero digit, like 254) | read as REOSERV reads them, written in the original's layout |
 | quests | `.eqf` through `eoplus` | the same translator as EOSERV |
-| config | `Config.toml`, `*.ron` | the TOML keys map to server.ini where they exist; the RON files have no counterpart |
+| config | `Config.toml` with `Config.local.toml` over it, `*.ron` | each value taken as REOSERV takes it (config-rs); the TOML keys map to server.ini where they exist; the RON files have no counterpart |
 | clients | `max_version = "0.3.29"` ([R] `config/Config.toml:42`) | REOSERV servers may have 0.3 players: set `[game] clients` to match |
 
 The REOSERV notes point to Cirras/eo-quests, the official quests in EQF form ([R] `data/quests/README.md`). They are
@@ -969,7 +969,7 @@ report listed.
 
 Two components were built side by side: the database import in `verity-dbtool` (C++, steps D1 to D4) and the world
 tool (Python, in the tools package, steps W1 to W3). No file belongs to both. Each step ends with
-`python -I tools/test.py` green, the gates its files touch (AGENTS.md, "Done means"), and its docs.
+`verity-test` green, the gates its files touch (AGENTS.md, "Done means"), and its docs.
 
 ### 14.1 Contracts between the two tools
 
@@ -1044,7 +1044,7 @@ These are fixed. A change updates this document first, and both tools with it.
 |---|---|
 | `client/tools/verity_worldtool.py`, `client/tools/worldimport/` (new) | the world tool: pubs, INI, EQF, TOML, RON, the report |
 | `client/tools/assets.py` | `--overlay` only |
-| `tools/release.py`, `tests/release/test_release.py` | the world tool's entries in the tools package's allow-list, with `required_since` 1.3.0; the migration guide in every package |
+| `tools/release/Release.cpp`, `tools/release/tests/release_test.cpp` | the world tool's entries in the tools package's allow-list, with `required_since` 1.3.0; the migration guide in every package |
 | `docs/OPERATING.md`, `docs/MIGRATING_FROM_EOSERV.md` | the overlay step; the tools package's new file; the migration guide |
 | `tests/tools/test_worldtool.py` (new), and the overlay case in `assets.py`'s tests | 10.2, 10.3, 10.4 |
 | `tests/tools/import_fixtures/world.py`, `sample.py`, `tests/fixtures/import/world/`, `tests/fixtures/import/quests/` (new) | the world fixtures, the sample EOSERV install, the golden translated quests |

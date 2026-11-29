@@ -8,7 +8,7 @@
 //                       [--face NAME=SUBSTITUTE]...
 //
 // By default the faces are the client's own, as installed on this machine (the original's pixels). The release
-// packages draw them from freely licensed fonts instead (tools/release/fonts.py): --font-file loads a font file for
+// packages draw them from freely licensed fonts instead (tools/release/Fonts.cpp): --font-file loads a font file for
 // this process only (AddFontResourceEx, FR_PRIVATE; nothing is installed), and --face NAME=SUBSTITUTE draws the
 // client's face NAME with SUBSTITUTE, writing it under NAME. A substitute GDI does not resolve to is an error.
 #ifndef NOMINMAX
