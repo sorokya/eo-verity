@@ -56,9 +56,18 @@ public:
         c.init();
         EXPECT_EQ(CreateAccount(world_, c, {"alice"}), AccountReply_Created);
         auto db = open(world_);
+        // the reply comes before the database thread writes the row: wait for it (settle gives up after a second)
+        const std::string find = "SELECT ident FROM endl_accounts WHERE account = 'alice'";
+        for (int tries = 0; tries < 30 && db->query(find)->rows.empty(); ++tries) {
+            world_.settle();
+        }
+        const auto found = db->query(find);
+        if (found->rows.empty()) {
+            ADD_FAILURE() << "the account alice was never written";
+            return;
+        }
         db->exec("UPDATE endl_accounts SET password = '', password_hash = NULL WHERE account = 'alice'");
-        const std::string ident =
-            db->query("SELECT ident FROM endl_accounts WHERE account = 'alice'")->rows[0][0].value_or("");
+        const std::string ident = found->rows[0][0].value_or("");
         db->exec("INSERT INTO endl_import_passwords (ident_account, scheme, salt, stored) VALUES (" + ident +
                  ", 'eoserv-sha256', 'pepper', '" +
                  security::WrapEoservSha256(security::Sha256Hex("pepperaliceSecret#1"), fastArgon2id()) + "')");
@@ -123,7 +132,23 @@ TEST(ImportedLogin, TheCarriedPasswordIsCheckedAsThePlayerTypedIt)
     EXPECT_FALSE(storedHash(imported.world(), "alice").has_value());
     EXPECT_EQ(port::ImportedPasswordCount(), 1U);
     EXPECT_EQ(imported.login("10.0.0.3", "Secret#1"), LoginReply_Ok);
+    // the next login finds the hash that one wrote, and the carried value goes
+    EXPECT_TRUE(accepted(imported.login("10.0.0.4", "secret1")));
     EXPECT_EQ(port::ImportedPasswordCount(), 0U);
+}
+
+// The password is checked before the ban and the other refusals: a refused login writes no hash, so the carried value
+// must still be there for the next one
+TEST(ImportedLogin, ALoginRefusedAfterThePasswordKeepsTheCarriedPassword)
+{
+    Imported imported;
+    open(imported.world())->exec("UPDATE endl_accounts SET banned = 1 WHERE account = 'alice'");
+    EXPECT_EQ(imported.login("10.0.0.1", "Secret#1"), LoginReply_Banned);
+    EXPECT_FALSE(storedHash(imported.world(), "alice").has_value());
+    EXPECT_EQ(port::ImportedPasswordCount(), 1U);
+    open(imported.world())->exec("UPDATE endl_accounts SET banned = 0 WHERE account = 'alice'");
+    EXPECT_EQ(imported.login("10.0.0.2", "Secret#1"), LoginReply_Ok);
+    EXPECT_TRUE(storedHash(imported.world(), "alice").has_value());
 }
 
 TEST(ImportedLogin, TheHashTheFirstLoginStoresIsOfTheOriginalsFormOfThePassword)

@@ -19,6 +19,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(VerityWarnings)
 include(VeritySanitizers)
 include(VerityReproducible)
+include(VerityIcon)
 
 # The server does not build for the browser.
 if(EMSCRIPTEN)
@@ -54,6 +55,9 @@ endif()
 
 if(VERITY_BUILD_TESTS)
     enable_testing()
+    # The page's icons and web app manifest, and the programs' Windows icons (branding/README.md).
+    add_test(NAME branding_assets COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/branding/check_branding.cmake")
 endif()
 
 add_subdirectory(compat/core)
@@ -72,6 +76,11 @@ endif()
 
 if(VERITY_BUILD_SERVER)
     add_subdirectory(server)
+    # The programs' Windows icons (branding/icons, cmake/VerityIcon.cmake).
+    verity_add_icon(verity-server "${CMAKE_CURRENT_SOURCE_DIR}/branding/icons/verity-server/verity-server.ico"
+        DESCRIPTION "EO Verity game server")
+    verity_add_icon(verity-dbtool "${CMAKE_CURRENT_SOURCE_DIR}/branding/icons/verity-dbtool/verity-dbtool.ico"
+        DESCRIPTION "EO Verity database tool")
     if(VERITY_BUILD_TESTS)
         add_subdirectory(tests/server)
     endif()

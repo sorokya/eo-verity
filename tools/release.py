@@ -157,6 +157,11 @@ SITE_0329K = "site-0.3.29k"
 WEB_SITE_0329K = tuple(f"{SITE_0329K}/{name}" for name in (
     "index.html", "verity_client-0.3.29k.js", "verity_client-0.3.29k.wasm", "verity-loader.js", "verity-build.js",
     "verity-site.json", "verity-version.json"))
+# 1.3.0: each page's icons and web app manifest (branding/README.md), as client/web holds them.
+PAGE_ICONS = ("verity.webmanifest", "icons/favicon.svg", "icons/favicon-16.png", "icons/favicon-32.png",
+              "icons/apple-touch-icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
+              "icons/icon-maskable-512.png")
+WEB_ICONS_SINCE_1_3 = tuple(f"{folder}/{name}" for folder in ("site", SITE_0329K) for name in PAGE_ICONS)
 PRESETS = REPO / "presets"
 PRESET_VERSIONS = ("0.0.28", "0.3.29k", "0.3.29k-extended")
 # 1.2.0: the 0.3.29K client with its fixes on and the server's 0.3 extras (presets/0.3.29k-extended/README.txt).
@@ -188,11 +193,12 @@ PACKAGES = {
                      (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2),
                       ("1.3.0", GUIDE_SINCE_1_3 + DOCKER_SINCE_1_3))),
     "web": Package("web", "zip",
-                   COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
+                   COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K + WEB_ICONS_SINCE_1_3
                    + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
                       "presets/*/verity-site.json", "presets/*/README.txt"),
                    COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",),
-                   (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2))),
+                   (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2),
+                    ("1.3.0", WEB_ICONS_SINCE_1_3))),
     "tools": Package("tools", "zip",
                      COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1 + TOOLS_SINCE_1_3 + GUIDE_SINCE_1_3
                      + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
@@ -553,6 +559,8 @@ def site_files(ver: str, folder: str, build: Path, program: str, client: str) ->
     that client (its verity-site.json), and without test hooks."""
     names = ["index.html", f"{program}.js", f"{program}.wasm", "verity-site.json", "verity-version.json"]
     names += sorted(path.name for path in build.glob("verity-*.js"))
+    if version_key(ver) >= version_key("1.3.0"):
+        names += PAGE_ICONS
     files = {f"{folder}/{name}": read(build / name) for name in names}
     stamped = json.loads(files[f"{folder}/verity-version.json"])
     if stamped.get("version") != ver:

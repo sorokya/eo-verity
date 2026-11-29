@@ -1,6 +1,7 @@
 // verity-dbtool import-eoserv --source reoserv (docs/server/EOSERV_IMPORT.md 1.1 to 1.7, 2, 3, 6.3, 7.2): a REOSERV
 // database (data/migrations 0001 to 0003: normalised tables, numeric ids, UTF-8 text) into the original's rows.
 // REOSERV's ids are kept as the original's idents; its text is encoded to Windows-1252.
+#include "db/ImportTables.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
 #include "tools/import/Eoserv.h"
@@ -146,22 +147,35 @@ private:
         std::map<long long, std::array<std::string, 9>> ranks;
         if (const Table* r = source_.table("guild_ranks"); r != nullptr) {
             for (const auto& row : r->rows) {
-                const long long index = toInt(get(*r, row, "index"), -1);
+                const long long index = intOf(*r, row, "index", -1);
                 if (index >= 0 && index < 9) {
                     // REOSERV's index 0 is the leader's rank, the original's rank1 (create_guild_ranks.sql)
-                    ranks[toInt(get(*r, row, "guild_id"))][static_cast<std::size_t>(index)] =
-                        toText(get(*r, row, "rank"));
+                    ranks[intOf(*r, row, "guild_id")][static_cast<std::size_t>(index)] = toText(get(*r, row, "rank"));
                 }
             }
         }
+        TakenNames takenTags;
+        TakenNames takenNames;
         for (const auto& r : t->rows) {
             ++count.read;
-            const long long id = toInt(get(*t, r, "id"));
+            const long long id = intOf(*t, r, "id");
             const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
+            const std::string name = clientText(get(*t, r, "name"), "guilds", key, "name");
+            // the tag (3) and the name (24) as the original stores them: one guild of each; a member of one left out
+            // is guild_missing
+            const auto tagTaken = nameTaken(takenTags, tag, 3);
+            const auto nameTakenWhy = tagTaken ? std::nullopt : nameTaken(takenNames, name, 24);
+            if (tagTaken || nameTakenWhy) {
+                issue("duplicate_name", "guilds", key, tagTaken ? "tag" : "name", tagTaken ? *tagTaken : *nameTakenWhy);
+                ++count.skipped;
+                continue;
+            }
+            takeName(takenTags, tag, 3, tag);
+            takeName(takenNames, name, 24, toText(get(*t, r, "name")));
             Guild& guild = guildById_[id];
             guild.tag = fit(tag, 3, "guilds", key, "tag");
-            guild.name = fit(clientText(get(*t, r, "name"), "guilds", key, "name"), 24, "guilds", key, "name");
+            guild.name = fit(name, 24, "guilds", key, "name");
             TargetRow row;
             row.emplace_back("ident", number(id));
             row.emplace_back("tag", text(guild.tag));
@@ -169,7 +183,7 @@ private:
             row.emplace_back("description",
                              text(fit(clientText(get(*t, r, "description"), "guilds", key, "description"), 240,
                                       "guilds", key, "description")));
-            row.emplace_back("money", number(clamp(toInt(get(*t, r, "bank")), 0, 2147483647, "guilds", key, "bank")));
+            row.emplace_back("money", number(clamp(intOf(*t, r, "bank"), 0, 2147483647, "guilds", key, "bank")));
             row.emplace_back("signup", date(unixTimeOf(toText(get(*t, r, "created_at")))));
             const auto& names = ranks[id];
             for (std::size_t i = 0; i < 9; ++i) {
@@ -187,27 +201,24 @@ private:
     {
         Count& count = report_.counts["accounts"];
         const Table* t = source_.table("accounts");
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         for (const auto& r : t->rows) {
             ++count.read;
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;
-            const long long id = toInt(get(*t, r, "id"));
+            const long long id = intOf(*t, r, "id");
             const std::string account = OriginalSanitize(clientText(get(*t, r, "name"), "accounts", key, "name"));
-            const std::string k = nameKey(account);
-            if (account.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "accounts", key, "name",
-                      account.empty() ? "the name is empty once the original's rule is applied"
-                                      : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, account, kNameWidth)) {
+                issue("duplicate_name", "accounts", key, "name", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = sourceName;
+            takeName(seen, account, kNameWidth, sourceName);
             const long long created = unixTimeOf(toText(get(*t, r, "created_at")));
             accountName_[id] = sourceName;
             TargetRow row;
             row.emplace_back("ident", number(id));
-            row.emplace_back("account", text(fit(account, 16, "accounts", key, "name")));
+            row.emplace_back("account", text(fit(account, kNameWidth, "accounts", key, "name")));
             row.emplace_back("password", text(""));
             auto field = [&](const char* source, const char* column, std::size_t width) {
                 row.emplace_back(column,
@@ -235,9 +246,20 @@ private:
 
     void password(long long ident, const std::string& sourceName, const std::string& key, const std::string& stored)
     {
-        if (!security::IsArgon2idPhc(tools::Trim(stored))) {
+        const std::string value = tools::Trim(stored);
+        std::string why;
+        if (!security::IsArgon2idPhc(value)) {
+            why = "the stored value is not an Argon2id PHC string";
+        } else if (const std::string cost = security::CarriedCostTooHigh(value); !cost.empty()) {
+            why = "the stored value asks too much of a login: " + cost;
+        } else if (value.size() > db::kImportPasswordColumnBytes ||
+                   sourceName.size() > db::kImportPasswordColumnBytes) {
+            why = "the stored value or the account name is longer than the " +
+                  std::to_string(db::kImportPasswordColumnBytes) + " bytes endl_import_passwords holds";
+        }
+        if (!why.empty()) {
             issue("password_reset_required", "accounts", key, "password_hash",
-                  "the stored value is not an Argon2id PHC string; set a password with verity-dbtool set-password");
+                  why + "; set a password with verity-dbtool set-password");
             ++report_.passwords["reset_required"];
             return;
         }
@@ -306,7 +328,7 @@ private:
                 ++count.skipped;
                 continue;
             }
-            const long long minutes = toInt(get(*t, r, "duration"));
+            const long long minutes = intOf(*t, r, "duration");
             if (minutes != 0) {
                 const long long ends = unixTimeOf(toText(get(*t, r, "created_at"))) + (minutes * 60);
                 if (ends <= options_.now) {
@@ -363,8 +385,7 @@ private:
                 return;
             }
             for (const auto& r : t->rows) {
-                out[toInt(get(*t, r, "character_id"))].emplace_back(toInt(get(*t, r, idColumn)),
-                                                                    toInt(get(*t, r, amountColumn)));
+                out[intOf(*t, r, "character_id")].emplace_back(intOf(*t, r, idColumn), intOf(*t, r, amountColumn));
             }
         };
         entries("character_inventory", "item_id", "quantity", inventory_);
@@ -373,13 +394,13 @@ private:
         if (const Table* t = source_.table("character_quest_progress"); t != nullptr) {
             for (const auto& r : t->rows) {
                 Progress p;
-                p.questId = toInt(get(*t, r, "quest_id"));
-                p.state = toInt(get(*t, r, "state"));
+                p.questId = intOf(*t, r, "quest_id");
+                p.state = intOf(*t, r, "state");
                 p.npcKills = toText(get(*t, r, "npc_kills"));
-                p.playerKills = toInt(get(*t, r, "player_kills"));
+                p.playerKills = intOf(*t, r, "player_kills");
                 p.done = !tools::Trim(toText(get(*t, r, "done_at"))).empty();
-                p.completions = toInt(get(*t, r, "completions"));
-                quests_[toInt(get(*t, r, "character_id"))].push_back(std::move(p));
+                p.completions = intOf(*t, r, "completions");
+                quests_[intOf(*t, r, "character_id")].push_back(std::move(p));
             }
         }
     }
@@ -409,7 +430,7 @@ private:
         const Table* characters = source_.table("characters");
         std::map<long long, std::size_t> sourceCharacter;
         for (std::size_t i = 0; characters != nullptr && i < characters->rows.size(); ++i) {
-            sourceCharacter[toInt(get(*characters, characters->rows[i], "id"))] = i;
+            sourceCharacter[intOf(*characters, characters->rows[i], "id")] = i;
         }
         std::map<long long, std::size_t> outside; // board_id: posts on no board of the original's
         std::size_t onAdminBoard = 0;
@@ -418,7 +439,7 @@ private:
         std::reverse(rows.begin(), rows.end()); // newest first, as REOSERV lists them (get_board_posts.sql)
         for (const Row* r : rows) {
             ++count.read;
-            const long long board = toInt(get(*t, *r, "board_id"));
+            const long long board = intOf(*t, *r, "board_id");
             if (board < 1 || board > static_cast<long long>(kBoardCount)) {
                 ++outside[board];
                 ++count.skipped;
@@ -436,7 +457,7 @@ private:
                 continue;
             }
             const std::string key = "post=" + toText(get(*t, *r, "id"));
-            const long long characterId = toInt(get(*t, *r, "character_id"));
+            const long long characterId = intOf(*t, *r, "character_id");
             BoardPost post;
             if (const auto it = posterOf.find(characterId); it != posterOf.end()) {
                 post.poster = it->second;
@@ -498,43 +519,29 @@ private:
     {
         Count& count = report_.counts["characters"];
         const Table* t = source_.table("characters");
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         std::map<long long, int> perAccount;
         for (const auto& r : t->rows) {
             ++count.read;
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;
-            const long long id = toInt(get(*t, r, "id"));
+            const long long id = intOf(*t, r, "id");
             const std::string name = OriginalSanitize(clientText(get(*t, r, "name"), "characters", key, "name"));
-            const std::string k = nameKey(name);
-            const long long accountId = toInt(get(*t, r, "account_id"));
+            const long long accountId = intOf(*t, r, "account_id");
             if (accountName_.count(accountId) == 0) {
                 issue("character_orphaned", "characters", key, "account_id",
                       "its account " + std::to_string(accountId) + " is not in accounts");
                 ++count.skipped;
                 continue;
             }
-            if (name.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "characters", key, "name",
-                      name.empty() ? "the name is empty once the original's rule is applied"
-                                   : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
-                ++count.skipped;
+            if (!takeCharacterName(seen, perAccount, accountId, name, sourceName, key, "account_id", count)) {
                 continue;
-            }
-            seen[k] = sourceName;
-            if (name.size() > 12) {
-                issue("name_too_long_for_client", "characters", key, "name",
-                      std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
-            }
-            if (++perAccount[accountId] == 4) {
-                issue("over_slot_limit", "characters", key, "account_id",
-                      "the account's fourth character or later: the original lists the three highest");
             }
             TargetRow row;
             row.emplace_back("ident", number(id));
             row.emplace_back("ident_account", number(accountId));
             character(*t, r, id, key, row);
-            row.emplace_back("name", text(fit(name, 16, "characters", key, "name")));
+            row.emplace_back("name", text(fit(name, kNameWidth, "characters", key, "name")));
             row.emplace_back("signup", date(unixTimeOf(toText(get(*t, r, "created_at")))));
             row.emplace_back("online", number(0));
             out_.characters.push_back(std::move(row));
@@ -543,14 +550,17 @@ private:
         reportBaseStats(count.written);
     }
 
+    // REOSERV's names of the columns EOSERV keeps alike
+    static constexpr CharacterColumns kColumns{
+        "admin_level", "experience",   "hair_style",
+        "hair_color",  "gold_bank",    "bank_level",
+        "stat_points", "skill_points", {"strength", "wisdom", "intelligence", "agility", "constitution", "charisma"}};
+
     void character(const Table& t, const Row& r, long long id, const std::string& key, TargetRow& row)
     {
         const char* table = "characters";
         auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
-        auto intOf = [&](const char* column) { return toInt(get(t, r, column)); };
-        auto stat = [&](const char* source, const char* column) {
-            put(column, number(clamp(intOf(source), 0, 64000, table, key, source)));
-        };
+        auto intOf = [&](const char* column) { return this->intOf(t, r, column); };
         // guild (1.3, 1.4)
         std::string guildTag;
         std::string guildName;
@@ -571,50 +581,14 @@ private:
         }
         put("ident_guild", text(guildTag));
         put("ident_rank", number(rank));
-        long long cls = intOf("class");
-        if (cls == 0) {
-            cls = 1;
-            issue("defaulted", table, key, "class", "class 0 (none) becomes 1, the class the original creates with");
-        }
-        put("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
-        put("privilege", number(clamp(intOf("admin_level"), 0, 4, table, key, "admin_level")));
+        putClassAndPrivilege(t, r, key, kColumns, row);
         put("citizenship", number(home(t, r, key)));
         put("partner", text(fit(OriginalSanitize(tools::Trim(clientText(get(t, r, "partner"), table, key, "partner"))),
                                 16, table, key, "partner")));
         put("title", text(fit(clientText(get(t, r, "title"), table, key, "title"), 16, table, key, "title")));
         put("guild", text(guildName));
         put("rank", text(rankName));
-        put("experience", number(clamp(intOf("experience"), 0, 2147483647, table, key, "experience")));
-        const long long level = clamp(intOf("level"), 0, 250, table, key, "level", "level_clamped");
-        put("level", number(level));
-        put("gender", number(clamp(intOf("gender"), 0, 1, table, key, "gender")));
-        put("hairmodal", number(intOf("hair_style")));
-        put("haircolor", number(intOf("hair_color")));
-        put("skincolor", number(intOf("race")));
-        put("nav_map", number(intOf("map")));
-        put("nav_x", number(intOf("x")));
-        put("nav_y", number(intOf("y")));
-        put("nav_direction", number(clamp(intOf("direction"), 0, 3, table, key, "direction")));
-        const BaseStats base = LevelBase(static_cast<int>(level));
-        put("hp_max", number(base.hp));
-        stat("hp", "hp_now");
-        put("mp_max", number(base.tp));
-        stat("tp", "mp_now");
-        put("sp_max", number(base.sp));
-        put("clientusge", number(clamp(intOf("usage"), 0, 2147483647, table, key, "usage")));
-        put("money_bank", number(clamp(intOf("gold_bank"), 0, 2147483647, table, key, "gold_bank")));
-        put("locker_bank", number(clamp(intOf("bank_level"), 0, 127, table, key, "bank_level")));
-        // REOSERV karma 0 to 2000 (1000 neutral), as EOSERV's; the original keeps -1000 to 1000
-        put("alignment_good", number(clamp(intOf("karma") - 1000, -1000, 1000, table, key, "karma")));
-        put("alignment_evil", number(0));
-        stat("stat_points", "stat_points");
-        stat("skill_points", "skill_points");
-        stat("strength", "stat_strenght");
-        stat("wisdom", "stat_wisdom");
-        stat("intelligence", "stat_intelligence");
-        stat("agility", "stat_agility");
-        stat("constitution", "stat_constitution");
-        stat("charisma", "stat_charisma");
+        putLevelAndStats(t, r, key, kColumns, row);
         paperdoll(t, r, key, row);
         const auto [inv1, inv2] = blob(items(inventory_[id], key, "inventory", true), key, "inventory");
         put("invblob", text(inv1));
@@ -631,12 +605,7 @@ private:
         put("questblob2", text(columns.history2));
         put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
-        if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
-            issue("field_dropped", table, key, "fiance", "the original has no fiance");
-        }
-        if (intOf("hidden") != 0) {
-            issue("field_dropped", table, key, "hidden", "the original has no hidden flag");
-        }
+        reportFianceAndHidden(t, r, key);
     }
 
     long long home(const Table& t, const Row& r, const std::string& key)
@@ -667,7 +636,7 @@ private:
             {"ring", "eq_ring_l"},      {"ring2", "eq_ring_r"},    {"armlet", "eq_armlet_l"},
             {"armlet2", "eq_armlet_r"}, {"bracer", "eq_bracer_l"}, {"bracer2", "eq_bracer_r"}};
         for (const auto& [source, column] : slots) {
-            long long item = toInt(get(t, r, source));
+            long long item = intOf(t, r, source);
             if (item < 0 || item > 65535) {
                 item = clamp(item, 0, 65535, "characters", key, source);
             }

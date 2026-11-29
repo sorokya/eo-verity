@@ -45,6 +45,7 @@
               "quest_not_carried",
               "quest_progress_dropped",
               "race_spawns_not_carried",
+              "source_empty",
               "source_missing",
               "speech_frequency_not_carried",
               "table_not_carried",

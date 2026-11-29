@@ -14,6 +14,7 @@ add_library(verity_toollib STATIC
     src/Json.cpp
     src/OwnerOnlyFile.cpp
     src/ReportEnvelope.cpp
+    src/Terminal.cpp
     src/Text.cpp
     src/ToolMain.cpp)
 target_include_directories(verity_toollib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

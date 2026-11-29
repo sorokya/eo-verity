@@ -167,7 +167,64 @@ TEST(ImportEoserv, TwoAccountsThatTheOriginalWouldMergeAreAnError)
     EXPECT_EQ(issues(r.report, "duplicate_name").size(), 1U);
 }
 
+// The original stores 16 characters of a name: two that differ only past them would be two rows of one name, one of
+// them unreachable, so the second is the error, as a name the original merges by case is.
+TEST(ImportEoserv, TwoNamesTheOriginalsColumnCutsToOneAreAnError)
+{
+    EoservSource source;
+    source.account("abcdefghijklmnop1");
+    source.account("abcdefghijklmnop2");
+    source.character("charactername0001", "abcdefghijklmnop1");
+    source.character("charactername0002", "abcdefghijklmnop1");
+    const Result r = convert(source);
+    ASSERT_EQ(r.rows.accounts.size(), 1U);
+    ASSERT_EQ(r.rows.characters.size(), 1U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "name=abcdefghijklmnop2");
+    EXPECT_NE(dup[0].detail.find("once cut to the original's 16 characters"), std::string::npos) << dup[0].detail;
+    EXPECT_EQ(dup[1].table, "characters");
+}
+
+// A guild's tag is 3 characters in the original and its name 24: one guild of each
+TEST(ImportEoserv, TwoGuildsTheOriginalsColumnsCutToOneAreAnError)
+{
+    EoservSource source;
+    source.exec("INSERT INTO guilds (tag, name, created) VALUES ('ABCD', 'First', 1700000000), "
+                "('ABCE', 'Second', 1700000001), ('XYZ', '" +
+                std::string(24, 'n') +
+                "1', 1700000002), "
+                "('QRS', '" +
+                std::string(24, 'n') + "2', 1700000003)");
+    const Result r = convert(source);
+    EXPECT_EQ(r.rows.guilds.size(), 2U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "tag=ABCE");
+    EXPECT_EQ(dup[0].field, "tag");
+    EXPECT_EQ(dup[1].key, "tag=QRS");
+    EXPECT_EQ(dup[1].field, "name");
+}
+
 // -- passwords (2.3)
+
+// EOSERV hashed the password over the name as the client sent it; the original stores 16 characters of it, and a
+// player logs in with those: a carried value could never match, so the account needs a new password.
+TEST(ImportEoserv, AnAccountStoredUnderAnotherNameNeedsAReset)
+{
+    EoservSource source;
+    source.account("averyverylongname1");
+    source.account("bob%");
+    source.account("carol");
+    const Result r = convert(source);
+    ASSERT_EQ(r.rows.passwords.size(), 1U);
+    EXPECT_EQ(r.rows.passwords[0].ident, 3);
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 2U);
+    EXPECT_NE(reset[0].detail.find("stored as averyverylongnam,"), std::string::npos) << reset[0].detail;
+    EXPECT_NE(reset[1].detail.find("stored as bob,"), std::string::npos) << reset[1].detail;
+    EXPECT_EQ(r.report.passwords.at("reset_required"), 2U);
+}
 
 TEST(ImportEoserv, AnEoservPasswordIsWrappedAndChecksAsTyped)
 {
@@ -181,6 +238,27 @@ TEST(ImportEoserv, AnEoservPasswordIsWrappedAndChecksAsTyped)
     EXPECT_EQ(p.salt, "pepper");
     EXPECT_TRUE(verity::security::VerifyImported(p.scheme, p.salt, p.stored, "alice", "Secret#1"));
     EXPECT_EQ(r.report.passwords.at("eoserv-sha256"), 1U);
+}
+
+// A dry run's rows are never loaded: a placeholder of the wrapped value's form and length stands in for it, without
+// Argon2id's cost on every account
+TEST(ImportEoserv, AnUnloadedPasswordIsAPlaceholderOfTheWrappedValuesForm)
+{
+    EoservSource source;
+    source.account("alice", "Secret#1");
+    imp::Options o = options();
+    o.passwordValues = imp::PasswordValues::Placeholder;
+    const Result r = convert(source, o);
+    const Result wrapped = convert(source);
+    ASSERT_EQ(r.rows.passwords.size(), 1U);
+    ASSERT_EQ(wrapped.rows.passwords.size(), 1U);
+    const std::string& value = r.rows.passwords[0].stored;
+    EXPECT_EQ(value, verity::security::EoservSha256Placeholder(o.policy));
+    EXPECT_EQ(value.size(), wrapped.rows.passwords[0].stored.size());
+    EXPECT_TRUE(verity::security::IsArgon2idPhc(value));
+    EXPECT_FALSE(verity::security::VerifyImported("eoserv-sha256", "pepper", value, "alice", "Secret#1"));
+    o.passwordValues = imp::PasswordValues::Counted;
+    EXPECT_TRUE(convert(source, o).rows.passwords[0].stored.empty());
 }
 
 TEST(ImportEoserv, AValueThatIsNoDigestOrSeoseNeedsAReset)
@@ -257,6 +335,31 @@ TEST(ImportEoserv, AnEtheosBcryptPasswordTheSaltAndNameFillNeedsAReset)
     const auto reset = issues(r.report, "password_reset_required");
     ASSERT_EQ(reset.size(), 1U);
     EXPECT_EQ(r.report.passwords.at("reset_required"), 1U);
+}
+
+// The login checks a carried value on the server's thread: a bcrypt cost past 16 could stall it, and a PasswordSalt
+// longer than endl_import_passwords.salt would be cut there, so neither is carried
+TEST(ImportEoserv, AValueTooCostlyToCheckOrASaltTooLongToStoreNeedsAReset)
+{
+    const std::string costly = "$2y$17$CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS";
+    EoservSource source;
+    source.exec("ALTER TABLE accounts ADD COLUMN password_version INTEGER NOT NULL DEFAULT 2");
+    source.account("alice");
+    source.exec("UPDATE accounts SET password = '" + costly + "'");
+    Result r = convert(source);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 1U);
+    EXPECT_NE(reset[0].detail.find("bcrypt cost is 17"), std::string::npos) << reset[0].detail;
+    EoservSource sha;
+    sha.account("alice");
+    imp::Options o = options();
+    o.salt = std::string(256, 's');
+    r = convert(sha, o);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 1U);
+    EXPECT_NE(reset[0].detail.find("PasswordSalt is 256 bytes"), std::string::npos) << reset[0].detail;
 }
 
 TEST(ImportEoserv, AnEtheosValueOfNoKnownShapeNeedsAReset)
@@ -763,6 +866,92 @@ TEST(ImportEoserv, ADumpIsReadAsTheSameRows)
     ASSERT_NE(s.table("accounts"), nullptr);
     EXPECT_EQ(s.table("accounts")->columns.size(), 11U);
     ASSERT_EQ(s.table("accounts")->rows.size(), 1U);
+}
+
+// mysqldump --replace writes the rows as REPLACE INTO: the same rows. A statement that changes rows any other way is
+// refused, as the rows it would leave cannot be read without running it.
+TEST(ImportEoserv, ADumpsReplaceStatementsAreItsRowsAndAnUpdateIsRefused)
+{
+    EoservSource source;
+    const fs::path dump = source.dir() / "dump.sql";
+    const std::string head =
+        "/*!40101 SET NAMES utf8mb4 */;\n"
+        "CREATE TABLE `accounts` (\n  `username` varchar(16) NOT NULL,\n  `hdid` int(11) NOT NULL\n);\n";
+    std::ofstream(dump, std::ios::binary) << head << "REPLACE INTO `accounts` VALUES ('alice',1),('bob',2);\n";
+    const imp::Source s = imp::ReadDumpSource(dump.string());
+    ASSERT_NE(s.table("accounts"), nullptr);
+    EXPECT_EQ(s.table("accounts")->rows.size(), 2U);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `accounts` VALUES ('alice',1);\n"
+                                          << "UPDATE `accounts` SET hdid = 5;\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+}
+
+// A dump is read by its words, never by text inside a name or a string: "values" in a table's name, an escaped quote
+// in a column's comment. An INSERT naming only some columns, or a _binary value (a dump made without --hex-blob), is
+// refused: the rows it would give are not the source's.
+TEST(ImportEoserv, ADumpIsReadByItsWordsAndWhatItCannotReadWholeIsRefused)
+{
+    EoservSource source;
+    const fs::path dump = source.dir() / "dump.sql";
+    const std::string head = "/*!40101 SET NAMES utf8mb4 */;\n"
+                             "CREATE TABLE `oldvalues` (\n  `id` int(11) NOT NULL COMMENT 'it\\'s, the id',\n"
+                             "  `note` varchar(8)\n);\n";
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` VALUES (1,'a'),(2,'b');\n";
+    const imp::Source s = imp::ReadDumpSource(dump.string());
+    ASSERT_NE(s.table("oldvalues"), nullptr);
+    EXPECT_EQ(s.table("oldvalues")->columns, (std::vector<std::string>{"id", "note"}));
+    EXPECT_EQ(s.table("oldvalues")->rows.size(), 2U);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` (`id`) VALUES (1);\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` VALUES (1,_binary 'a');\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+}
+
+// verity-dbtool import and verify read verity-dbtool's own dumps, and take an empty unquoted value as "", as their
+// parser did before it was shared with import-eoserv, which refuses it
+TEST(ImportEoserv, AnEmptyUnquotedValueIsKeptOnlyWhereAsked)
+{
+    const std::string insert = "INSERT INTO `t` VALUES (1,,2)";
+    const auto rows = imp::InsertRows(insert, imp::EmptyValues::Kept);
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows[0], (imp::Row{std::string("1"), std::string(), std::string("2")}));
+    EXPECT_THROW(imp::InsertRows(insert), imp::SourceError);
+}
+
+// A number column holding text that is no whole number is reported, never read silently
+TEST(ImportEoserv, ANumberThatIsNotWholeIsReported)
+{
+    EoservSource source;
+    source.account("alice");
+    source.exec("UPDATE accounts SET created = '12abc' WHERE username = 'alice'");
+    const Result r = convert(source);
+    const auto clamped = issues(r.report, "value_clamped");
+    ASSERT_EQ(clamped.size(), 1U); // read for the account and for its signup date, reported once
+    EXPECT_EQ(clamped[0].table, "accounts");
+    EXPECT_EQ(clamped[0].key, "row=1");
+    EXPECT_EQ(clamped[0].field, "created");
+    EXPECT_NE(clamped[0].detail.find("12abc is not a whole number: read as 12"), std::string::npos)
+        << clamped[0].detail;
+}
+
+// An accounts table with no rows (a dump made with --no-data) imports nothing: a loss, never a quiet success
+TEST(ImportEoserv, AnEmptyAccountsTableIsALoss)
+{
+    EoservSource source;
+    imp::Source s = source.read();
+    imp::Report report;
+    ASSERT_TRUE(imp::DetectSchema(s, "", report));
+    imp::Convert(s, options(), report);
+    const auto empty = issues(report, "source_empty");
+    ASSERT_EQ(empty.size(), 1U);
+    EXPECT_EQ(empty[0].table, "accounts");
+    EXPECT_EQ(imp::SeverityOf("source_empty"), imp::Severity::Loss);
+    source.account("alice");
+    imp::Report full;
+    s = source.read();
+    ASSERT_TRUE(imp::DetectSchema(s, "", full));
+    imp::Convert(s, options(), full);
+    EXPECT_TRUE(issues(full, "source_empty").empty());
 }
 
 // csv:DIR (1.1, etheos on SQL Server): RFC 4180 records; an unquoted empty field is NULL, "" the empty string

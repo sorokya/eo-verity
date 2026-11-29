@@ -101,7 +101,8 @@ std::size_t ImportedPasswordCount();
 // original's sanitising) and `sanitized` the password the original goes on with. When the account has no
 // password_hash and a carried password, and the typed one is the one the source server stored, the very next
 // PasswordMatches (a few lines on, in the same callback) is true and gives the Argon2id of `sanitized` (the
-// original's rule, as for every argon2id password) as the hash to write; the carried password is then used up.
+// original's rule, as for every argon2id password) as the hash to write. The carried password stays until a login
+// finds that hash written (a login refused after the password check writes none).
 // Under legacy, and for every other account, it does nothing.
 void CheckImportedPassword(Dbtables::TQuery* query, const AnsiString& packet, const AnsiString& sanitized);
 

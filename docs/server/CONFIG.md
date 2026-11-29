@@ -182,7 +182,7 @@ from.
 | key | default | meaning |
 |---|---|---|
 | `backend` | `sqlite` | `sqlite` or `mysql`. `mariadb` is accepted as another name for `mysql`. |
-| `sqlite_path` | `./data/endless_db.sqlite` | The SQLite file. Create it with `verity-dbtool init <file>`. |
+| `sqlite_path` | `./data/endless_db.sqlite` | The SQLite file. Create it with `verity-dbtool init <file>`. It holds the accounts and their password values, so `init`, `import` and `setup --sqlite` create it owner-only: mode 0600 on Linux and macOS, and on Windows a file only the user who made it can open. Run the server as that user. A server that runs as another user needs that user to have access: on Linux `sudo chown verity: data/endless_db.sqlite` (with `verity` as the server's user; it also needs write access to `data/` for SQLite's journal), on Windows `icacls data\endless_db.sqlite /grant "<user>:(M)"`. |
 | `mysql_host` | `127.0.0.1` | The MariaDB/MySQL server. |
 | `mysql_port` | `3306` | |
 | `mysql_database` | `endless_db` | Create its tables with `server/sql/schema.mysql.sql`. |
@@ -260,8 +260,11 @@ from.
       is deleted when the load is done.
     - A load that stopped (a crash, a lost connection) leaves its run in `endl_import_runs`. The next run stops with
       exit code 6 until it is given `--resume`, which finishes the same import from its last finished batch, or
-      `--replace`, which backs up and starts again. `--resume` of another source or other options is exit 4. Give
-      the same `--backup` folder, so the staging file is found; without it, the rows are converted again.
+      `--replace`, which backs up and starts again (and drops the interrupted run's record, even from a target with
+      no rows). `--resume` of another source or other options is exit 4. A `--resume` takes no new backup: the
+      interrupted run's holds the target as it was before the import. Give the same `--backup` (the file or its
+      folder), so the staging file is found and its rows are loaded as they are; without it, the rows are converted
+      again.
   - `verity-dbtool set-password <db.sqlite> <account>` (MySQL: `--config config/verity.ini <account>`) sets an
     account's password under argon2id. It reads the password from stdin's first line, or from the file named by
     `VERITY_SET_PASSWORD_FILE`, never from an argument, which other users of the host could read.

@@ -65,6 +65,8 @@ target_include_directories(verity_vcl PUBLIC ${VERITY_VCL_INCLUDES} "${CMAKE_CUR
 target_compile_definitions(verity_vcl PUBLIC VERITY_NO_WINAPI_GLOBALS)
 target_link_libraries(verity_vcl PUBLIC compat::core Boost::asio Boost::beast unofficial::sqlite3::sqlite3
     unofficial-sodium::sodium verity_crypt_blowfish)
+# ImportedPassword.cpp checks carried values with toollib's text helpers (Lower, the WHATWG Windows-1252 table)
+target_link_libraries(verity_vcl PRIVATE verity_toollib)
 if(WIN32)
     target_compile_definitions(verity_vcl PUBLIC _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(verity_vcl PUBLIC ws2_32 mswsock winmm)

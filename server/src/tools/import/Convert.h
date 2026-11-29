@@ -5,14 +5,21 @@
 
 #include "tools/import/Eoserv.h"
 
+#include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace verity::import::detail {
+
+// The original's width of an account's and a character's name (endl_accounts.account, endl_characters.name).
+inline constexpr std::size_t kNameWidth = 16;
 
 // The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
 std::string nameKey(const std::string& s);
@@ -67,10 +74,26 @@ protected:
                const std::string& detail, Entries lost = {});
     // Source text (UTF-8, or Windows-1252) as UTF-8.
     std::string reportText(const std::string& sourceText) const;
+
+    // The names a table has taken, as the original stores them: the first `width` bytes (its column), case and trailing
+    // spaces ignored (nameKey). Each maps to the first row's name as the source has it, and to its whole key.
+    struct TakenName {
+        std::string sourceName;
+        std::string whole;
+    };
+    using TakenNames = std::map<std::string, TakenName>;
+    // Why one more row of the table cannot be stored under `name` (it is empty, or an earlier row is stored under the
+    // same name, so the original would keep one of them); nullopt when it can. The detail of its duplicate_name.
+    static std::optional<std::string> nameTaken(const TakenNames& taken, const std::string& name, std::size_t width);
+    static void takeName(TakenNames& taken, const std::string& name, std::size_t width, const std::string& sourceName);
     static Value get(const Table& t, const Row& r, const char* column)
     {
         return t.has(column) ? r[t.index(column)] : std::nullopt;
     }
+    // A number column of `t`'s row `r` (one of t.rows): `otherwise` when it is NULL, empty or not there. A value that
+    // is not a whole number ("12abc", or past 64 bits) is read as its leading number (`otherwise` when it has none,
+    // the 64-bit limit past it) and reported as value_clamped, keyed by its row.
+    long long intOf(const Table& t, const Row& r, const char* column, long long otherwise = 0);
     // The rows of `t` in the order of the columns `by` (numbers as numbers, text by its client-text name key), ties in
     // source order. EOSERV's tables have no row id: SQLite gives its rows in creation order but a mysqldump in
     // primary-key order, so reading both in this order makes the same rows import the same (EOSERV_IMPORT.md 1.1).
@@ -90,6 +113,36 @@ protected:
     QuestColumns quests(const std::vector<QuestProgress>& progress, const std::string& key, const char* field);
     // hp_max, mp_max and sp_max replayed from the level (LevelBase), reported once for `written` characters.
     void reportBaseStats(std::size_t written);
+
+    // A character's name, checked as the original stores it (1.3): false, and the row skipped, when another has it;
+    // otherwise taken, with a name a 0.0.28 player cannot type and an account's fourth character reported.
+    // `accountField` is the source column that names the account.
+    bool takeCharacterName(TakenNames& taken, std::map<long long, int>& perAccount, long long account,
+                           const std::string& name, const std::string& sourceName, const std::string& key,
+                           const char* accountField, Count& count);
+
+    // The source's names of the character columns EOSERV and REOSERV keep alike (1.3), mapped the same way.
+    struct CharacterColumns {
+        const char* admin;
+        const char* experience;
+        const char* hairStyle;
+        const char* hairColor;
+        const char* goldBank;
+        const char* bankLevel;
+        const char* statPoints;
+        const char* skillPoints;
+        // strength, wisdom, intelligence, agility, constitution, charisma
+        std::array<const char*, 6> stats;
+    };
+    // ident_class and privilege: class 0 (none) becomes 1, as the original creates with
+    void putClassAndPrivilege(const Table& t, const Row& r, const std::string& key, const CharacterColumns& columns,
+                              TargetRow& row);
+    // experience to stat_charisma: the level, the look, the place, hp_max/mp_max/sp_max from the level, the bank and
+    // the stats; karma (0 to 2000 in both, 1000 neutral) as the original's alignment (-1000 to 1000)
+    void putLevelAndStats(const Table& t, const Row& r, const std::string& key, const CharacterColumns& columns,
+                          TargetRow& row);
+    // what the original has no place for: a fiance, a hidden flag (13)
+    void reportFianceAndHidden(const Table& t, const Row& r, const std::string& key);
     // The source's tables with rows that the conversion did not read.
     void notCarriedTables(const std::set<std::string>& read);
 
@@ -100,6 +153,7 @@ protected:
 
 private:
     bool utf8_;
+    std::set<std::tuple<const Table*, const Row*, std::string>> notWhole_; // intOf's values reported already
 };
 
 } // namespace verity::import::detail

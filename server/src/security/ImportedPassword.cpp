@@ -1,6 +1,7 @@
 #include "security/ImportedPassword.h"
 
 #include "security/Password.h"
+#include "verity/tools/Text.h"
 
 extern "C" {
 #include "crypt_blowfish.h"
@@ -10,7 +11,9 @@ extern "C" {
 
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
+#include <sstream>
 
 namespace verity::security {
 
@@ -41,51 +44,16 @@ bool IsSha256Hex(const std::string& value)
     return true;
 }
 
-namespace {
-
-std::string lower(std::string s)
-{
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
-
-} // namespace
-
-std::string Cp1252ToUtf8(const std::string& bytes)
-{
-    // encoding_rs's WINDOWS_1252 (the WHATWG table), which eolib decodes the client's strings with: 0x80 to 0x9F by
-    // the table, its five unassigned bytes as the C1 control of the same number, the rest as Latin-1.
-    static const unsigned high[32] = {0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-                                      0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-                                      0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-                                      0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
-    std::string out;
-    out.reserve(bytes.size());
-    for (const char c : bytes) {
-        const auto b = static_cast<unsigned char>(c);
-        unsigned code = b;
-        if (b >= 0x80 && b < 0xA0) {
-            code = high[b - 0x80];
-        }
-        if (code < 0x80) {
-            out += static_cast<char>(code);
-        } else if (code < 0x800) {
-            out += static_cast<char>(0xC0U | (code >> 6U));
-            out += static_cast<char>(0x80U | (code & 0x3FU));
-        } else {
-            out += static_cast<char>(0xE0U | (code >> 12U));
-            out += static_cast<char>(0x80U | ((code >> 6U) & 0x3FU));
-            out += static_cast<char>(0x80U | (code & 0x3FU));
-        }
-    }
-    return out;
-}
-
 std::string WrapEoservSha256(const std::string& sha256Hex, const PasswordPolicy& policy)
 {
-    return Hash(lower(sha256Hex), policy);
+    return Hash(tools::Lower(sha256Hex), policy);
+}
+
+std::string EoservSha256Placeholder(const PasswordPolicy& policy)
+{
+    // libsodium's PHC string: one lane always, then 16 bytes of salt and 32 of hash in unpadded base64 (22 and 43)
+    return "$argon2id$v=19$m=" + std::to_string(policy.memoryKib) + ",t=" + std::to_string(policy.iterations) +
+           ",p=1$" + std::string(22, 'A') + "$" + std::string(43, 'A');
 }
 
 bool IsBcrypt(const std::string& value)
@@ -150,22 +118,64 @@ bool IsArgon2idPhc(const std::string& value)
     return dollars == 5 && value.back() != '$';
 }
 
+std::string CarriedCostTooHigh(const std::string& value)
+{
+    if (IsBcrypt(value)) {
+        const int cost = ((value[4] - '0') * 10) + (value[5] - '0');
+        return cost > kMaxCarriedBcryptCost ? "its bcrypt cost is " + std::to_string(cost) + ", past the " +
+                                                  std::to_string(kMaxCarriedBcryptCost) + " a login may spend"
+                                            : std::string();
+    }
+    if (!IsArgon2idPhc(value)) {
+        return "";
+    }
+    // $argon2id$v=19$m=M,t=T,p=P$...: the parameters between the third and the fourth '$'
+    const std::size_t start = value.find('$', 10) + 1;
+    const std::string parameters = value.substr(start, value.find('$', start) - start);
+    std::uint64_t memoryKib = 0;
+    std::uint64_t iterations = 0;
+    std::istringstream in(parameters);
+    std::string part;
+    while (std::getline(in, part, ',')) {
+        const std::size_t equals = part.find('=');
+        const std::string digits = equals == std::string::npos ? std::string() : part.substr(equals + 1);
+        if (digits.empty() || digits.size() > 12 || digits.find_first_not_of("0123456789") != std::string::npos) {
+            return "its Argon2id parameters (" + parameters + ") cannot be read";
+        }
+        const std::uint64_t n = std::stoull(digits);
+        if (part.compare(0, equals, "m") == 0) {
+            memoryKib = n;
+        } else if (part.compare(0, equals, "t") == 0) {
+            iterations = n;
+        }
+    }
+    if (memoryKib > kMaxCarriedArgon2MemoryKib) {
+        return "its Argon2id memory is " + std::to_string(memoryKib) + " KiB, past the " +
+               std::to_string(kMaxCarriedArgon2MemoryKib) + " a login may spend";
+    }
+    if (iterations > kMaxCarriedArgon2Iterations) {
+        return "its Argon2id passes are " + std::to_string(iterations) + ", past the " +
+               std::to_string(kMaxCarriedArgon2Iterations) + " a login may spend";
+    }
+    return "";
+}
+
 bool VerifyImported(const std::string& scheme, const std::string& salt, const std::string& stored,
                     const std::string& account, const std::string& typed)
 {
     if (scheme == kSchemeEoservSha256) {
         // EOSERV World::LoginCheck: sha256(PasswordSalt + username + password), the username in lower case.
-        return Verify(stored, Sha256Hex(salt + lower(account) + typed));
+        return Verify(stored, Sha256Hex(salt + tools::Lower(account) + typed));
     }
     if (scheme == kSchemeEtheosBcrypt) {
         // etheos LoginManager::CheckLoginAsync: bcrypt over Hasher::SaltPassword(PasswordSalt, username, password),
         // the username in lower case as the login handler passes it.
-        return VerifyBcrypt(stored, salt + lower(account) + typed);
+        return VerifyBcrypt(stored, salt + tools::Lower(account) + typed);
     }
     if (scheme == kSchemeReoservArgon2id) {
         // REOSERV validate_password: Argon2id over username + password, the username as REOSERV stored it (`salt`),
         // the password as eolib decoded the client's bytes (Windows-1252) into a Rust string, so UTF-8.
-        return IsArgon2idPhc(stored) && Verify(stored, salt + Cp1252ToUtf8(typed));
+        return IsArgon2idPhc(stored) && Verify(stored, salt + tools::Cp1252ToUtf8(typed));
     }
     return false;
 }

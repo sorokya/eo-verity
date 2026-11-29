@@ -2,15 +2,20 @@
 // (docs/server/EOSERV_IMPORT.md 3.1), against the UTF-8 newer servers keep.
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 namespace verity::tools {
 
-// The bytes of the file at `path`; throws std::runtime_error("cannot read PATH") when it cannot be opened.
-std::string ReadFile(const std::string& path);
+// The bytes of the file at `path`; throws std::runtime_error("cannot read PATH") when it cannot be opened. A
+// std::string is a path in the native narrow encoding, as main's argv gives it (on Windows the ANSI code page); give a
+// std::filesystem::path made from UTF-8 (path(std::u8string)) for a name that came as UTF-8.
+std::string ReadFile(const std::filesystem::path& path);
 
 // ASCII letters lowered; every other byte as it is.
 std::string Lower(std::string s);
+// ASCII letters raised; every other byte as it is.
+std::string Upper(std::string s);
 // Without the spaces, tabs, carriage returns and newlines at either end.
 std::string Trim(const std::string& s);
 

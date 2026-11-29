@@ -1,3 +1,5 @@
+<p align="center"><img src="branding/readme-banner.svg" alt="EO Verity" width="100%"></p>
+
 # EO Verity
 
 **Endless Online's original server and client, rebuilt faithfully and playable in the browser.**

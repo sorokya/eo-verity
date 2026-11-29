@@ -53,6 +53,28 @@ TEST(ImportedPassword, TheWrappedValueHoldsNoFastHash)
     EXPECT_EQ(wrapped.find(value), std::string::npos);
 }
 
+TEST(ImportedPassword, ThePlaceholderHasTheWrappedValuesParametersAndLength)
+{
+    const std::string wrapped = security::WrapEoservSha256(eoservValue("ChangeMe", "alice", "Secret#1"), fast());
+    const std::string placeholder = security::EoservSha256Placeholder(fast());
+    ASSERT_EQ(placeholder.size(), wrapped.size());
+    const std::size_t settings = wrapped.find('$', std::string("$argon2id$v=19$").size());
+    EXPECT_EQ(placeholder.substr(0, settings), wrapped.substr(0, settings)); // $argon2id$v=19$m=8192,t=1,p=1
+    EXPECT_TRUE(security::IsArgon2idPhc(placeholder));
+}
+
+TEST(ImportedPassword, AValueAskingTooMuchOfALoginIsNamed)
+{
+    const std::string salted = "CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS";
+    EXPECT_EQ(security::CarriedCostTooHigh("$2y$16$" + salted), "");
+    EXPECT_NE(security::CarriedCostTooHigh("$2y$17$" + salted), "");
+    const std::string tail = "$cmVvc2VydmZpeHR1cmUwMQ$/I8S3CBmv2t/b2I14kkCPjGJhsjnJh2yHj0G0hBeLeo";
+    EXPECT_EQ(security::CarriedCostTooHigh("$argon2id$v=19$m=1048576,t=10,p=1" + tail), "");
+    EXPECT_NE(security::CarriedCostTooHigh("$argon2id$v=19$m=1048577,t=1,p=1" + tail), "");
+    EXPECT_NE(security::CarriedCostTooHigh("$argon2id$v=19$m=19456,t=11,p=1" + tail), "");
+    EXPECT_NE(security::CarriedCostTooHigh("$argon2id$v=19$m=19456x,t=2,p=1" + tail), "");
+}
+
 TEST(ImportedPassword, TheTypedPasswordIsCheckedAsTypedWithTheSaltAndTheLowerCaseName)
 {
     const std::string stored = security::WrapEoservSha256(eoservValue("pepper", "alice", "Secret#1"), fast());

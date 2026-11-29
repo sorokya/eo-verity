@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -11,9 +13,10 @@ namespace {
 
 using namespace verity::tools;
 
-TEST(Text, LowerAndTrimTouchOnlyAscii)
+TEST(Text, LowerUpperAndTrimTouchOnlyAscii)
 {
     EXPECT_EQ(Lower("AbC\xC9"), "abc\xC9");
+    EXPECT_EQ(Upper("aBc\xE9"), "ABC\xE9");
     EXPECT_EQ(Trim(" \t a b \r\n"), "a b");
     EXPECT_EQ(Trim(" \t\r\n"), "");
 }
@@ -24,6 +27,18 @@ TEST(Text, ReadFileGivesTheBytes)
     const auto file = f.write("a.bin", std::string("x\r\n\0y", 5));
     EXPECT_EQ(ReadFile(file.string()), std::string("x\r\n\0y", 5));
     EXPECT_THROW(ReadFile((f.path() / "missing").string()), std::runtime_error);
+}
+
+// A name that came as UTF-8 (a JSON or TOML value) is read by its path, which holds it whatever the narrow encoding
+TEST(Text, ReadFileTakesAPathOfAnyName)
+{
+    const test::Folder f;
+    const std::string utf8 = "caf\xC3\xA9";
+    const std::filesystem::path folder = f.path() / std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "a.txt", std::ios::binary) << "here";
+    EXPECT_EQ(ReadFile(folder / "a.txt"), "here");
+    EXPECT_THROW(ReadFile(folder / "missing"), std::runtime_error);
 }
 
 TEST(Text, ReadsAsUtf8WantsWideWellFormedText)

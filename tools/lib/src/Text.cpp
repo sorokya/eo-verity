@@ -9,11 +9,18 @@
 
 namespace verity::tools {
 
-std::string ReadFile(const std::string& path)
+std::string ReadFile(const std::filesystem::path& path)
 {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw std::runtime_error("cannot read " + path);
+        std::string name;
+        try {
+            name = path.string();
+        } catch (const std::exception&) { // a name the narrow encoding cannot hold: say it in UTF-8
+            const std::u8string utf8 = path.u8string();
+            name.assign(utf8.begin(), utf8.end());
+        }
+        throw std::runtime_error("cannot read " + name);
     }
     std::ostringstream s;
     s << in.rdbuf();
@@ -24,6 +31,14 @@ std::string Lower(std::string s)
 {
     for (char& c : s) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::string Upper(std::string s)
+{
+    for (char& c : s) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     }
     return s;
 }

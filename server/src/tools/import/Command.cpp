@@ -14,6 +14,7 @@
 #include "tools/import/Source.h"
 #include "verity/tools/Config.h"
 #include "verity/tools/OwnerOnlyFile.h"
+#include "verity/tools/Terminal.h"
 #include "verity/tools/Text.h"
 
 #include <algorithm>
@@ -79,11 +80,9 @@ std::string sqlPath(const std::string& path)
     return db::MysqlLiteral(path, db::FieldKind::Text);
 }
 
-bool yes(std::string v)
+bool yes(const std::string& value)
 {
-    for (char& c : v) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
+    const std::string v = tools::Lower(value);
     return v == "yes" || v == "true" || v == "on" || v == "1" || v == "enabled";
 }
 
@@ -134,16 +133,24 @@ std::string recentLog(const fs::path& serverFolder)
     return "";
 }
 
-// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file beside the backup, then into the
-// target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
-// fingerprint), so --resume takes it as it is; it is deleted once the load is done.
+// A MariaDB load's staging file: beside the backup (backups/ when --backup is not given), named for the import's
+// fingerprint, so a --resume of the same import finds it.
+fs::path stagingFile(const std::string& backup, const std::string& fingerprint)
+{
+    const fs::path folder = backup.empty() ? fs::absolute("backups") : fs::absolute(backup).parent_path();
+    return folder / ("import-" + fingerprint.substr(7, 16) + ".staging.sqlite");
+}
+
+// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file, then into the target in batches
+// (Load.h). The staging file of an interrupted run is the same conversion (its name carries the fingerprint), so
+// --resume takes it as it is; it is deleted once the load is done. `emptyFirst` deletes the target's rows and runs
+// before a new run.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
-              bool targetHasRows, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
-              const std::string& backup, const std::function<std::string()>& afterLoad, Report& report, bool json,
+              bool emptyFirst, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
+              const fs::path& staging, const std::function<std::string()>& afterLoad, Report& report, bool json,
               const std::string& reportFile, const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
-    const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
     std::error_code ignored;
     if (pending && merge && !fs::exists(staging)) {
         // its rows were moved past the target's as the target was then; made again now they would not be
@@ -154,6 +161,7 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
     try {
         if (!pending || !fs::exists(staging)) {
             fs::remove(staging, ignored);
+            fs::create_directories(staging.parent_path());
             StageConverted(staging.string(), context.sqliteSchema, rows);
         }
         // every account the load writes may take an ident a resume token names (A-RESUME): none survives it
@@ -162,7 +170,7 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
         if (pending) {
             run = *pending;
         } else {
-            if (targetHasRows) {
+            if (emptyFirst) {
                 for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
                                           "endl_import_passwords", "endl_import_runs"}) {
                     target.exec(std::string("DELETE FROM ") + table);
@@ -179,8 +187,10 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
         for (auto& [table, count] : report.counts) {
             count.written = 0;
         }
-        report.note = std::string("the load stopped: ") + e.what() +
-                      ". Run the same command again with --resume to finish it; the backup is " + backup;
+        report.note =
+            std::string("the load stopped: ") + e.what() +
+            ". Run the same command again with --resume to finish it; the backup is " +
+            (report.targetBackup.empty() ? std::string("the one the interrupted run took") : report.targetBackup);
         return finish(report, kExitRuntime, json, reportFile, context);
     }
     fs::remove(staging, ignored);
@@ -279,6 +289,19 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
             if (in.saltFile.empty()) {
                 if (const std::string* salt = settings.get("PasswordSalt")) {
                     options.salt = *salt;
+                } else {
+                    // EOSERV's own default, which it hashed with too; but a server that set one elsewhere would leave
+                    // every carried password unable to match
+                    *context.err << "warning: " << in.sourceDir << "'s config has no PasswordSalt: EOSERV's default, "
+                                 << options.salt
+                                 << ", is used, as EOSERV used it (give --salt-file if it had another)\n";
+                    report.add(
+                        Issue{"defaulted",
+                              "config",
+                              "",
+                              "PasswordSalt",
+                              "the source's config has no PasswordSalt: EOSERV's default " + options.salt + " is used",
+                              {}});
                 }
             }
             const std::string* seose = settings.get("SeoseCompat");
@@ -405,9 +428,30 @@ db::MergeBase mergeBaseOf(db::Connection& target)
                          highestIdent(target, "endl_guilds"), highestIdent(target, "endl_banlist")};
 }
 
-// Every ident of `rows` moved past `base`, and each account's characters and carried password with it.
-void moveIdents(Converted& rows, const db::MergeBase& base)
+// Every ident of `rows` moved past `base`, and each account's characters and carried password with it. "" when done;
+// otherwise why not, with nothing moved: an ident past the original's INT columns, which a MariaDB without strict
+// mode would cut to its limit.
+std::string moveIdents(Converted& rows, const db::MergeBase& base)
 {
+    constexpr long long kMaxIdent = 2147483647;
+    std::string why;
+    auto check = [&](const std::vector<TargetRow>& table, const char* column, long long by, const char* what) {
+        for (const TargetRow& row : table) {
+            for (const auto& [name, value] : row) {
+                if (why.empty() && name == column && value && std::stoll(*value) > kMaxIdent - by) {
+                    why = std::string("the merged ") + what + " would take idents past " + std::to_string(kMaxIdent) +
+                          ", the original's INT column: nothing written";
+                }
+            }
+        }
+    };
+    check(rows.accounts, "ident", base.accounts, "accounts");
+    check(rows.characters, "ident", base.characters, "characters");
+    check(rows.guilds, "ident", base.guilds, "guilds");
+    check(rows.banlist, "ident", base.banlist, "bans");
+    if (!why.empty()) {
+        return why;
+    }
     auto shift = [](std::vector<TargetRow>& table, const char* column, long long by) {
         for (TargetRow& row : table) {
             for (auto& [name, value] : row) {
@@ -425,6 +469,7 @@ void moveIdents(Converted& rows, const db::MergeBase& base)
     for (ImportedPassword& password : rows.passwords) {
         password.ident += base.accounts;
     }
+    return "";
 }
 
 } // namespace
@@ -469,11 +514,12 @@ std::optional<std::string> Secret(const Context& context, const std::string& nam
     if (!file || file->empty()) {
         return std::nullopt;
     }
-    std::ifstream in(*file, std::ios::binary);
-    if (!in) {
+    std::string value;
+    try {
+        value = tools::ReadFile(*file);
+    } catch (const std::runtime_error&) {
         throw std::runtime_error(name + "_FILE: cannot read " + *file);
     }
-    std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string raw = value;
     if (!value.empty() && value.back() == '\n') {
         value.pop_back();
@@ -485,12 +531,12 @@ std::optional<std::string> Secret(const Context& context, const std::string& nam
     return value;
 }
 
-int ImportEoserv(const std::vector<std::string>& args, const Context& context)
-{
-    Report report;
-    report.version = context.version;
-    report.mode = "import";
+namespace {
+
+// import-eoserv's command line, as given.
+struct ImportArgs {
     std::string from;
+    std::string requested; // --source, or ""
     std::string sourceDir;
     std::string saltFile;
     std::string to;
@@ -498,427 +544,563 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     std::string worldMap;
     std::string backup;
     std::string reportFile;
+    std::string acceptFile;
+    std::string boardsTo;
     bool json = false;
     bool replace = false;
     bool merge = false;
     bool acceptLoss = false;
     bool resume = false;
-    std::string acceptFile;
-    std::string boardsTo;
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const std::string& a = args[i];
-        auto value = [&](std::string& into) {
-            if (i + 1 >= args.size()) {
-                throw std::invalid_argument(a + " needs a value");
-            }
-            into = args[++i];
-        };
-        try {
-            if (a == "--from") {
-                value(from);
-            } else if (a == "--source") {
-                value(report.sourceKind);
-                if (report.sourceKind != "eoserv" && report.sourceKind != "etheos" && report.sourceKind != "reoserv") {
-                    throw std::invalid_argument("--source is eoserv, etheos or reoserv");
-                }
-            } else if (a == "--source-dir") {
-                value(sourceDir);
-            } else if (a == "--salt-file") {
-                value(saltFile);
-            } else if (a == "--to") {
-                value(to);
-            } else if (a == "--config") {
-                value(config);
-            } else if (a == "--world-map") {
-                value(worldMap);
-            } else if (a == "--backup") {
-                value(backup);
-            } else if (a == "--report-file") {
-                value(reportFile);
-            } else if (a == "--report") {
-                std::string kind;
-                value(kind);
-                if (kind != "json") {
-                    throw std::invalid_argument("--report takes json");
-                }
-                json = true;
-            } else if (a == "--check") {
-                report.mode = report.mode == "dry-run" ? "both" : "check";
-            } else if (a == "--dry-run") {
-                report.mode = report.mode == "check" ? "both" : "dry-run";
-            } else if (a == "--replace") {
-                replace = true;
-            } else if (a == "--merge") {
-                merge = true;
-            } else if (a == "--resume") {
-                resume = true;
-            } else if (a == "--accept-loss") {
-                acceptLoss = true;
-            } else if (a == "--accept-loss-file") {
-                value(acceptFile);
-            } else if (a == "--boards-to") {
-                value(boardsTo);
-            } else {
-                throw std::invalid_argument("unknown argument " + a);
-            }
-        } catch (const std::invalid_argument& e) {
-            *context.err << "verity-dbtool import-eoserv: " << e.what() << "\n" << kUsage;
-            return kExitUsage;
-        }
-    }
-    auto usage = [&](const std::string& why) {
-        *context.err << "verity-dbtool import-eoserv: " << why << "\n" << kUsage;
-        return kExitUsage;
-    };
-    if (report.mode == "both") {
-        return usage("--check and --dry-run cannot both be given");
-    }
-    if (from.empty()) {
-        return usage("--from is needed");
-    }
-    if (acceptLoss && !acceptFile.empty()) {
-        return usage("--accept-loss and --accept-loss-file cannot both be given");
-    }
-    if (replace && merge) {
-        return usage("--replace empties the target and --merge keeps its rows: give one of them");
-    }
-    std::vector<AcceptedLoss> accepted;
-    if (!acceptFile.empty()) {
-        try {
-            accepted = ReadAcceptedLosses(tools::ReadFile(acceptFile), report.tool);
-        } catch (const std::exception& e) {
-            return usage("--accept-loss-file " + acceptFile + ": " + e.what());
-        }
-    }
-    if (to.empty() == config.empty()) {
-        return usage("give the target with --to or --config (one of them)");
-    }
-    const std::string requested = report.sourceKind;
-    // EOSERV and etheos hash with their PasswordSalt, from their config; REOSERV has none (2.1). Without --source,
-    // the source's kind says whether it is needed (below).
-    const bool noSalt = sourceDir.empty() && saltFile.empty();
-    if (noSalt && (requested == "eoserv" || requested == "etheos")) {
-        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
-    }
-    report.sourceKind.clear();
-    Source source;
-    Options options;
-    if (const int stop = readInputs(
-            {from, requested, sourceDir, saltFile, worldMap, noSalt, merge, !boardsTo.empty()}, "import-eoserv", report,
-            source, options, context, [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
-        stop >= 0) {
-        return stop;
+};
+
+// One run of import-eoserv, in the order EOSERV_IMPORT.md 8 gives: the arguments and the source, the target, the
+// conversion, the losses, the backup, then the write. Each step gives an exit code to stop with, or nullopt to go on.
+class EoservImport {
+public:
+    explicit EoservImport(const Context& context) : context_(context)
+    {
+        report_.version = context.version;
+        report_.mode = "import";
     }
 
-    // -- the target
-    db::Config database;
-    if (const int stop = readTarget(to, config, report, database, options, context,
-                                    [&](int code) { return finish(report, code, json, reportFile, context); });
-        stop >= 0) {
-        return stop;
-    }
-    const bool mysql = database.backend == "mysql";
-    if (!mysql && !fs::is_regular_file(database.sqlitePath)) {
-        report.note =
-            database.sqlitePath + " does not exist: make it with verity-dbtool setup --sqlite " + database.sqlitePath;
-        return finish(report, kExitTargetNotReady, json, reportFile, context);
-    }
-    if (resume && !mysql) {
-        return usage("--resume continues a MariaDB load; a SQLite import is one transaction, with nothing to resume");
-    }
-    std::unique_ptr<db::Connection> target;
-    bool targetHasRows = false;
-    std::optional<db::ImportRun> pending; // a MariaDB load that did not finish
-    try {
-        target = mysql ? context.connection(database) : db::MakeSqliteConnection(database.sqlitePath);
-        target->open();
-        if (mysql && !tools::HasDecode(*target)) {
-            report.note = tools::kNoDecodeMessage;
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
+    int run(const std::vector<std::string>& args)
+    {
+        if (const std::optional<int> code = readArgs(args)) {
+            return *code;
         }
-        if (!db::HasPasswordHashColumn(*target)) {
-            report.note = mysql
-                              ? "the target has no endl_accounts.password_hash: make the database with "
-                                "verity-dbtool setup --mysql (or run verity-dbtool upgrade-schema)"
-                              : "the target has no endl_accounts.password_hash: run verity-dbtool upgrade-schema first";
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
-        }
-        if (mysql && !(db::HasImportPasswordsTable(*target) && db::HasImportRunsTable(*target))) {
-            report.note = "the target has no import tables: make the database with verity-dbtool setup --mysql, which "
-                          "creates every table, so the server's user needs no CREATE right";
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
-        }
-        const std::string hex = report.fingerprint.substr(7);
-        for (const auto& run : db::ImportRuns(*target)) {
-            if (run.phase != "done") {
-                pending = run;
+        for (const auto step : {&EoservImport::readSource, &EoservImport::examineTarget, &EoservImport::checkBoardsTo,
+                                &EoservImport::convert, &EoservImport::placeAfterTarget, &EoservImport::judgeLosses,
+                                &EoservImport::takeBackup}) {
+            if (const std::optional<int> code = (this->*step)()) {
+                return *code;
             }
         }
-        if (pending && !replace) {
-            if (!resume) {
-                report.note = "an interrupted load is waiting (run " + std::to_string(pending->runId) + ", at " +
-                              pending->phase + "): rerun with --resume to finish it, or --replace to start again";
-                return finish(report, kExitResume, json, reportFile, context);
-            }
-            if (pending->fingerprint != hex) {
-                report.note = "the interrupted load (run " + std::to_string(pending->runId) +
-                              ") came from another source or other options: --resume continues only the same "
-                              "import; give --replace to start again";
-                return finish(report, kExitTargetNotReady, json, reportFile, context);
-            }
+        return write();
+    }
+
+private:
+    int usage(const std::string& why) const
+    {
+        *context_.err << "verity-dbtool import-eoserv: " << why << "\n" << kUsage;
+        return kExitUsage;
+    }
+
+    int stop(int code) { return finish(report_, code, args_.json, args_.reportFile, context_); }
+
+    // `note`, nothing written: every count's written is 0
+    int stopUnwritten(int code, const std::string& note)
+    {
+        for (auto& [table, count] : report_.counts) {
+            count.written = 0;
         }
-        if (pending && replace) {
-            pending.reset(); // started again from the start, after the backup
-        }
-        for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist"}) {
-            targetHasRows = targetHasRows || rowsIn(*target, table) > 0;
-        }
-        if (targetHasRows && !(resume && pending)) {
-            for (const auto& run : db::ImportRuns(*target)) {
-                if (run.fingerprint == hex && run.phase == "done") {
-                    if (!boardsTo.empty()) {
-                        report.note = "the target holds this same import already, so --boards-to wrote nothing: give "
-                                      "--replace to import it again with its boards";
-                        return finish(report, kExitTargetNotReady, json, reportFile, context);
+        report_.note = note;
+        return stop(code);
+    }
+
+    std::optional<int> readArgs(const std::vector<std::string>& args)
+    {
+        ImportArgs& a = args_;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            auto value = [&](std::string& into) {
+                if (i + 1 >= args.size()) {
+                    throw std::invalid_argument(arg + " needs a value");
+                }
+                into = args[++i];
+            };
+            try {
+                if (arg == "--from") {
+                    value(a.from);
+                } else if (arg == "--source") {
+                    value(a.requested);
+                    if (a.requested != "eoserv" && a.requested != "etheos" && a.requested != "reoserv") {
+                        throw std::invalid_argument("--source is eoserv, etheos or reoserv");
                     }
-                    report.note = "the target holds this same import already: nothing to do";
-                    return finish(report, kExitDone, json, reportFile, context);
+                } else if (arg == "--source-dir") {
+                    value(a.sourceDir);
+                } else if (arg == "--salt-file") {
+                    value(a.saltFile);
+                } else if (arg == "--to") {
+                    value(a.to);
+                } else if (arg == "--config") {
+                    value(a.config);
+                } else if (arg == "--world-map") {
+                    value(a.worldMap);
+                } else if (arg == "--backup") {
+                    value(a.backup);
+                } else if (arg == "--report-file") {
+                    value(a.reportFile);
+                } else if (arg == "--report") {
+                    std::string kind;
+                    value(kind);
+                    if (kind != "json") {
+                        throw std::invalid_argument("--report takes json");
+                    }
+                    a.json = true;
+                } else if (arg == "--check") {
+                    report_.mode = report_.mode == "dry-run" ? "both" : "check";
+                } else if (arg == "--dry-run") {
+                    report_.mode = report_.mode == "check" ? "both" : "dry-run";
+                } else if (arg == "--replace") {
+                    a.replace = true;
+                } else if (arg == "--merge") {
+                    a.merge = true;
+                } else if (arg == "--resume") {
+                    a.resume = true;
+                } else if (arg == "--accept-loss") {
+                    a.acceptLoss = true;
+                } else if (arg == "--accept-loss-file") {
+                    value(a.acceptFile);
+                } else if (arg == "--boards-to") {
+                    value(a.boardsTo);
+                } else {
+                    throw std::invalid_argument("unknown argument " + arg);
+                }
+            } catch (const std::invalid_argument& e) {
+                return usage(e.what());
+            }
+        }
+        if (report_.mode == "both") {
+            return usage("--check and --dry-run cannot both be given");
+        }
+        if (a.from.empty()) {
+            return usage("--from is needed");
+        }
+        if (a.acceptLoss && !a.acceptFile.empty()) {
+            return usage("--accept-loss and --accept-loss-file cannot both be given");
+        }
+        if (a.replace && a.merge) {
+            return usage("--replace empties the target and --merge keeps its rows: give one of them");
+        }
+        if (!a.acceptFile.empty()) {
+            try {
+                accepted_ = ReadAcceptedLosses(tools::ReadFile(a.acceptFile), report_.tool);
+            } catch (const std::exception& e) {
+                return usage("--accept-loss-file " + a.acceptFile + ": " + e.what());
+            }
+        }
+        if (a.to.empty() == a.config.empty()) {
+            return usage("give the target with --to or --config (one of them)");
+        }
+        // EOSERV and etheos hash with their PasswordSalt, from their config; REOSERV has none (2.1). Without
+        // --source, the source's kind says whether it is needed (readInputs).
+        if (a.sourceDir.empty() && a.saltFile.empty() && (a.requested == "eoserv" || a.requested == "etheos")) {
+            return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
+        }
+        return std::nullopt;
+    }
+
+    // The source, its options, and the target's settings
+    std::optional<int> readSource()
+    {
+        const ImportArgs& a = args_;
+        const bool noSalt = a.sourceDir.empty() && a.saltFile.empty();
+        if (const int code = readInputs(
+                {a.from, a.requested, a.sourceDir, a.saltFile, a.worldMap, noSalt, a.merge, !a.boardsTo.empty()},
+                "import-eoserv", report_, source_, options_, context_, [this](int c) { return stop(c); },
+                [this](const std::string& why) { return usage(why); });
+            code >= 0) {
+            return code;
+        }
+        if (const int code =
+                readTarget(a.to, a.config, report_, database_, options_, context_, [this](int c) { return stop(c); });
+            code >= 0) {
+            return code;
+        }
+        mysql_ = database_.backend == "mysql";
+        if (!mysql_ && !fs::is_regular_file(database_.sqlitePath)) {
+            report_.note = database_.sqlitePath + " does not exist: make it with verity-dbtool setup --sqlite " +
+                           database_.sqlitePath;
+            return stop(kExitTargetNotReady);
+        }
+        if (a.resume && !mysql_) {
+            return usage("--resume continues a MariaDB load; a SQLite import is one transaction, with nothing to "
+                         "resume");
+        }
+        return std::nullopt;
+    }
+
+    // The target: ready for an import, with no interrupted load in the way, and no server on it
+    std::optional<int> examineTarget()
+    {
+        const ImportArgs& a = args_;
+        try {
+            target_ = mysql_ ? context_.connection(database_) : db::MakeSqliteConnection(database_.sqlitePath);
+            target_->open();
+            if (mysql_ && !tools::HasDecode(*target_)) {
+                report_.note = tools::kNoDecodeMessage;
+                return stop(kExitTargetNotReady);
+            }
+            if (!db::HasPasswordHashColumn(*target_)) {
+                report_.note =
+                    mysql_ ? "the target has no endl_accounts.password_hash: make the database with "
+                             "verity-dbtool setup --mysql (or run verity-dbtool upgrade-schema)"
+                           : "the target has no endl_accounts.password_hash: run verity-dbtool upgrade-schema first";
+                return stop(kExitTargetNotReady);
+            }
+            if (mysql_ && !(db::HasImportPasswordsTable(*target_) && db::HasImportRunsTable(*target_))) {
+                report_.note = "the target has no import tables: make the database with verity-dbtool setup --mysql, "
+                               "which creates every table, so the server's user needs no CREATE right";
+                return stop(kExitTargetNotReady);
+            }
+            const std::string hex = report_.fingerprint.substr(7);
+            for (const auto& run : db::ImportRuns(*target_)) {
+                if (run.phase != "done") {
+                    pending_ = run;
                 }
             }
-            if (!replace && !merge) {
-                report.note = "the target has rows: give --replace to back it up and empty it first, or --merge to "
-                              "add the source to them";
-                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            if (pending_ && !a.replace) {
+                if (!a.resume) {
+                    report_.note = "an interrupted load is waiting (run " + std::to_string(pending_->runId) + ", at " +
+                                   pending_->phase + "): rerun with --resume to finish it, or --replace to start again";
+                    return stop(kExitResume);
+                }
+                if (pending_->fingerprint != hex) {
+                    report_.note = "the interrupted load (run " + std::to_string(pending_->runId) +
+                                   ") came from another source or other options: --resume continues only the same "
+                                   "import; give --replace to start again";
+                    return stop(kExitTargetNotReady);
+                }
+            }
+            if (pending_ && a.replace) {
+                pending_.reset(); // started again from the start, after the backup; its run is deleted with the rows
+            }
+            resuming_ = a.resume && pending_;
+            for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist"}) {
+                targetHasRows_ = targetHasRows_ || rowsIn(*target_, table) > 0;
+            }
+            if (targetHasRows_ && !resuming_) {
+                for (const auto& run : db::ImportRuns(*target_)) {
+                    if (run.fingerprint == hex && run.phase == "done") {
+                        if (!a.boardsTo.empty()) {
+                            report_.note = "the target holds this same import already, so --boards-to wrote "
+                                           "nothing: give --replace to import it again with its boards";
+                            return stop(kExitTargetNotReady);
+                        }
+                        report_.note = "the target holds this same import already: nothing to do";
+                        return stop(kExitDone);
+                    }
+                }
+                if (!a.replace && !a.merge) {
+                    report_.note = "the target has rows: give --replace to back it up and empty it first, or --merge "
+                                   "to add the source to them";
+                    return stop(kExitTargetNotReady);
+                }
+            }
+            if (targetHasRows_) {
+                // The original marks a character online while it plays: a server is running on this database.
+                const auto online = target_->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
+                if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
+                    report_.note = "characters are online in the target: stop the server first";
+                    return stop(kExitTargetNotReady);
+                }
+            }
+        } catch (const std::exception& e) {
+            report_.note = std::string("the target: ") + e.what();
+            return stop(kExitRuntime);
+        }
+        if (!mysql_) {
+            fs::path folder = fs::absolute(database_.sqlitePath).parent_path();
+            if (folder.filename() == "data") {
+                folder = folder.parent_path();
+            }
+            if (const std::string log = recentLog(folder); !log.empty()) {
+                *context_.err << "warning: " << log
+                              << " changed in the last 10 minutes: stop the server before an import (it keeps no "
+                                 "lock)\n";
             }
         }
-        if (targetHasRows) {
-            // The original marks a character online while it plays: a server is running on this database.
-            const auto online = target->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
-            if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
-                report.note = "characters are online in the target: stop the server first";
-                return finish(report, kExitTargetNotReady, json, reportFile, context);
-            }
-        }
-    } catch (const std::exception& e) {
-        report.note = std::string("the target: ") + e.what();
-        return finish(report, kExitRuntime, json, reportFile, context);
-    }
-    if (!mysql) {
-        fs::path folder = fs::absolute(database.sqlitePath).parent_path();
-        if (folder.filename() == "data") {
-            folder = folder.parent_path();
-        }
-        const std::string log = recentLog(folder);
-        if (!log.empty()) {
-            *context.err << "warning: " << log
-                         << " changed in the last 10 minutes: stop the server before an import (it keeps no lock)\n";
-        }
+        return std::nullopt;
     }
 
     // --boards-to (D4): never over a file with posts in it, nor into the folder of a server that runs, which would
     // write its own boards over it when it stops (Msgboardcontrol.cpp SaveBoards).
-    if (!boardsTo.empty()) {
-        const fs::path file = fs::absolute(boardsTo);
+    std::optional<int> checkBoardsTo()
+    {
+        if (args_.boardsTo.empty()) {
+            return std::nullopt;
+        }
+        const fs::path file = fs::absolute(args_.boardsTo);
         std::error_code ec;
         if (!fs::is_directory(file.parent_path(), ec)) {
-            report.note = "--boards-to: the folder " + file.parent_path().string() + " does not exist";
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
+            report_.note = "--boards-to: the folder " + file.parent_path().string() + " does not exist";
+            return stop(kExitTargetNotReady);
         }
-        if (fs::exists(file, ec) && !IsEmptyBoardsFile(tools::ReadFile(file.string()))) {
-            report.note = "--boards-to: " + file.string() +
-                          " holds boards already (its own posts, or a file the original did not write): the import "
-                          "never writes over them. Move it away, or give another path";
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        if (fs::exists(file, ec) && !IsEmptyBoardsFile(tools::ReadFile(file))) {
+            report_.note = "--boards-to: " + file.string() +
+                           " holds boards already (its own posts, or a file the original did not write): the import "
+                           "never writes over them. Move it away, or give another path";
+            return stop(kExitTargetNotReady);
         }
         if (const std::string log = recentLog(file.parent_path().parent_path()); !log.empty()) {
-            report.note = "--boards-to: " + log +
-                          " changed in the last 10 minutes: a server may run in that folder, and it writes its own "
-                          "boards when it stops. Stop it, or give a path in a new folder";
-            return finish(report, kExitTargetNotReady, json, reportFile, context);
+            report_.note = "--boards-to: " + log +
+                           " changed in the last 10 minutes: a server may run in that folder, and it writes its own "
+                           "boards when it stops. Stop it, or give a path in a new folder";
+            return stop(kExitTargetNotReady);
         }
+        return std::nullopt;
     }
 
-    // -- the conversion
-    options.wrapPasswords = report.mode != "check";
-    Converted rows;
-    try {
-        rows = Convert(source, options, report);
-    } catch (const std::exception& e) {
-        report.note = std::string("the conversion: ") + e.what();
-        return finish(report, kExitRuntime, json, reportFile, context);
-    }
-    if (report.countOf(Severity::Error) > 0) {
-        report.note = "errors in the source: nothing written";
-        for (auto& [table, count] : report.counts) {
-            count.written = 0;
+    // The conversion. A dry run's rows are never loaded, nor are a resume's when its staging file holds them already:
+    // neither spends Argon2id's time on every account.
+    std::optional<int> convert()
+    {
+        staging_ = stagingFile(args_.backup, report_.fingerprint);
+        if (report_.mode == "check") {
+            options_.passwordValues = PasswordValues::Counted;
+        } else if (report_.mode == "dry-run" || (resuming_ && mysql_ && fs::exists(staging_))) {
+            options_.passwordValues = PasswordValues::Placeholder;
         }
-        return finish(report, kExitSourceUnknown, json, reportFile, context);
+        try {
+            rows_ = Convert(source_, options_, report_);
+        } catch (const std::exception& e) {
+            report_.note = std::string("the conversion: ") + e.what();
+            return stop(kExitRuntime);
+        }
+        if (report_.countOf(Severity::Error) > 0) {
+            return stopUnwritten(kExitSourceUnknown, "errors in the source: nothing written");
+        }
+        return std::nullopt;
     }
+
     // --merge: nothing of a name the target has, and every ident after the target's, which the run records for
     // verify-import --merge. An interrupted merge's staging file holds its rows as they were moved, so --resume takes
     // it as it is (loadMysql).
-    std::optional<db::MergeBase> mergeBase;
-    if (merge && !(resume && pending)) {
+    std::optional<int> placeAfterTarget()
+    {
+        if (!args_.merge || resuming_) {
+            return std::nullopt;
+        }
         try {
-            if (const std::size_t clashes = mergeClashes(*target, rows, report); clashes > 0) {
-                for (auto& [table, count] : report.counts) {
-                    count.written = 0;
-                }
-                report.note = std::to_string(clashes) +
-                              " name(s) the target has already: nothing written. --merge refuses a name clash; rename "
-                              "them in the source (or the target) first";
-                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            if (const std::size_t clashes = mergeClashes(*target_, rows_, report_); clashes > 0) {
+                return stopUnwritten(kExitTargetNotReady,
+                                     std::to_string(clashes) +
+                                         " name(s) the target has already: nothing written. --merge refuses a name "
+                                         "clash; rename them in the source (or the target) first");
             }
-            mergeBase = mergeBaseOf(*target);
-            moveIdents(rows, *mergeBase);
+            mergeBase_ = mergeBaseOf(*target_);
+            if (const std::string why = moveIdents(rows_, *mergeBase_); !why.empty()) {
+                return stopUnwritten(kExitTargetNotReady, why);
+            }
         } catch (const std::exception& e) {
-            report.note = std::string("the target: ") + e.what();
-            return finish(report, kExitRuntime, json, reportFile, context);
+            report_.note = std::string("the target: ") + e.what();
+            return stop(kExitRuntime);
         }
+        return std::nullopt;
     }
-    bool losses = report.countOf(Severity::Loss) > 0;
-    if (losses && !acceptFile.empty()) {
-        // every loss must be on the operator's list; then the list stands for --accept-loss. Each loss it covers
-        // names the first entry that does (8.5, accepted_entry).
-        report.uncovered = tools::AcceptLosses(report.issues, &accepted);
-        if (report.uncovered.empty()) {
-            acceptLoss = true;
-            report.acceptedBy = acceptFile;
+
+    // The losses, against --accept-loss or --accept-loss-file: --check and --dry-run end here, and an import with a
+    // loss not accepted
+    std::optional<int> judgeLosses()
+    {
+        const std::string& acceptFile = args_.acceptFile;
+        bool acceptLoss = args_.acceptLoss;
+        const bool losses = report_.countOf(Severity::Loss) > 0;
+        if (losses && !acceptFile.empty()) {
+            // every loss must be on the operator's list; then the list stands for --accept-loss. Each loss it covers
+            // names the first entry that does (8.5, accepted_entry).
+            report_.uncovered = tools::AcceptLosses(report_.issues, &accepted_);
+            if (report_.uncovered.empty()) {
+                acceptLoss = true;
+                report_.acceptedBy = acceptFile;
+            }
+        } else if (losses && acceptLoss) {
+            tools::AcceptLosses(report_.issues, nullptr);
         }
-    } else if (losses && acceptLoss) {
-        tools::AcceptLosses(report.issues, nullptr);
-    }
-    if (report.mode == "check") {
-        const bool stop = losses && !acceptLoss;
-        report.note = !losses ? "checked: nothing written"
-                      : stop  ? "checked: losses found (a dry run lists them the same way); nothing written"
-                              : "checked: losses found, all accepted; nothing written";
-        if (stop && !acceptFile.empty()) {
-            report.note = "checked: " + std::to_string(report.uncovered.size()) + " loss(es) not in " + acceptFile +
-                          "; nothing written";
+        const bool stopped = losses && !acceptLoss;
+        if (report_.mode == "check") {
+            report_.note = !losses   ? "checked: nothing written"
+                           : stopped ? "checked: losses found (a dry run lists them the same way); nothing written"
+                                     : "checked: losses found, all accepted; nothing written";
+            if (stopped && !acceptFile.empty()) {
+                report_.note = "checked: " + std::to_string(report_.uncovered.size()) + " loss(es) not in " +
+                               acceptFile + "; nothing written";
+            }
+            return stop(stopped ? kExitLoss : kExitDone);
         }
-        return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
+        if (report_.mode == "dry-run") {
+            if (const std::optional<int> failed = dryRun()) {
+                return failed;
+            }
+            report_.note = stopped ? "nothing written (dry run). To import with these losses: add --accept-loss"
+                                   : "nothing written (dry run)";
+            if (stopped && !acceptFile.empty()) {
+                report_.note = "nothing written (dry run): " + std::to_string(report_.uncovered.size()) +
+                               " loss(es) not in " + acceptFile;
+            }
+            return stop(stopped ? kExitLoss : kExitDone);
+        }
+        if (stopped) {
+            return stopUnwritten(kExitLoss,
+                                 acceptFile.empty()
+                                     ? "losses found: nothing written. Read them (a --dry-run lists them), then add "
+                                       "--accept-loss"
+                                     : "losses found: nothing written. " + std::to_string(report_.uncovered.size()) +
+                                           " of them are not in " + acceptFile);
+        }
+        return std::nullopt;
     }
-    if (report.mode == "dry-run") {
-        // The whole conversion into a temporary database, then deleted: the rows must go in as the target takes them.
-        // Its name draws from std::random_device: std::rand() is unseeded, so two dry runs started in the same second
-        // (two operators, or the tests' processes) took the same file and the second failed.
+
+    // The whole conversion into a temporary database, then deleted: the rows must go in as the target takes them. Its
+    // name draws from std::random_device: std::rand() is unseeded, so two dry runs started in the same second (two
+    // operators, or the tests' processes) took the same file and the second failed.
+    std::optional<int> dryRun()
+    {
         std::random_device random;
         const fs::path temp =
             fs::temp_directory_path() /
             ("verity-import-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
         try {
-            StageConverted(temp.string(), context.sqliteSchema, rows);
+            StageConverted(temp.string(), context_.sqliteSchema, rows_);
             fs::remove(temp);
         } catch (const std::exception& e) {
             std::error_code ignored;
             fs::remove(temp, ignored);
-            report.note = std::string("the dry run's database: ") + e.what();
-            return finish(report, kExitRuntime, json, reportFile, context);
+            report_.note = std::string("the dry run's database: ") + e.what();
+            return stop(kExitRuntime);
         }
-        const bool stop = losses && !acceptLoss;
-        report.note = stop ? "nothing written (dry run). To import with these losses: add --accept-loss"
-                           : "nothing written (dry run)";
-        if (stop && !acceptFile.empty()) {
-            report.note = "nothing written (dry run): " + std::to_string(report.uncovered.size()) +
-                          " loss(es) not in " + acceptFile;
+        return std::nullopt;
+    }
+
+    // The backup, before the first write. A --resume takes none: the interrupted run's backup holds the target as it
+    // was before the import, where one now would hold its half-loaded rows. Its --backup, given again, finds the
+    // staging file.
+    std::optional<int> takeBackup()
+    {
+        std::string& backup = args_.backup;
+        if (resuming_) {
+            if (!backup.empty() && fs::is_regular_file(backup)) {
+                report_.targetBackup = backup;
+            }
+            return std::nullopt;
         }
-        return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
-    }
-    if (losses && !acceptLoss) {
-        for (auto& [table, count] : report.counts) {
-            count.written = 0;
-        }
-        report.note = acceptFile.empty()
-                          ? "losses found: nothing written. Read them (a --dry-run lists them), then add --accept-loss"
-                          : "losses found: nothing written. " + std::to_string(report.uncovered.size()) +
-                                " of them are not in " + acceptFile;
-        return finish(report, kExitLoss, json, reportFile, context);
-    }
-    // -- the import: a backup first
-    if (backup.empty()) {
-        backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
-    }
-    if (fs::exists(backup)) {
-        return usage("the backup file " + backup + " exists already: give a new one with --backup");
-    }
-    try {
-        const fs::path parent = fs::absolute(backup).parent_path();
-        fs::create_directories(parent);
-        if (mysql) {
-            BackupMysql(*target, backup);
-        } else {
-            tools::CreateOwnerOnlyFile(backup); // VACUUM INTO fills an empty file and keeps its access rules
-            target->exec("VACUUM INTO " + sqlPath(backup));
-        }
-        report.targetBackup = backup;
-    } catch (const std::exception& e) {
-        report.note = std::string("the backup: ") + e.what() + ": nothing written";
-        return finish(report, kExitRuntime, json, reportFile, context);
-    }
-    // The boards go to FILE.partial before the target is written, and become FILE once it is.
-    const fs::path boardsFile = boardsTo.empty() ? fs::path() : fs::absolute(boardsTo);
-    const fs::path boardsPartial = boardsFile.string() + ".partial";
-    if (!boardsTo.empty()) {
-        std::ofstream out(boardsPartial, std::ios::binary | std::ios::trunc);
-        out << BoardsFileBytes(rows.boards);
-        if (!out.flush()) {
-            report.note = "--boards-to: cannot write " + boardsPartial.string() + ": nothing written";
-            return finish(report, kExitRuntime, json, reportFile, context);
-        }
-    }
-    auto boardsInPlace = [&]() -> std::string {
-        if (boardsTo.empty()) {
-            return "";
-        }
-        std::error_code ec;
-        fs::rename(boardsPartial, boardsFile, ec);
-        return ec ? "the boards are in " + boardsPartial.string() + " (" + ec.message() + "): rename it to " +
-                        boardsFile.string()
-                  : std::string();
-    };
-    const auto started = static_cast<long long>(std::time(nullptr));
-    if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, mergeBase, started, backup,
-                         boardsInPlace, report, json, reportFile, context);
-    }
-    // SQLite: one transaction, all or nothing
-    try {
-        db::CreateImportTables(*target);
-        target->exec("BEGIN");
-        if (targetHasRows && !merge) {
-            for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
-                                      "endl_import_passwords", "endl_import_runs"}) {
-                target->exec(std::string("DELETE FROM ") + table);
+        if (backup.empty()) {
+            // a second import in the same second takes the next free name
+            const std::string stamp = "import-" + utcStamp();
+            const char* extension = mysql_ ? ".sql" : ".sqlite";
+            backup = (fs::path("backups") / (stamp + extension)).string();
+            for (int n = 2; fs::exists(backup); ++n) {
+                backup = (fs::path("backups") / (stamp + "-" + std::to_string(n) + extension)).string();
             }
         }
-        db::ClearResumeTokens(*target); // the accounts it writes may take an ident a token names (A-RESUME)
-        WriteConverted(*target, rows);
-        const long long run = db::RecordImportRun(*target, report.sourceKind, report.fingerprint.substr(7), started,
-                                                  static_cast<long long>(std::time(nullptr)));
-        if (mergeBase) {
-            db::RecordMergeBase(*target, run, *mergeBase);
+        if (fs::exists(backup)) {
+            return usage("the backup file " + backup + " exists already: give a new one with --backup");
         }
-        target->exec("COMMIT");
-    } catch (const std::exception& e) {
         try {
-            target->exec("ROLLBACK");
+            fs::create_directories(fs::absolute(backup).parent_path());
+            if (mysql_) {
+                BackupMysql(*target_, backup);
+            } else {
+                tools::CreateOwnerOnlyFile(backup); // VACUUM INTO fills an empty file and keeps its access rules
+                target_->exec("VACUUM INTO " + sqlPath(backup));
+            }
+            report_.targetBackup = backup;
+        } catch (const std::exception& e) {
+            report_.note = std::string("the backup: ") + e.what() + ": nothing written";
+            return stop(kExitRuntime);
+        }
+        return std::nullopt;
+    }
+
+    // The write: the boards to FILE.partial first, then the target (MariaDB in batches, SQLite in one transaction),
+    // then FILE.partial becomes FILE.
+    int write()
+    {
+        const fs::path boardsFile = args_.boardsTo.empty() ? fs::path() : fs::absolute(args_.boardsTo);
+        const fs::path boardsPartial = boardsFile.string() + ".partial";
+        if (!args_.boardsTo.empty()) {
+            std::ofstream out(boardsPartial, std::ios::binary | std::ios::trunc);
+            out << BoardsFileBytes(rows_.boards);
+            if (!out.flush()) {
+                report_.note = "--boards-to: cannot write " + boardsPartial.string() + ": nothing written";
+                return stop(kExitRuntime);
+            }
+        }
+        auto boardsInPlace = [&]() -> std::string {
+            if (args_.boardsTo.empty()) {
+                return "";
+            }
+            std::error_code ec;
+            fs::rename(boardsPartial, boardsFile, ec);
+            return ec ? "the boards are in " + boardsPartial.string() + " (" + ec.message() + "): rename it to " +
+                            boardsFile.string()
+                      : std::string();
+        };
+        const auto started = static_cast<long long>(std::time(nullptr));
+        // --replace empties the target even when it holds no rows: an interrupted run's record goes with them, so no
+        // later import finds it waiting
+        const bool emptyFirst = (targetHasRows_ || args_.replace) && !args_.merge;
+        if (mysql_) {
+            return loadMysql(*target_, rows_, pending_, emptyFirst, args_.merge, mergeBase_, started, staging_,
+                             boardsInPlace, report_, args_.json, args_.reportFile, context_);
+        }
+        try {
+            writeSqlite(emptyFirst, started);
+        } catch (const std::exception& e) {
+            std::error_code ignored;
+            fs::remove(boardsPartial, ignored);
+            return stopUnwritten(kExitRuntime, std::string("the import failed and was rolled back: ") + e.what() +
+                                                   "; the backup is " + args_.backup);
+        }
+        if (const std::string failed = boardsInPlace(); !failed.empty()) {
+            report_.note = "imported, but " + failed;
+            return stop(kExitRuntime);
+        }
+        report_.note = args_.merge && targetHasRows_ ? "imported (merged after the target's rows)" : "imported";
+        return stop(kExitDone);
+    }
+
+    // SQLite: one transaction, all or nothing; rolled back and rethrown on a failure
+    void writeSqlite(bool emptyFirst, long long started)
+    {
+        try {
+            db::CreateImportTables(*target_);
+            target_->exec("BEGIN");
+            if (emptyFirst) {
+                for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
+                                          "endl_import_passwords", "endl_import_runs"}) {
+                    target_->exec(std::string("DELETE FROM ") + table);
+                }
+            }
+            db::ClearResumeTokens(*target_); // the accounts it writes may take an ident a token names (A-RESUME)
+            WriteConverted(*target_, rows_);
+            const long long run = db::RecordImportRun(*target_, report_.sourceKind, report_.fingerprint.substr(7),
+                                                      started, static_cast<long long>(std::time(nullptr)));
+            if (mergeBase_) {
+                db::RecordMergeBase(*target_, run, *mergeBase_);
+            }
+            target_->exec("COMMIT");
         } catch (const std::exception&) {
+            try {
+                target_->exec("ROLLBACK");
+            } catch (const std::exception&) {
+            }
+            throw;
         }
-        for (auto& [table, count] : report.counts) {
-            count.written = 0;
-        }
-        std::error_code ignored;
-        fs::remove(boardsPartial, ignored);
-        report.note = std::string("the import failed and was rolled back: ") + e.what() + "; the backup is " + backup;
-        return finish(report, kExitRuntime, json, reportFile, context);
     }
-    if (const std::string failed = boardsInPlace(); !failed.empty()) {
-        report.note = "imported, but " + failed;
-        return finish(report, kExitRuntime, json, reportFile, context);
-    }
-    report.note = merge && targetHasRows ? "imported (merged after the target's rows)" : "imported";
-    return finish(report, kExitDone, json, reportFile, context);
+
+    const Context& context_;
+    Report report_;
+    ImportArgs args_;
+    std::vector<AcceptedLoss> accepted_;
+    Source source_;
+    Options options_;
+    db::Config database_;
+    bool mysql_ = false;
+    std::unique_ptr<db::Connection> target_;
+    std::optional<db::ImportRun> pending_; // a MariaDB load that did not finish
+    bool resuming_ = false;                // --resume, and such a load is there to finish
+    bool targetHasRows_ = false;
+    fs::path staging_;
+    Converted rows_;
+    std::optional<db::MergeBase> mergeBase_;
+};
+
+} // namespace
+
+int ImportEoserv(const std::vector<std::string>& args, const Context& context)
+{
+    return EoservImport(context).run(args);
 }
 
 namespace {
@@ -1043,7 +1225,7 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
     }
 
     // The conversion, without hashing: the rows the import wrote, and the issues it named for them.
-    options.wrapPasswords = false;
+    options.passwordValues = PasswordValues::Counted;
     Converted rows;
     try {
         rows = Convert(source, options, report);
@@ -1217,7 +1399,8 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
         db::Config database;
         security::PasswordPolicy policy;
         if (!config.empty()) {
-            const auto settings = app::LoadSettings(config);
+            const auto settings =
+                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
             security::ValidatePolicy(settings.passwords);
             database = settings.database;
             policy = settings.passwords;
@@ -1230,11 +1413,22 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
             return kExitTargetNotReady;
         }
         std::string password;
-        if (const char* file = std::getenv("VERITY_SET_PASSWORD_FILE"); file != nullptr && *file != '\0') {
-            std::istringstream lines(tools::ReadFile(file));
+        if (const auto file = context.environment("VERITY_SET_PASSWORD_FILE"); file && !file->empty()) {
+            std::istringstream lines(tools::ReadFile(*file));
             std::getline(lines, password);
         } else if (context.in != nullptr) {
-            std::getline(*context.in, password);
+            // typed at a terminal: asked for, and not shown
+            const bool terminal = context.in == &std::cin && tools::StdinIsTerminal();
+            if (terminal) {
+                *context.err << "password for " << OriginalSanitize(positional.back()) << ": " << std::flush;
+            }
+            {
+                const tools::StdinEchoOff hidden(terminal);
+                std::getline(*context.in, password);
+            }
+            if (terminal) {
+                *context.err << "\n";
+            }
         }
         while (!password.empty() && (password.back() == '\r' || password.back() == '\n')) {
             password.pop_back();
