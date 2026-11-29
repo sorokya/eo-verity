@@ -6,7 +6,7 @@ or port. test_quick.py runs it with the build's programs; alone:
 1. verity-dbtool (CHANGELOG 1.1.0 and 1.0.1): init makes the database's folder and the password_hash column; a dump
    with a legacy account (no hash) and an argon2id one imports, verifies and exports to a dump that imports to the same
    rows, in our form and in mysqldump's (no column lists); a dump with resume-token rows imports them, and an export
-   leaves endl_resume_tokens out.
+   leaves endl_resume_tokens out; every command, run to success and to failure, ends with "exit N".
 2. verity-server (CHANGELOG 1.0.1): a server folder without logs/ gets one before the settings are read. The run turns
    both listeners off, which the settings refuse (exit code 2, "nothing to listen on"), so the server stops before it
    opens a port; a file named logs stops it with its own message.
@@ -28,6 +28,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
+import db as import_source  # noqa: E402
 
 DBTOOL = os.environ.get("VERITY_DBTOOL", "")
 SERVER = os.environ.get("VERITY_SERVER", "")
@@ -160,6 +163,50 @@ class Dbtool(unittest.TestCase):
                 self.ok("export", str(db), str(exported))
                 self.assertNotIn(b"endl_resume_tokens", exported.read_bytes())
                 self.assertIn(b"`endl_accounts`", exported.read_bytes())
+
+    def test_every_command_ends_with_its_exit_code(self):
+        """Each command, run to success and to failure, ends with "exit N": the last line of stdout, or of stderr
+        when import-eoserv --report json keeps stdout for the report. Only --version prints nothing more."""
+        db, target = self.folder / "data" / "endless_db.sqlite", self.folder / "target.sqlite"
+        source, salt = self.folder / "eoserv.sdb", self.folder / "salt.txt"
+        dump, password = self.accounts_dump(), self.folder / "password.txt"
+        import_source.build(source)
+        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        password.write_text("NewSecret#9\n", encoding="utf-8", newline="\n")
+        missing = str(self.folder / "missing" / "none.sqlite")
+        eoserv = ["--from", f"sqlite:{source}", "--salt-file", str(salt), "--to", str(target)]
+        runs = [  # in order: each success leaves what the next one needs
+            ("init", str(db)), ("init",),
+            ("import", str(dump), str(self.folder / "imported.sqlite")), ("import", str(dump)),
+            ("export", str(db), str(self.folder / "out.sql")), ("export", str(db)),
+            ("verify", str(dump), str(self.folder / "imported.sqlite")), ("verify", str(dump), str(db)),
+            ("upgrade-schema", str(db)), ("upgrade-schema",),
+            ("migrate-passwords", str(db), "--backup", str(self.folder / "backup.sql")),
+            ("migrate-passwords", str(db)),
+            ("restore-accounts", str(db), str(self.folder / "backup.sql")), ("restore-accounts", missing, missing),
+            ("setup", "--sqlite", str(target)), ("setup",),
+            ("import-eoserv", *eoserv, "--accept-loss"), ("import-eoserv", *eoserv, "--check", "--dry-run"),
+            ("set-password", str(target), "alice"), ("set-password", str(target), "nobody"),
+            ("ban-account", str(target), "bob"), ("ban-account", str(target), "nobody"),
+            ("unban-account", str(target), "bob"), ("unban-account", str(target), "nobody"),
+            (), ("frobnicate",),
+        ]
+        env = dict(os.environ, VERITY_SET_PASSWORD_FILE=str(password))
+        codes = set()
+        for args in runs:
+            with self.subTest(command=" ".join(args[:1]) or "(none)", args=args[1:]):
+                done = run(DBTOOL, *args, env=env)
+                codes.add((args[:1], done.returncode == 0))
+                self.assertEqual(done.stdout.splitlines()[-1:], [f"exit {done.returncode}"], done.stderr)
+        # the runs above cover a success and a failure of every command
+        commands = {a[:1] for a in runs if a and a[0] != "frobnicate"}
+        self.assertEqual({c for c, good in codes if good} & commands, commands)
+        self.assertEqual({c for c, good in codes if not good} & commands, commands)
+        # --report json: stdout is the report alone, and the exit line ends stderr
+        done = run(DBTOOL, "import-eoserv", *eoserv, "--check", "--report", "json")
+        self.assertTrue(done.stdout.rstrip().endswith("}"), done.stdout[-80:])
+        self.assertEqual(done.stderr.splitlines()[-1:], [f"exit {done.returncode}"])
+        self.assertEqual(self.ok("--version").stdout.splitlines()[-1].split()[0], "verity-dbtool")
 
     def test_a_database_without_the_tokens_table_exports(self):
         db = self.folder / "plain.sqlite"

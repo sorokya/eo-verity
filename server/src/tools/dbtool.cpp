@@ -373,17 +373,25 @@ int run(const std::vector<std::string>& args)
 
 namespace {
 
-// The commands an operator runs by hand while setting up or moving a server end with "exit N", as import-eoserv's
-// summary does, so what they did needs no `echo $?` (docs/MIGRATING_FROM_EOSERV.md).
-bool saysItsExitCode(const std::vector<std::string>& args)
+// Every command ends with "exit N", so what it did needs no `echo $?` (docs/MIGRATING_FROM_EOSERV.md): on stdout, or
+// on stderr after the summary when import-eoserv --report json keeps stdout for the JSON report (its exit_code). A
+// usage error ends with it too. Only --version is left alone: it prints the version and nothing else, which
+// tools/release.py reads.
+enum class ExitLine { None, Stdout, Stderr };
+
+ExitLine exitLineOf(const std::vector<std::string>& args)
 {
-    static const char* const commands[] = {"init", "setup", "set-password", "ban-account", "unban-account"};
-    for (const char* command : commands) {
-        if (!args.empty() && args[0] == command) {
-            return true;
+    if (args.size() == 1 && args[0] == "--version") {
+        return ExitLine::None;
+    }
+    if (!args.empty() && args[0] == "import-eoserv") {
+        for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+            if (args[i] == "--report" && args[i + 1] == "json") {
+                return ExitLine::Stderr;
+            }
         }
     }
-    return false;
+    return ExitLine::Stdout;
 }
 
 } // namespace
@@ -399,13 +407,15 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
         code = 1;
     }
-    if (saysItsExitCode(args)) {
+    if (const ExitLine line = exitLineOf(args); line != ExitLine::None) {
         // after everything else the command wrote, on either stream
         std::cout.flush();
         std::cerr.flush();
-        std::fflush(stderr);
-        std::printf("exit %d\n", code);
         std::fflush(stdout);
+        std::fflush(stderr);
+        std::FILE* stream = line == ExitLine::Stdout ? stdout : stderr;
+        std::fprintf(stream, "exit %d\n", code);
+        std::fflush(stream);
     }
     return code;
 }

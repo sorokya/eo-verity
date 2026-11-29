@@ -295,7 +295,7 @@ std::string Report::summary() const
     if (!note.empty()) {
         o << note << "\n";
     }
-    o << "exit " << exitCode << "\n";
+    // verity-dbtool's main ends the output with "exit N", as it does for every command
     return o.str();
 }
 
