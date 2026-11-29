@@ -60,12 +60,19 @@ class GuideCommandsTest(unittest.TestCase):
                 self.assertEqual(command[:2], ["SERVER/verity-dbtool", "import-eoserv"])
                 self.assertIn("--merge", command)
                 self.assertIn(mode, command)
-                self.assertNotIn("--world-map", command)  # the first server's map is not the second's
+                self.assertNotIn("--world-map", command)  # the commands are for another world: the safe default
                 self.assertNotIn("--replace", command)
                 for flag in ("--source", "--from", "--source-dir", "--to"):
                     self.assertEqual(command[command.index(flag) + 1], step[step.index(flag) + 1], flag)
                 # its own report file, so the first import's stays
                 self.assertNotEqual(command[command.index("--report-file") + 1], step[step.index("--report-file") + 1])
+        # The one case for the map: the same world as the first. The guide names step 7's own map for it, and says
+        # how to tell whether the worlds match.
+        same_world = section.split("**The same world as the first**", 1)[1].split("\n- ", 1)[0]
+        world_map = steps[7][0][steps[7][0].index("--world-map") + 1]
+        self.assertIn(f"`--world-map {world_map}`", same_world)
+        self.assertIn("sha256sum", section)
+        self.assertIn("**Any other world:** leave `--world-map` out", section)
 
     def test_no_step_is_a_placeholder(self) -> None:
         self.assertNotIn("Placeholder", GUIDE)

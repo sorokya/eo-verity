@@ -446,9 +446,28 @@ For the second server, do steps 1, 2, 6, 7 and 9, with `SOURCE_DIR` naming its f
 which made the world and the database, and step 8: `verify-import` compares the whole target, so it would list the
 first server's rows as differences.
 
-In steps 6 and 7, add `--merge` and leave out `--world-map`. The world map is the first server's, and its quest ids
-and home names are not the second's. Without it, the second server's characters start at the default inn with no
-quest progress, and the report names each one. Give the reports their own names, so that the first import's stay:
+In steps 6 and 7, add `--merge`. Whether to give `--world-map` depends on the second server's world:
+
+- **The same world as the first** (shards of one server, or its test server: the same pub, quest and home files):
+  give the first server's map, `--world-map import/world-map.json`, as step 7 does. Homes and quest progress then
+  carry as they did for the first server.
+- **Any other world:** leave `--world-map` out, as the commands below do. The second server's characters start at
+  the default inn with no quest progress, and the report names each one. The first server's map would be wrong for
+  them without any warning: a quest id that both worlds use for different quests would carry its progress into the
+  first world's quest of that id.
+
+To tell whether the two worlds are the same, run this in each source folder. The same checksum means the same
+world:
+
+```sh
+cd SOURCE_DIR && find data/pub data/quests data/home.ini -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
+```
+
+These are EOSERV's and etheos's default places. If `config.ini` names others (`EIF`, `ENF`, `ESF`, `ECF`,
+`QuestDir`, `HomeFile`), use those. REOSERV keeps its inns in `data/pub`, so leave out `data/home.ini`. On macOS,
+type `shasum -a 256` for `sha256sum`; on Windows, run it in Git Bash.
+
+Give the reports their own names, so that the first import's stay:
 
 ```
 SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
