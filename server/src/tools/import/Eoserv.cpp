@@ -55,7 +55,8 @@ private:
             return;
         }
         long long ident = 0;
-        for (const auto& r : t->rows) {
+        for (const Row* sourceRow : ordered(*t, {"created", "tag"})) {
+            const Row& r = *sourceRow;
             ++count.read;
             const std::string tag = trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
@@ -98,7 +99,8 @@ private:
         }
         std::map<std::string, std::string> seen; // key -> the first name with it
         long long ident = 0;
-        for (const auto& r : t->rows) {
+        for (const Row* sourceRow : ordered(*t, {"created", "username"})) {
+            const Row& r = *sourceRow;
             ++count.read;
             const std::string username = toText(get(*t, r, "username"));
             const std::string key = "name=" + username;
@@ -204,7 +206,8 @@ private:
             return;
         }
         long long ident = 0;
-        for (const auto& r : t->rows) {
+        for (const Row* sourceRow : ordered(*t, {"username", "ip", "hdid", "expires"})) {
+            const Row& r = *sourceRow;
             ++count.read;
             const Value ipValue = get(*t, r, "ip");
             const Value hdidValue = get(*t, r, "hdid");
@@ -300,7 +303,8 @@ private:
         std::map<std::string, std::string> seen;
         std::map<long long, int> perAccount;
         long long ident = 0;
-        for (const auto& r : t->rows) {
+        for (const Row* sourceRow : ordered(*t, {"created", "name"})) {
+            const Row& r = *sourceRow;
             ++count.read;
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;

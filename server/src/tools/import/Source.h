@@ -30,6 +30,9 @@ struct Source {
     // How the text bytes are encoded: "cp1252" (the client's code page, taken as it is) or "utf-8" (a dump made over
     // a utf8 or utf8mb4 connection: decoded, then encoded to Windows-1252).
     std::string textEncoding = "cp1252";
+    // A dump's connection character set from mysqldump's SET NAMES header, in lower case; "" when it has none (the
+    // import refuses such a dump, EOSERV_IMPORT.md 8.2).
+    std::string dumpCharset;
 
     const Table* table(const std::string& name) const;
 };

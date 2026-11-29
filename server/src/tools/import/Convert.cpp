@@ -1,5 +1,6 @@
 #include "tools/import/Convert.h"
 
+#include <algorithm>
 #include <cctype>
 #include <ctime>
 #include <exception>
@@ -228,6 +229,52 @@ void ConverterBase::issue(const std::string& code, const std::string& table, con
                           const std::string& field, const std::string& detail, Entries lost)
 {
     report_.add(Issue{code, table, key, field, detail, std::move(lost)});
+}
+
+std::vector<const Row*> ConverterBase::ordered(const Table& t, std::initializer_list<const char*> by) const
+{
+    struct Part {
+        bool isNumber = false; // numbers sort before text, and NULL sorts as empty text
+        long long n = 0;
+        std::string s;
+        bool operator<(const Part& o) const
+        {
+            if (isNumber != o.isNumber) {
+                return isNumber;
+            }
+            return isNumber ? n < o.n : s < o.s;
+        }
+    };
+    std::vector<std::pair<std::vector<Part>, const Row*>> keyed;
+    keyed.reserve(t.rows.size());
+    for (const Row& r : t.rows) {
+        std::vector<Part> parts;
+        for (const char* column : by) {
+            const Value v = get(t, r, column);
+            Part part;
+            const std::string raw = toText(v);
+            const bool digits = !raw.empty() && raw.size() < 19 &&
+                                std::all_of(
+                                    raw.begin() + (raw[0] == '-' && raw.size() > 1 ? 1 : 0), raw.end(),
+                                    [](unsigned char c) { return std::isdigit(c) != 0; });
+            if (v && digits) {
+                part.isNumber = true;
+                part.n = toInt(v);
+            } else {
+                bool unmappable = false;
+                part.s = nameKey(utf8_ ? fromUtf8(raw, unmappable) : raw);
+            }
+            parts.push_back(std::move(part));
+        }
+        keyed.emplace_back(std::move(parts), &r);
+    }
+    std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<const Row*> rows;
+    rows.reserve(keyed.size());
+    for (const auto& [parts, row] : keyed) {
+        rows.push_back(row);
+    }
+    return rows;
 }
 
 void ConverterBase::checkId(long long id, const char* pub, const std::string& key, const std::string& field)

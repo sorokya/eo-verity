@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "verity-dbtool import-eoserv report",
-  "description": "The report of an import from EOSERV or etheos (EOSERV_IMPORT.md 8.5). It never holds a password, a hash, a salt or an e-mail address. x-severity gives each issue code's severity.",
+  "description": "The report of an import from EOSERV, etheos or REOSERV (EOSERV_IMPORT.md 8.5), and of the world tool. result is accepted when the run had losses and every one was accepted (exit 0). It never holds a password, a hash, a salt or an e-mail address. x-severity gives each issue code's severity.",
   "type": "object",
   "required": [
     "tool",
@@ -173,6 +173,7 @@
               "config_not_carried",
               "defaulted",
               "drop_odds_changed",
+              "drop_odds_kept",
               "duplicate_name",
               "field_dropped",
               "formulas_not_carried",
@@ -237,6 +238,15 @@
               "minItems": 2,
               "maxItems": 2
             }
+          },
+          "accepted": {
+            "const": true,
+            "description": "a loss the run accepted (--accept-loss, or an entry of --accept-loss-file); absent otherwise"
+          },
+          "accepted_entry": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "--accept-loss-file: the index of the first entry of its accept list that covers this loss"
           }
         }
       }
@@ -307,6 +317,7 @@
     "result": {
       "enum": [
         "ok",
+        "accepted",
         "loss",
         "error",
         "not-ready",
@@ -339,6 +350,7 @@
     "config_not_carried": "loss",
     "defaulted": "info",
     "drop_odds_changed": "loss",
+    "drop_odds_kept": "info",
     "duplicate_name": "error",
     "field_dropped": "loss",
     "formulas_not_carried": "loss",

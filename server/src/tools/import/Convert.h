@@ -6,6 +6,7 @@
 #include "tools/import/Eoserv.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <utility>
@@ -55,6 +56,10 @@ protected:
     {
         return t.has(column) ? r[t.index(column)] : std::nullopt;
     }
+    // The rows of `t` in the order of the columns `by` (numbers as numbers, text by its client-text name key), ties in
+    // source order. EOSERV's tables have no row id: SQLite gives its rows in creation order but a mysqldump in
+    // primary-key order, so reading both in this order makes the same rows import the same (EOSERV_IMPORT.md 1.1).
+    std::vector<const Row*> ordered(const Table& t, std::initializer_list<const char*> by) const;
     // An id past the imported pub's records (world-map.json pub_counts): a warning, kept.
     void checkId(long long id, const char* pub, const std::string& key, const std::string& field);
     // The two 255-byte columns of a list; what does not fit is reported as blob_overflow.

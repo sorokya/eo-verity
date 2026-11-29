@@ -23,8 +23,8 @@ Severity SeverityOf(const std::string& code)
     static const std::set<std::string> warnings = {
         "over_slot_limit", "name_too_long_for_client", "home_unknown",
         "item_unknown",    "password_reset_required",  "part_too_large_to_send"};
-    static const std::set<std::string> infos = {"ban_expired_skipped", "quest_approximate", "defaulted",
-                                                "vendor_id_assigned", "base_stats_estimated"};
+    static const std::set<std::string> infos = {"ban_expired_skipped", "quest_approximate",    "defaulted",
+                                                "vendor_id_assigned",  "base_stats_estimated", "drop_odds_kept"};
     if (errors.count(code) != 0) {
         return Severity::Error;
     }
@@ -148,7 +148,7 @@ std::string Report::result() const
 {
     switch (exitCode) {
     case kExitDone:
-        return "ok";
+        return countOf(Severity::Loss) > 0 ? "accepted" : "ok";
     case kExitLoss:
         return "loss";
     case kExitTargetNotReady:
@@ -202,7 +202,14 @@ std::string Report::json() const
         for (std::size_t i = 0; i < issue.lost.size(); ++i) {
             o << (i > 0 ? ", " : "") << "[" << issue.lost[i].first << ", " << issue.lost[i].second << "]";
         }
-        o << "] }";
+        o << "]";
+        if (issue.accepted) {
+            o << ", \"accepted\": true";
+        }
+        if (issue.acceptedEntry) {
+            o << ", \"accepted_entry\": " << *issue.acceptedEntry;
+        }
+        o << " }";
         first = false;
     }
     o << (first ? "],\n" : "\n  ],\n");

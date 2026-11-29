@@ -371,13 +371,41 @@ int run(const std::vector<std::string>& args)
 
 } // namespace
 
+namespace {
+
+// The commands an operator runs by hand while setting up or moving a server end with "exit N", as import-eoserv's
+// summary does, so what they did needs no `echo $?` (docs/MIGRATING_FROM_EOSERV.md).
+bool saysItsExitCode(const std::vector<std::string>& args)
+{
+    static const char* const commands[] = {"init", "setup", "set-password", "ban-account", "unban-account"};
+    for (const char* command : commands) {
+        if (!args.empty() && args[0] == command) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 int main(int argc, char** argv)
 {
     verity::app::InstallCrashReporting(); // a crash logs and exits, never a dialog
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    int code = 1;
     try {
-        return run(std::vector<std::string>(argv + 1, argv + argc));
+        code = run(args);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
-        return 1;
+        code = 1;
     }
+    if (saysItsExitCode(args)) {
+        // after everything else the command wrote, on either stream
+        std::cout.flush();
+        std::cerr.flush();
+        std::fflush(stderr);
+        std::printf("exit %d\n", code);
+        std::fflush(stdout);
+    }
+    return code;
 }

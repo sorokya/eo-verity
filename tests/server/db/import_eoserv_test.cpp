@@ -66,6 +66,22 @@ std::string field(const imp::TargetRow& row, const std::string& column)
     return "";
 }
 
+// The written row whose `column` is `value`.
+const imp::TargetRow& named(const std::vector<imp::TargetRow>& rows, const std::string& value,
+                            const std::string& column = "name")
+{
+    for (const auto& row : rows) {
+        for (const auto& [c, v] : row) {
+            if (c == column && v == value) {
+                return row;
+            }
+        }
+    }
+    ADD_FAILURE() << "no row with " << column << " " << value;
+    static const imp::TargetRow none;
+    return none;
+}
+
 std::vector<imp::Issue> issues(const imp::Report& report, const std::string& code)
 {
     std::vector<imp::Issue> out;
@@ -220,7 +236,7 @@ TEST(ImportEoserv, AnEtheosBcryptPasswordTheSaltAndNameFillNeedsAReset)
     o.salt = std::string(60, 's');
     const Result r = convert(source, o);
     ASSERT_EQ(r.rows.passwords.size(), 1U);
-    EXPECT_EQ(r.rows.passwords[0].ident, 1);
+    EXPECT_EQ(r.rows.passwords[0].ident, std::stoll(field(named(r.rows.accounts, "alice", "account"), "ident")));
     const auto reset = issues(r.report, "password_reset_required");
     ASSERT_EQ(reset.size(), 1U);
     EXPECT_EQ(r.report.passwords.at("reset_required"), 1U);
@@ -474,12 +490,13 @@ TEST(ImportEoserv, AGuildMemberGetsTheTagTheNameAndTheRankWithTheFounderAsRankOn
     EXPECT_EQ(field(g, "signup"), "2023-11-14");
     EXPECT_EQ(field(g, "rank1"), "Leader");
     EXPECT_EQ(field(g, "rank9"), "Ninth");
-    EXPECT_EQ(field(r.rows.characters[0], "ident_guild"), "ABC");
-    EXPECT_EQ(field(r.rows.characters[0], "guild"), "The Guild");
-    EXPECT_EQ(field(r.rows.characters[0], "ident_rank"), "1");
-    EXPECT_EQ(field(r.rows.characters[0], "rank"), "Leader");
-    EXPECT_EQ(field(r.rows.characters[1], "ident_rank"), "4");
-    EXPECT_EQ(field(r.rows.characters[2], "ident_guild"), "");
+    const auto& boss = named(r.rows.characters, "boss");
+    EXPECT_EQ(field(boss, "ident_guild"), "ABC");
+    EXPECT_EQ(field(boss, "guild"), "The Guild");
+    EXPECT_EQ(field(boss, "ident_rank"), "1");
+    EXPECT_EQ(field(boss, "rank"), "Leader");
+    EXPECT_EQ(field(named(r.rows.characters, "member"), "ident_rank"), "4");
+    EXPECT_EQ(field(named(r.rows.characters, "lost"), "ident_guild"), "");
     EXPECT_EQ(issues(r.report, "guild_missing").size(), 1U);
 }
 
@@ -503,8 +520,10 @@ TEST(ImportEoserv, AnOrphanCharacterIsALossThatNamesItsAccount)
     EXPECT_TRUE(r.rows.characters.empty());
     const auto orphans = issues(r.report, "character_orphaned");
     ASSERT_EQ(orphans.size(), 2U);
-    EXPECT_NE(orphans[0].detail.find("nobody"), std::string::npos);
-    EXPECT_NE(orphans[1].detail.find("NULL"), std::string::npos);
+    EXPECT_EQ(orphans[0].key, "name=ghost");
+    EXPECT_NE(orphans[0].detail.find("NULL"), std::string::npos);
+    EXPECT_EQ(orphans[1].key, "name=hero");
+    EXPECT_NE(orphans[1].detail.find("nobody"), std::string::npos);
     EXPECT_EQ(r.report.counts.at("characters").skipped, 2U);
 }
 

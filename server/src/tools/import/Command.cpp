@@ -41,6 +41,11 @@ const char* const kUsage =
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
     "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file\n";
 
+// How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
+// --hex-blob writes binary values as the 0x literals the reader takes.
+const char* const kDumpCommand =
+    "mysqldump --single-transaction --default-character-set=utf8mb4 --hex-blob --no-tablespaces DBNAME > DUMP.sql";
+
 std::string readFile(const std::string& path)
 {
     std::ifstream in(path, std::ios::binary);
@@ -346,6 +351,20 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
     report.sourceEngine = source.engine;
+    if (source.engine == "dump") {
+        // Without its character-set header a dump's text cannot be told apart: UTF-8 read as Windows-1252 would be
+        // carried wrong without a word, so the import stops before it writes anything (EOSERV_IMPORT.md 8.2).
+        const std::string& charset = source.dumpCharset;
+        const bool known = charset == "utf8mb4" || charset == "utf8" || charset == "utf8mb3" || charset == "latin1";
+        if (!known) {
+            *context.err << "verity-dbtool import-eoserv: " << source.path
+                         << (charset.empty() ? " has no character-set header (SET NAMES)"
+                                             : " was made over the " + charset + " character set")
+                         << ", so its text cannot be read safely. Make the dump again with:\n"
+                         << "  " << kDumpCommand << "\n";
+            return kExitUsage;
+        }
+    }
     if (!DetectSchema(source, requested, report)) {
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
@@ -529,22 +548,30 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     bool losses = report.countOf(Severity::Loss) > 0;
     if (losses && !acceptFile.empty()) {
-        // every loss must be on the operator's list; then the list stands for --accept-loss
-        for (const Issue& issue : report.issues) {
+        // every loss must be on the operator's list; then the list stands for --accept-loss. Each loss it covers
+        // names the first entry that does (8.5, accepted_entry).
+        for (Issue& issue : report.issues) {
             if (SeverityOf(issue.code) != Severity::Loss) {
                 continue;
             }
-            bool covered = false;
-            for (const AcceptedLoss& a : accepted) {
-                covered = covered || a.covers(issue);
+            for (std::size_t i = 0; i < accepted.size(); ++i) {
+                if (accepted[i].covers(issue)) {
+                    issue.accepted = true;
+                    issue.acceptedEntry = i;
+                    break;
+                }
             }
-            if (!covered) {
+            if (!issue.accepted) {
                 report.uncovered.push_back(issue);
             }
         }
         if (report.uncovered.empty()) {
             acceptLoss = true;
             report.acceptedBy = acceptFile;
+        }
+    } else if (losses && acceptLoss) {
+        for (Issue& issue : report.issues) {
+            issue.accepted = SeverityOf(issue.code) == Severity::Loss;
         }
     }
     if (report.mode == "check") {

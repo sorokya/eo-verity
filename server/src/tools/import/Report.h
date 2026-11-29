@@ -19,12 +19,24 @@ Severity SeverityOf(const std::string& code);
 const char* SeverityName(Severity severity);
 
 struct Issue {
+    Issue() = default;
+    Issue(std::string code_, std::string table_, std::string key_, std::string field_, std::string detail_,
+          std::vector<std::pair<long long, long long>> lost_ = {})
+        : code(std::move(code_)), table(std::move(table_)), key(std::move(key_)), field(std::move(field_)),
+          detail(std::move(detail_)), lost(std::move(lost_))
+    {
+    }
+
     std::string code;
     std::string table;  // "accounts", "characters", "guilds", "bans", or "" for the whole source
     std::string key;    // "name=alice", "tag=abc", ...
     std::string field;  // the source field, or ""
     std::string detail; // plain words for the operator
     std::vector<std::pair<long long, long long>> lost; // list entries not carried: (id, amount or level)
+    // A loss the run accepts (--accept-loss, or an entry of --accept-loss-file), and with a file the index of the
+    // first entry of its list that covers it (8.5: accepted, accepted_entry).
+    bool accepted = false;
+    std::optional<std::size_t> acceptedEntry;
 };
 
 struct Count {
@@ -80,7 +92,8 @@ struct Report {
 
     void add(Issue issue) { issues.push_back(std::move(issue)); }
     std::size_t countOf(Severity severity) const;
-    // "ok", "loss", "error", "not-ready", "unknown-source", "usage" or "failed", from exitCode.
+    // "ok", "accepted" (exit 0 with losses, every one accepted), "loss", "error", "not-ready", "unknown-source",
+    // "usage", "resume" or "failed", from exitCode.
     std::string result() const;
     // The whole report as one JSON object (8.5), with a newline.
     std::string json() const;

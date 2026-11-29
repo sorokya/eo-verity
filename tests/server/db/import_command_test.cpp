@@ -132,6 +132,42 @@ TEST(ImportCommand, AnUnusableCommandLineIsExitTwo)
               imp::kExitUsage);
 }
 
+TEST(ImportCommand, ADumpWithoutItsCharacterSetHeaderIsExitTwoAndSaysHowToRemakeIt)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    const std::string before = bytesOf(op.target());
+    const fs::path dump = op.dir() / "dump.sql";
+    auto importDump = [&](const std::string& header) {
+        std::ofstream(dump, std::ios::binary)
+            << header
+            << "CREATE TABLE `accounts` (\n  `username` varchar(16) NOT NULL,\n  PRIMARY KEY (`username`)\n);\n"
+               "INSERT INTO `accounts` VALUES ('/*!40101 SET NAMES utf8mb4 */');\n";
+        return op.run(imp::ImportEoserv,
+                      {"--from", "dump:" + dump.string(), "--salt-file", (op.dir() / "salt.txt").string(), "--to",
+                       op.target().string(), "--backup", (op.dir() / "backup.sqlite").string()});
+    };
+    // none (a SET NAMES inside a row is not the header), and one the reader cannot decode
+    const Outcome none = importDump("-- MySQL dump\n");
+    EXPECT_EQ(none.code, imp::kExitUsage);
+    EXPECT_NE(none.err.find("has no character-set header (SET NAMES), so its text cannot be read safely"),
+              std::string::npos)
+        << none.err;
+    EXPECT_NE(none.err.find("  mysqldump --single-transaction --default-character-set=utf8mb4 --hex-blob "
+                            "--no-tablespaces DBNAME > DUMP.sql\n"),
+              std::string::npos);
+    const Outcome other = importDump("/*!40101 SET NAMES koi8r */;\n");
+    EXPECT_EQ(other.code, imp::kExitUsage);
+    EXPECT_NE(other.err.find("was made over the koi8r character set"), std::string::npos) << other.err;
+    EXPECT_EQ(bytesOf(op.target()), before);
+    EXPECT_FALSE(fs::exists(op.dir() / "backup.sqlite"));
+    // utf8mb4, utf8, utf8mb3 and latin1 (MySQL's Windows-1252) are read: this one stops later, at its schema
+    for (const char* charset : {"utf8mb4", "utf8", "utf8mb3", "latin1"}) {
+        EXPECT_EQ(importDump(std::string("/*!40101 SET NAMES ") + charset + " */;\n").code, imp::kExitSourceUnknown)
+            << charset;
+    }
+}
+
 TEST(ImportCommand, ATargetThatIsNotReadyIsExitFour)
 {
     Operator op;
@@ -255,6 +291,66 @@ TEST(ImportCommand, AnAcceptLossFileThatCoversEveryLossLetsTheImportGoOn)
     EXPECT_EQ(report.find("accepted_by")->text, every.string());
     EXPECT_EQ(report.find("summary")->find("loss")->number, 1) << "the accepted loss stays in the report";
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_characters"), "1");
+}
+
+// 8.5: each accepted loss says so, and which entry of the list accepted it; the run's result is "accepted".
+TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().character("ghost", "nobody");                 // character_orphaned
+    op.source().character("veteran", "alice", "level = 300"); // level_clamped
+    auto lossesOf = [](const imp::JsonValue& report) {
+        std::vector<const imp::JsonValue*> found;
+        for (const auto& issue : report.find("issues")->items) {
+            if (issue.find("severity")->text == "loss") {
+                found.push_back(&issue);
+            }
+        }
+        return found;
+    };
+    const Outcome refused = op.import({"--check", "--report", "json"});
+    const imp::JsonValue none = imp::ParseJson(refused.out);
+    EXPECT_EQ(none.find("result")->text, "loss");
+    for (const auto* issue : lossesOf(none)) {
+        EXPECT_EQ(issue->find("accepted"), nullptr);
+        EXPECT_EQ(issue->find("accepted_entry"), nullptr);
+    }
+
+    const Outcome plain = op.import({"--check", "--accept-loss", "--report", "json"});
+    ASSERT_EQ(plain.code, imp::kExitDone) << plain.all();
+    const imp::JsonValue all = imp::ParseJson(plain.out);
+    EXPECT_EQ(all.find("result")->text, "accepted");
+    ASSERT_EQ(lossesOf(all).size(), 2U);
+    for (const auto* issue : lossesOf(all)) {
+        EXPECT_TRUE(issue->find("accepted")->boolean);
+        EXPECT_EQ(issue->find("accepted_entry"), nullptr) << "only a list has entries";
+    }
+
+    const fs::path list = op.dir() / "list.json";
+    std::ofstream(list) << R"({"format": 1, "accept": [{"code": "text_truncated"}, {"code": "level_clamped"},
+                                {"code": "character_orphaned"}, {"code": "level_clamped"}]})";
+    const Outcome listed = op.import({"--check", "--accept-loss-file", list.string(), "--report", "json"});
+    ASSERT_EQ(listed.code, imp::kExitDone) << listed.all();
+    const imp::JsonValue byList = imp::ParseJson(listed.out);
+    EXPECT_EQ(byList.find("result")->text, "accepted");
+    for (const auto* issue : lossesOf(byList)) {
+        EXPECT_TRUE(issue->find("accepted")->boolean);
+        EXPECT_EQ(issue->find("accepted_entry")->number, issue->find("code")->text == "level_clamped" ? 1 : 2)
+            << "the first entry that covers it";
+    }
+
+    // a list that leaves one out: the covered one is still marked, and the run stops with "loss"
+    const fs::path partial = op.dir() / "partial.json";
+    std::ofstream(partial) << R"({"format": 1, "accept": [{"code": "character_orphaned"}]})";
+    const Outcome stopped = op.import({"--check", "--accept-loss-file", partial.string(), "--report", "json"});
+    EXPECT_EQ(stopped.code, imp::kExitLoss);
+    const imp::JsonValue part = imp::ParseJson(stopped.out);
+    EXPECT_EQ(part.find("result")->text, "loss");
+    for (const auto* issue : lossesOf(part)) {
+        const bool orphan = issue->find("code")->text == "character_orphaned";
+        EXPECT_EQ(issue->find("accepted") != nullptr, orphan);
+    }
 }
 
 TEST(ImportCommand, AnAcceptLossFileCoversOneInstanceByItsFields)

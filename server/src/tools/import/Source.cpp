@@ -166,15 +166,15 @@ Source ReadDumpSource(const std::string& path)
     Source source;
     source.engine = "dump";
     source.path = path;
-    // mysqldump writes the connection's character set as /*!40101 SET NAMES x */ (a comment SplitStatements drops).
+    // mysqldump writes the connection's character set as /*!40101 SET NAMES x */ (a comment SplitStatements drops),
+    // in its header: only a SET NAMES before the first table or row counts, never text inside a row.
     const std::size_t names = findWord(text, "SET NAMES ");
-    if (names != std::string::npos) {
-        std::string charset;
+    if (names != std::string::npos && names < std::min(findWord(text, "CREATE "), findWord(text, "INSERT "))) {
         for (std::size_t i = names + 10; i < text.size() && (std::isalnum(static_cast<unsigned char>(text[i])) != 0);
              ++i) {
-            charset += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+            source.dumpCharset += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
         }
-        if (charset == "utf8" || charset == "utf8mb4" || charset == "utf8mb3") {
+        if (source.dumpCharset == "utf8" || source.dumpCharset == "utf8mb4" || source.dumpCharset == "utf8mb3") {
             source.textEncoding = "utf-8";
         }
     }
