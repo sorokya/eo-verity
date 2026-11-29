@@ -5,6 +5,7 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/Password.h"
+#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Eoserv.h"
 #include "tools/import/Load.h"
@@ -86,12 +87,12 @@ int finish(Report& report, int code, bool json, const std::string& reportFile, c
     report.exitCode = code;
     const std::string text = report.json();
     if (!reportFile.empty()) {
-        std::ofstream f(reportFile, std::ios::binary | std::ios::trunc);
-        f << text;
-        f.close();
-        std::error_code ignored;
-        // Account and character names are in it: the owner's alone (on POSIX; Windows keeps the folder's ACL).
-        fs::permissions(reportFile, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ignored);
+        // Account and character names are in it: the current user's alone (0600; on Windows an owner-only DACL)
+        try {
+            tools::WriteOwnerOnlyFile(reportFile, text, false);
+        } catch (const std::exception& e) {
+            *context.err << "verity-dbtool import-eoserv: the report file: " << e.what() << "\n";
+        }
     }
     if (json) {
         *context.out << text;

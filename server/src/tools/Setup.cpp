@@ -3,6 +3,7 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "resume/Resume.h"
+#include "tools/OwnerOnlyFile.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
 
@@ -218,27 +219,15 @@ std::string newPassword()
     return out;
 }
 
-// Writes `secret` into a new file that only its owner may read; refuses a file that is there.
+// Writes `secret` into a new file that only the current user may read (mode 0600; on Windows an owner-only DACL);
+// refuses a file that is there.
 void writeNewSecret(const std::string& path, const std::string& secret)
 {
     if (fs::exists(path)) {
         throw std::runtime_error(path + " exists already: give a new --new-password-file");
     }
-    const fs::path parent = fs::absolute(path).parent_path();
-    fs::create_directories(parent);
-    // "x": created by this call, or the call fails (C11; MSVC since 2015)
-    std::FILE* f = std::fopen(path.c_str(), "wbx"); // NOLINT(cppcoreguidelines-owning-memory)
-    if (f == nullptr) {
-        throw std::runtime_error("cannot create " + path);
-    }
-    const std::string line = secret + "\n";
-    const bool written = std::fwrite(line.data(), 1, line.size(), f) == line.size();
-    std::fclose(f); // NOLINT(cppcoreguidelines-owning-memory)
-    std::error_code ignored;
-    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ignored);
-    if (!written) {
-        throw std::runtime_error("cannot write " + path);
-    }
+    fs::create_directories(fs::absolute(path).parent_path());
+    WriteOwnerOnlyFile(path, secret + "\n", true);
 }
 
 int setupSqlite(const std::string& path, bool checkOnly, const import::Context& context)

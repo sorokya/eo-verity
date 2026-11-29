@@ -4,6 +4,7 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/Password.h"
+#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
 #include "tools/import/Json.h"
@@ -195,6 +196,7 @@ TEST(ImportCommand, AnImportBacksUpFirstThenWritesAndASecondRunChangesNothing)
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_passwords"), "1");
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_runs"), "1");
     EXPECT_EQ(imp::ParseJson(bytesOf(reportFile)).find("result")->text, "ok");
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(reportFile.string())); // names are in it
 
     const std::string after = bytesOf(op.target());
     const Outcome second = op.import();

@@ -222,7 +222,8 @@ from.
       may only SELECT, INSERT, UPDATE and DELETE in it. The server then needs no other right: it creates nothing
       that is there.
     - The user's password comes from `VERITY_DB_PASSWORD` or `VERITY_DB_PASSWORD_FILE`, as the server's does. With
-      neither, setup generates one and writes it to `--new-password-file`, a new file only its owner can read.
+      neither, setup generates one and writes it to `--new-password-file`, a new file only the current user can read
+      (mode 0600; on Windows an access list that allows that user alone, with nothing inherited).
     - A user that is there keeps its password, and gets the four rights; setup warns when it holds more. Running
       setup again changes nothing. `--check` reports what is missing and changes nothing (exit 4 when anything is).
     - `--write-config` adds the `[database]` keys (never the password) and `[security] password_hash = argon2id` to
@@ -235,7 +236,8 @@ from.
     Every run that would lose data stops with exit code 3 unless given `--accept-loss`, or `--accept-loss-file
     <file.json>` listing the losses accepted (docs/server/accept-loss.schema.json; the run goes on only when the list
     covers every loss, and otherwise names what it leaves out); `--report json` prints the
-    report (docs/server/import-report.schema.json) and `--report-file` saves it. The import takes a backup first
+    report (docs/server/import-report.schema.json) and `--report-file` saves it, readable by the current user alone
+    (it names accounts; 0600, on Windows an owner-only access list). The import takes a backup first
     (`--backup`, else `backups/import-<time>.sqlite`) and writes in one transaction. **Stop the server first:** the
     original keeps no lock, so the import warns when the server's `logs/` changed in the last ten minutes, and
     `--replace` refuses while a character is online.

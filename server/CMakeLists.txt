@@ -135,6 +135,7 @@ add_library(verity_import STATIC
     src/tools/import/Load.cpp
     src/tools/import/Report.cpp
     src/tools/import/Source.cpp
+    src/tools/OwnerOnlyFile.cpp
     src/tools/Setup.cpp)
 target_link_libraries(verity_import PUBLIC verity_vcl)
 verity_strict_warnings(verity_import)
