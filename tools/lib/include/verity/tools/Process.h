@@ -26,6 +26,11 @@ Environment CurrentEnvironment();
 // extension on Windows), as a shell finds it; nullopt when there is none.
 std::optional<std::filesystem::path> FindProgram(const std::string& name, const Environment& env);
 
+// The Python the remaining Python tools run on (the live flows, the test halves): VERITY_PYTHON when it is set (a
+// path, or a name looked up on PATH), else the first of python and py (Windows) or python3 and python (elsewhere) on
+// PATH; nullopt when there is none.
+std::optional<std::filesystem::path> FindPython(const Environment& env);
+
 struct RunOptions {
     std::filesystem::path folder;              // where it runs; empty: this process's folder
     const Environment* environment = nullptr;  // null: this process's

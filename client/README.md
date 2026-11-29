@@ -64,7 +64,7 @@ drawn from freely licensed ones ([docs/OPERATING.md](../docs/OPERATING.md), "Rel
 The gates and tests find your data through `VERITY_GAME_DATA`: a folder laid out as the original 0.0.28 source (not
 included), `GameClient/src` holding the client's data folders and `GameServer` the server's, its `src/` the data. The
 asset step takes `--from` instead, and `VERITY_SERVER_DATA`, `VERITY_ARCHIVE` and `--archive` name one folder each.
-`python -I tools/doctor.py --for all` lists every outside input and whether it is set.
+`verity-doctor --for all` (AGENTS.md, "First steps") lists every outside input and whether it is set.
 
 ## Checks
 

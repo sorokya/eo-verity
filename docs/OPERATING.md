@@ -302,13 +302,13 @@ builds and packs what an operator downloads:
 
 Each holds a `QUICKSTART.md` (from `tools/release/`), the changelog, the example configs, and the licence and notice
 files at the repository's root; from 1.3.0 the server and tools packages also hold the migration guide,
-`MIGRATING_FROM_EOSERV.md`. A package holds only the files on its allow-list and nothing on the deny-list (game
-data, fonts, sound banks, the TDx library, databases, keys, debug files, and any font face but the ones the run drew
-from the free fonts); either stops the packing. Each carries `MANIFEST.txt` (every file's SHA-256), and the archives
-are reproducible. `--verify PACKAGE...` checks finished packages; `tests/release/` (in the client gate's tools stage)
-unpacks packages into a scratch folder and checks them. `AGENTS.md`, `CLAUDE.md`, `tools/doctor.py` and
-`tools/test.py` are for working on the repository, so no package holds them (the allow-lists leave them out on
-purpose).
+`MIGRATING_FROM_EOSERV.md`. A package holds only the files on its allow-list and nothing on the deny-list (game data,
+fonts, sound banks, the TDx library, databases, keys, debug files, and any font face but the ones the run drew from the
+free fonts); either stops the packing. Each carries `MANIFEST.txt` (every file's SHA-256), and the archives are
+reproducible. `--verify PACKAGE...` checks finished packages; `tests/release/` (in the client gate's tools stage)
+unpacks packages into a scratch folder and checks them. `AGENTS.md`, `CLAUDE.md`, `verity-doctor` and `verity-test`
+(tools/doctor, tools/test) are for working on the repository, so no package holds them (the allow-lists leave them out
+on purpose).
 
 The tools package is the asset step for operators: `client/tools/assets.py` with `soundfont.py`,
 `startup-assets.json` and a `fonts/` folder (from 1.1.0 also `egfpatch.py` and `startup-assets-0.3.29k.json`, for

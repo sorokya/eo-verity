@@ -52,6 +52,8 @@ std::string JsonString(const std::string& given)
 
 // ---- values ------------------------------------------------------------------------------------------------------
 
+JsonValue::JsonValue() = default;
+
 JsonValue JsonValue::Bool(bool b)
 {
     JsonValue v;

@@ -1,6 +1,20 @@
 # The host tools: verity_toollib, the library verity-dbtool, verity-worldtool and the developer tools share, and the
 # tools built on it. Windows, Linux and macOS (macOS: the presets are there; not verified on the project's machines).
+
+# verity-doctor and verity-test: in the bootstrap build (VERITY_TOOLS_BOOTSTRAP) the programs go to bin/ at the
+# build folder's top, with no folder per configuration, so a fresh clone finds them at build/bootstrap/bin.
+function(verity_bootstrap_output target)
+    if(VERITY_TOOLS_BOOTSTRAP)
+        set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<0:>")
+    endif()
+endfunction()
+
 add_subdirectory(lib)
+add_subdirectory(doctor)
+add_subdirectory(test)
+if(VERITY_TOOLS_BOOTSTRAP)
+    return()
+endif()
 
 # The developer tools (each folder's CMakeLists.txt says what it is), ported from the Python they replace.
 add_subdirectory(schema)
@@ -17,10 +31,14 @@ if(VERITY_BUILD_TESTS)
         inventory/tests/inventory_test.cpp
         ledger/tests/ledger_test.cpp
         check/tests/check_test.cpp
-        coverage/tests/coverage_test.cpp)
+        coverage/tests/coverage_test.cpp
+        doctor/tests/doctor_test.cpp
+        test/tests/suite_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check
-        verity_replay_coverage GTest::gtest GTest::gtest_main)
+        verity_replay_coverage verity_suite GTest::gtest GTest::gtest_main)
+    # the suite's tests run CMake's command mode as their halves
+    target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}")
     verity_strict_warnings(devtools_tests)
     verity_semantics(devtools_tests)
     gtest_discover_tests(devtools_tests DISCOVERY_TIMEOUT 60)
