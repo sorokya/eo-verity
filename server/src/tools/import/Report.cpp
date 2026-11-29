@@ -19,7 +19,7 @@ Severity SeverityOf(const std::string& code)
         "arenas_not_carried",      "formulas_not_carried",  "race_spawns_not_carried",
         "level_tiers_not_carried", "ban_timed_not_carried", "speech_frequency_not_carried",
         "config_not_carried",      "table_not_carried",     "character_orphaned",
-        "ban_hdid_not_carried",    "source_missing"};
+        "ban_hdid_not_carried",    "source_missing",        "board_post_dropped"};
     static const std::set<std::string> warnings = {
         "over_slot_limit", "name_too_long_for_client", "home_unknown",
         "item_unknown",    "password_reset_required",  "part_too_large_to_send"};

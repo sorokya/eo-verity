@@ -171,6 +171,18 @@ TEST(ImportCommand, ADumpWithoutItsCharacterSetHeaderIsExitTwoAndSaysHowToRemake
     }
 }
 
+// --boards-to is REOSERV's: EOSERV and etheos keep their boards in no table
+TEST(ImportCommand, BoardsToIsAUsageErrorForAnEoservSource)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    const fs::path boards = op.dir() / "dbb001.ebf";
+    const Outcome r = op.import({"--boards-to", boards.string()});
+    EXPECT_EQ(r.code, imp::kExitUsage);
+    EXPECT_NE(r.err.find("only a REOSERV database keeps message boards"), std::string::npos) << r.all();
+    EXPECT_FALSE(fs::exists(boards));
+}
+
 TEST(ImportCommand, ATargetThatIsNotReadyIsExitFour)
 {
     Operator op;

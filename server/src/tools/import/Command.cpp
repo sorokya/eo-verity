@@ -8,6 +8,7 @@
 #include "security/Password.h"
 #include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
+#include "tools/import/Boards.h"
 #include "tools/import/Eoserv.h"
 #include "tools/import/Load.h"
 #include "tools/import/Report.h"
@@ -42,11 +43,13 @@ const char* const kUsage =
     "                                   [--source eoserv|etheos|reoserv] [--world-map FILE]\n"
     "                                   [--check | --dry-run] [--report json]\n"
     "                                   [--report-file FILE] [--backup FILE] [--replace | --merge] [--resume]\n"
-    "                                   [--accept-loss | --accept-loss-file FILE]\n"
+    "                                   [--accept-loss | --accept-loss-file FILE] [--boards-to FILE]\n"
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
     "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file. --merge adds the\n"
     "       source to a target that has rows, refusing any name the target has already. csv:DIR is a\n"
-    "       folder of TABLE.csv files with header rows, as an etheos SQL Server database is exported\n";
+    "       folder of TABLE.csv files with header rows, as an etheos SQL Server database is exported.\n"
+    "       --boards-to writes a REOSERV source's boards as the original's pub/dbb001.ebf to FILE, which\n"
+    "       must not hold posts already\n";
 
 // How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
 // --hex-blob writes binary values as the 0x literals the reader takes.
@@ -153,8 +156,8 @@ std::string recentLog(const fs::path& serverFolder)
 // fingerprint), so --resume takes it as it is; it is deleted once the load is done.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
               bool targetHasRows, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
-              const std::string& backup, Report& report, bool json, const std::string& reportFile,
-              const Context& context)
+              const std::string& backup, const std::function<std::string()>& afterLoad, Report& report, bool json,
+              const std::string& reportFile, const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
     const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
@@ -196,6 +199,10 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
         return finish(report, kExitRuntime, json, reportFile, context);
     }
     fs::remove(staging, ignored);
+    if (const std::string failed = afterLoad(); !failed.empty()) {
+        report.note = "imported, but " + failed;
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
     report.note = pending ? "imported (the interrupted load is finished)" : "imported";
     return finish(report, kExitDone, json, reportFile, context);
 }
@@ -208,8 +215,52 @@ struct Inputs {
     std::string saltFile;
     std::string worldMap;
     bool noSalt = false;
-    bool merge = false; // --merge: rows moved past the target's, so another import than without it (the fingerprint)
+    bool merge = false;  // --merge: rows moved past the target's, so another import than without it (the fingerprint)
+    bool boards = false; // --boards-to: a REOSERV source's board_posts are converted
 };
+
+// REOSERV's admin board (config/Config.toml, then config/Config.local.toml: [board] admin_board), as REOSERV's
+// settings read it (src/settings.rs). `from` names the file it was read from; 5, REOSERV's default, when none has it.
+long long reoservAdminBoard(const std::string& sourceDir, std::string& from)
+{
+    long long board = 5;
+    from.clear();
+    if (sourceDir.empty()) {
+        return board;
+    }
+    for (const char* name : {"config/Config.toml", "config/Config.local.toml"}) {
+        const fs::path file = fs::path(sourceDir) / name;
+        if (!fs::is_regular_file(file)) {
+            continue;
+        }
+        std::istringstream lines(readFile(file.string()));
+        std::string line;
+        std::string section;
+        while (std::getline(lines, line)) {
+            line = line.substr(0, line.find('#'));
+            const std::size_t a = line.find_first_not_of(" \t\r");
+            if (a == std::string::npos) {
+                continue;
+            }
+            line = line.substr(a, line.find_last_not_of(" \t\r") - a + 1);
+            if (line.front() == '[') {
+                section = line;
+                continue;
+            }
+            const std::size_t eq = line.find('=');
+            if (section != "[board]" || eq == std::string::npos) {
+                continue;
+            }
+            std::string key = line.substr(0, eq);
+            key = key.substr(0, key.find_last_not_of(" \t") + 1);
+            if (key == "admin_board") {
+                board = std::stoll(line.substr(eq + 1));
+                from = (fs::path(name)).generic_string() + " [board]";
+            }
+        }
+    }
+    return board;
+}
 
 // The source read and recognised (1.1), and the options its conversion takes: the salt, SeoseCompat, the world map,
 // and the fingerprint. -1 to go on; otherwise the exit code, after `stop` (the report) or `usage` said why.
@@ -245,6 +296,9 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
     if (in.noSalt && report.sourceKind != "reoserv") {
         return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
     }
+    if (in.boards && report.sourceKind != "reoserv") {
+        return usage("--boards-to: only a REOSERV database keeps message boards (EOSERV and etheos keep none)");
+    }
     options.requestedKind = in.requested;
     options.now = static_cast<std::int64_t>(std::time(nullptr));
     std::string optionText = "kind=" + report.sourceKind + ";";
@@ -268,6 +322,10 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
             }
             const auto seose = settings.find("SeoseCompat");
             options.seoseCompat = seose != settings.end() && yes(seose->second);
+        }
+        if (in.boards) {
+            options.boards = true;
+            options.adminBoard = reoservAdminBoard(in.sourceDir, options.adminBoardFrom);
         }
         if (!in.worldMap.empty()) {
             options.world = ReadWorldMap(in.worldMap);
@@ -481,6 +539,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     bool acceptLoss = false;
     bool resume = false;
     std::string acceptFile;
+    std::string boardsTo;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         auto value = [&](std::string& into) {
@@ -532,6 +591,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 acceptLoss = true;
             } else if (a == "--accept-loss-file") {
                 value(acceptFile);
+            } else if (a == "--boards-to") {
+                value(boardsTo);
             } else {
                 throw std::invalid_argument("unknown argument " + a);
             }
@@ -578,8 +639,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     Source source;
     Options options;
     if (const int stop = readInputs(
-            {from, requested, sourceDir, saltFile, worldMap, noSalt, merge}, "import-eoserv", report, source, options,
-            context, [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
+            {from, requested, sourceDir, saltFile, worldMap, noSalt, merge, !boardsTo.empty()}, "import-eoserv", report,
+            source, options, context, [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
         stop >= 0) {
         return stop;
     }
@@ -650,6 +711,11 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         if (targetHasRows && !(resume && pending)) {
             for (const auto& run : db::ImportRuns(*target)) {
                 if (run.fingerprint == hex && run.phase == "done") {
+                    if (!boardsTo.empty()) {
+                        report.note = "the target holds this same import already, so --boards-to wrote nothing: give "
+                                      "--replace to import it again with its boards";
+                        return finish(report, kExitTargetNotReady, json, reportFile, context);
+                    }
                     report.note = "the target holds this same import already: nothing to do";
                     return finish(report, kExitDone, json, reportFile, context);
                 }
@@ -681,6 +747,29 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         if (!log.empty()) {
             *context.err << "warning: " << log
                          << " changed in the last 10 minutes: stop the server before an import (it keeps no lock)\n";
+        }
+    }
+
+    // --boards-to (D4): never over a file with posts in it, nor into the folder of a server that runs, which would
+    // write its own boards over it when it stops (Msgboardcontrol.cpp SaveBoards).
+    if (!boardsTo.empty()) {
+        const fs::path file = fs::absolute(boardsTo);
+        std::error_code ec;
+        if (!fs::is_directory(file.parent_path(), ec)) {
+            report.note = "--boards-to: the folder " + file.parent_path().string() + " does not exist";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (fs::exists(file, ec) && !IsEmptyBoardsFile(readFile(file.string()))) {
+            report.note = "--boards-to: " + file.string() +
+                          " holds boards already (its own posts, or a file the original did not write): the import "
+                          "never writes over them. Move it away, or give another path";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (const std::string log = recentLog(file.parent_path().parent_path()); !log.empty()) {
+            report.note = "--boards-to: " + log +
+                          " changed in the last 10 minutes: a server may run in that folder, and it writes its own "
+                          "boards when it stops. Stop it, or give a path in a new folder";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
         }
     }
 
@@ -817,10 +906,31 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         report.note = std::string("the backup: ") + e.what() + ": nothing written";
         return finish(report, kExitRuntime, json, reportFile, context);
     }
+    // The boards go to FILE.partial before the target is written, and become FILE once it is.
+    const fs::path boardsFile = boardsTo.empty() ? fs::path() : fs::absolute(boardsTo);
+    const fs::path boardsPartial = boardsFile.string() + ".partial";
+    if (!boardsTo.empty()) {
+        std::ofstream out(boardsPartial, std::ios::binary | std::ios::trunc);
+        out << BoardsFileBytes(rows.boards);
+        if (!out.flush()) {
+            report.note = "--boards-to: cannot write " + boardsPartial.string() + ": nothing written";
+            return finish(report, kExitRuntime, json, reportFile, context);
+        }
+    }
+    auto boardsInPlace = [&]() -> std::string {
+        if (boardsTo.empty()) {
+            return "";
+        }
+        std::error_code ec;
+        fs::rename(boardsPartial, boardsFile, ec);
+        return ec ? "the boards are in " + boardsPartial.string() + " (" + ec.message() + "): rename it to " +
+                        boardsFile.string()
+                  : std::string();
+    };
     const auto started = static_cast<long long>(std::time(nullptr));
     if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, mergeBase, started, backup, report,
-                         json, reportFile, context);
+        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, mergeBase, started, backup,
+                         boardsInPlace, report, json, reportFile, context);
     }
     // SQLite: one transaction, all or nothing
     try {
@@ -847,7 +957,13 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         for (auto& [table, count] : report.counts) {
             count.written = 0;
         }
+        std::error_code ignored;
+        fs::remove(boardsPartial, ignored);
         report.note = std::string("the import failed and was rolled back: ") + e.what() + "; the backup is " + backup;
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    if (const std::string failed = boardsInPlace(); !failed.empty()) {
+        report.note = "imported, but " + failed;
         return finish(report, kExitRuntime, json, reportFile, context);
     }
     report.note = merge && targetHasRows ? "imported (merged after the target's rows)" : "imported";

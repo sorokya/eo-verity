@@ -95,9 +95,23 @@ public:
         bans();
         children();
         characters();
-        // account_sessions, history, character_auto_pickup and board_posts have no place in the original (1.7)
-        notCarriedTables({"accounts", "characters", "guilds", "guild_ranks", "bans", "character_inventory",
-                          "character_bank", "character_spells", "character_quest_progress", "migrations"});
+        std::set<std::string> read = {"accounts",
+                                      "characters",
+                                      "guilds",
+                                      "guild_ranks",
+                                      "bans",
+                                      "character_inventory",
+                                      "character_bank",
+                                      "character_spells",
+                                      "character_quest_progress",
+                                      "migrations"};
+        if (options_.boards) {
+            boards();
+            read.insert("board_posts");
+        }
+        // account_sessions, history and character_auto_pickup have no place in the original (1.7); board_posts
+        // goes to pub/dbb001.ebf only with --boards-to
+        notCarriedTables(read);
         return std::move(out_);
     }
 
@@ -362,6 +376,115 @@ private:
                 quests_[toInt(get(*t, r, "character_id"))].push_back(std::move(p));
             }
         }
+    }
+
+    // -- boards (1.7, D4): board_posts into the original's eight boards, newest first. REOSERV's board_id 1 to 8 is
+    // the board its Board1 to Board8 tile opens, as the original's are numbered.
+    void boards()
+    {
+        Count& count = report_.counts["board_posts"];
+        const Table* t = source_.table("board_posts");
+        if (t == nullptr) {
+            return;
+        }
+        std::map<long long, std::string> posterOf; // a character's id: its name as the characters were written
+        for (const TargetRow& row : out_.characters) {
+            long long ident = 0;
+            std::string name;
+            for (const auto& [column, value] : row) {
+                if (column == "ident") {
+                    ident = toInt(value);
+                } else if (column == "name") {
+                    name = toText(value);
+                }
+            }
+            posterOf[ident] = name;
+        }
+        const Table* characters = source_.table("characters");
+        std::map<long long, std::size_t> sourceCharacter;
+        for (std::size_t i = 0; characters != nullptr && i < characters->rows.size(); ++i) {
+            sourceCharacter[toInt(get(*characters, characters->rows[i], "id"))] = i;
+        }
+        std::map<long long, std::size_t> outside; // board_id: posts on no board of the original's
+        std::size_t onAdminBoard = 0;
+        std::array<std::size_t, kBoardCount> overLimit{};
+        std::vector<const Row*> rows = ordered(*t, {"id"});
+        std::reverse(rows.begin(), rows.end()); // newest first, as REOSERV lists them (get_board_posts.sql)
+        for (const Row* r : rows) {
+            ++count.read;
+            const long long board = toInt(get(*t, *r, "board_id"));
+            if (board < 1 || board > static_cast<long long>(kBoardCount)) {
+                ++outside[board];
+                ++count.skipped;
+                continue;
+            }
+            if (board == options_.adminBoard) {
+                ++onAdminBoard;
+                ++count.skipped;
+                continue;
+            }
+            auto& posts = out_.boards[static_cast<std::size_t>(board - 1)];
+            if (posts.size() >= kBoardPostsKept) {
+                ++overLimit[static_cast<std::size_t>(board - 1)];
+                ++count.skipped;
+                continue;
+            }
+            const std::string key = "post=" + toText(get(*t, *r, "id"));
+            const long long characterId = toInt(get(*t, *r, "character_id"));
+            BoardPost post;
+            if (const auto it = posterOf.find(characterId); it != posterOf.end()) {
+                post.poster = it->second;
+            } else if (const auto at = sourceCharacter.find(characterId); at != sourceCharacter.end()) {
+                // a character the import did not write: the post keeps the name it was made under
+                post.poster = fit(OriginalSanitize(clientText(get(*characters, characters->rows[at->second], "name"),
+                                                              "board_posts", key, "poster")),
+                                  16, "board_posts", key, "poster");
+            }
+            post.subject = fit(boardText(get(*t, *r, "subject"), key, "subject"), kBoardSubjectLength, "board_posts",
+                               key, "subject");
+            post.message =
+                fit(boardText(get(*t, *r, "body"), key, "body"), kBoardMessageLength, "board_posts", key, "body");
+            posts.push_back(std::move(post));
+            ++count.written;
+        }
+        for (const auto& [board, posts] : outside) {
+            issue("board_post_dropped", "board_posts", "board=" + std::to_string(board), "board_id",
+                  std::to_string(posts) + " post(s): the original has boards 1 to 8 only");
+        }
+        if (onAdminBoard > 0) {
+            issue("board_post_dropped", "board_posts", "board=" + std::to_string(options_.adminBoard), "board_id",
+                  std::to_string(onAdminBoard) + " post(s) on REOSERV's admin board (" +
+                      (options_.adminBoardFrom.empty() ? std::string("REOSERV's default 5; no --source-dir")
+                                                       : "admin_board in " + options_.adminBoardFrom) +
+                      "), its staff-only reports and requests: not carried, for privacy, as any player can read "
+                      "every board of the original's");
+        }
+        for (std::size_t b = 0; b < kBoardCount; ++b) {
+            if (overLimit[b] > 0) {
+                issue("board_post_dropped", "board_posts", "board=" + std::to_string(b + 1), "",
+                      std::to_string(overLimit[b]) + " older post(s): the original keeps a board's newest " +
+                          std::to_string(kBoardPostsKept));
+            }
+        }
+    }
+
+    // A post's text in the client's code page. The original saves its boards through a C string and lists them
+    // between break bytes (255), so a NUL or a 255 would cut a board short: each becomes '?'.
+    std::string boardText(const Value& v, const std::string& key, const char* field)
+    {
+        std::string s = clientText(v, "board_posts", key, field);
+        bool replaced = false;
+        for (char& c : s) {
+            if (c == '\0' || c == static_cast<char>(255)) {
+                c = '?';
+                replaced = true;
+            }
+        }
+        if (replaced) {
+            issue("text_unmappable", "board_posts", key, field,
+                  "a NUL or a byte 255 (y with diaeresis) became '?': the original's boards cannot hold them");
+        }
+        return s;
     }
 
     // -- characters (1.3)

@@ -5,6 +5,7 @@
 
 #include "db/Database.h"
 #include "security/Password.h"
+#include "tools/import/Boards.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
 
@@ -49,6 +50,10 @@ struct Options {
     security::PasswordPolicy policy; // the Argon2id parameters the SHA-256 values are wrapped with
     bool wrapPasswords = true;       // false in --check: the values are counted, not hashed
     std::int64_t now = 0;            // Unix time: which bans have run out
+    // REOSERV's board_posts into Converted::boards (--boards-to); its admin board, staff-only there, is not carried
+    bool boards = false;
+    long long adminBoard = 5;
+    std::string adminBoardFrom; // the setting it was read from, or "" for REOSERV's default
 };
 
 // A row for one target table: (column, value), in the table's column order.
@@ -68,6 +73,7 @@ struct Converted {
     std::vector<TargetRow> guilds;
     std::vector<TargetRow> banlist;
     std::vector<ImportedPassword> passwords;
+    Boards boards; // REOSERV's posts, when Options::boards
 };
 
 // The source's kind and schema version (1.1): fills report.sourceKind and sourceSchema. False (with a

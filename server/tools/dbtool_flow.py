@@ -597,6 +597,28 @@ def difference(read: dict, direct: dict) -> str:
     return "; ".join(out) or "same"
 
 
+def ebf(boards: dict[int, list[tuple[bytes, bytes, bytes]]]) -> bytes:
+    """The original's pub/dbb001.ebf (Msgboardcontrol.cpp SaveBoards, BuildBoardData), for boards 1 to 8."""
+    def number(value: int, width: int) -> bytes:
+        digits = bytearray()
+        while True:
+            digits.append(value % 253 + 1)
+            value //= 253
+            if value == 0:
+                break
+        return bytes(digits) + b"\xfe" * (width - len(digits))
+
+    lengths, contents = b"", b""
+    for board in range(1, 9):
+        posts = boards.get(board, [])
+        data = number(len(posts), 2) + b"\xff"
+        data += b"".join(number(len(part), 2) + b"\xff" for post in posts for part in post)
+        data += b"".join(b"".join(post) for post in posts)
+        lengths += number(len(data), 4)
+        contents += data
+    return lengths + contents
+
+
 def dump_flow(a, data: Path) -> None:
     """Step 7: a real mysqldump of EOSERV's and REOSERV's MariaDB schemas reads as the same rows read from SQLite."""
     container = os.environ.get("VERITY_TEST_MYSQL_CONTAINER")
@@ -702,10 +724,18 @@ def dump_flow(a, data: Path) -> None:
               "mysqldump --single-transaction --default-character-set=utf8mb4" in ran.stderr and
               files["target.sqlite"].read_bytes() == before,
               f"dump: without its SET NAMES header it is exit 2 and says how to remake it (exit {ran.returncode})")
-        # and imports: Windows-1252 text, the carried password, every loss accepted
+        # and imports: Windows-1252 text, the carried password, every loss accepted, its boards into a new folder
+        boards = data / "dbtool_flow_dump_new" / "pub" / "dbb001.ebf"
+        shutil.rmtree(boards.parent.parent, ignore_errors=True)
+        boards.parent.mkdir(parents=True)
         ran = subprocess.run([str(a.dbtool), "import-eoserv", "--from", f"dump:{files['reoserv.sql']}", *target,
-                              "--backup", str(files["backup.sqlite"]), "--accept-loss", "--report", "json"],
+                              "--backup", str(files["backup.sqlite"]), "--accept-loss", "--report", "json",
+                              "--boards-to", str(boards)],
                              capture_output=True, text=True, timeout=300)
+        written = boards.read_bytes() if boards.exists() else b""
+        shutil.rmtree(boards.parent.parent, ignore_errors=True)
+        check(written == ebf({1: [(b"hero", b"hello", b"world")]}),
+              f"dump: --boards-to writes REOSERV's board post as the original's pub/dbb001.ebf ({written!r})")
         report = report_of(ran)
         losses = [i for i in report.get("issues", []) if i["severity"] == "loss"]
         check(ran.returncode == 0 and report.get("result") == "accepted" and losses and
