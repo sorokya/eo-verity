@@ -35,6 +35,24 @@ class GuideCommandsTest(unittest.TestCase):
         self.assertIn("--dry-run", steps[4][0])
         self.assertIn("--accept-loss", steps[4][1])
         self.assertNotIn("--accept-loss", steps[4][0])
+        self.assertEqual([len(steps[6]), len(steps[7]), len(steps[8])], [2, 1, 1])
+        self.assertEqual(steps[8][0][:2], ["SERVER/verity-dbtool", "verify-import"])
+
+    def test_step_8_verifies_what_step_7_imported(self) -> None:
+        def flags(command: list[str]) -> dict[str, str]:
+            return {w: command[i + 1] for i, w in enumerate(command[:-1]) if w.startswith("--")}
+
+        steps = scripted.guide_commands(GUIDE)
+        imported, verify = flags(steps[7][0]), flags(steps[8][0])
+        for flag in ("--source", "--from", "--source-dir", "--to", "--world-map"):
+            with self.subTest(flag=flag):
+                self.assertEqual(verify.get(flag), imported.get(flag))
+        self.assertFalse({"--accept-loss", "--report", "--report-file"} & set(verify))  # flags it does not take
+
+    def test_no_step_is_a_placeholder(self) -> None:
+        self.assertNotIn("Placeholder", GUIDE)
+        self.assertNotIn("placeholders", GUIDE)
+        self.assertEqual(re.findall(r"^## Step (\d+)\.", GUIDE, re.MULTILINE), [str(n) for n in range(1, 13)])
 
     def test_every_world_tool_command_in_the_guide_parses(self) -> None:
         parser = verity_worldtool.build_parser()

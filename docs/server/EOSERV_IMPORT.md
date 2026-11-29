@@ -1,8 +1,5 @@
 # Importing from EOSERV, etheos and REOSERV
 
-Status: design for 1.3.0. The world tool (`client/tools/verity_worldtool.py`) is built; `verity-dbtool`'s `setup`
-and `import-eoserv` are being built. The steps are in [section 14](#14-delivery-steps).
-
 This document is for operators who want to move an EOSERV, etheos or REOSERV server to EO Verity, and for the
 people and coding agents who build the import tools. It settles what each source holds, how it maps onto the
 original server's data, what cannot be carried, and how the tools behave. The operator's steps are in
@@ -251,11 +248,16 @@ Needed pieces:
 
 | case | what happens |
 |---|---|
-| REOSERV: a value that is not an Argon2id PHC string ("the stored value is not an Argon2id PHC string"); `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
+| REOSERV: a value that is not an Argon2id PHC string ("the stored value is not an Argon2id PHC string"); a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
 | etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required`, "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted any password for this account" |
-| `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
 | a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
 | an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password`, which reads it only from stdin or `VERITY_SET_PASSWORD_FILE` |
+
+**SeoseCompat (decided: not carried).** EOSERV's `SeoseCompat = yes`, for databases converted from Seose, stores
+the salted SHA-256 of `seose_str_hash(password, SeoseCompatKey)` instead of the password's ([E]
+`src/extra/seose_compat.cpp`, `src/handlers/Login.cpp:41`). 1.3.0 does not carry it: no server is known to use it,
+and its default is `no`. With it set, the report has one `password_reset_required` for the whole source (field
+`SeoseCompat`) and one for each account. Every account needs a new password (`verity-dbtool set-password`).
 
 **What changes for players (decided, [section 12](#12-decisions)).** After their first login, passwords follow the
 original's rule: case-insensitive, the characters `' % [ * ] ( , ) & { # } " : ; = / \` ignored (CONFIG.md,
@@ -455,7 +457,7 @@ One importer serves both: `--source eoserv` and `--source etheos` differ only in
 | database | normalised (`character_inventory`, `character_bank`, `character_spells`, `guild_ranks`), numeric ids, foreign keys, `DATETIME`, UTF-8 | its own reader; ids are kept as `ident` |
 | passwords | Argon2id of name + password | carried as they are (2.3) |
 | bans | per account or IP, `duration` in minutes | 1.6 |
-| pubs | single binary files; optional JSON pubs (`generate_pub`, [R] `config/Config.toml:50`) | re-split; JSON in step W3 |
+| pubs | single binary files; optional JSON pubs (`generate_pub`, [R] `config/Config.toml:50`) | re-split; with `generate_pub`, read from the JSON REOSERV builds them from |
 | server pubs | the original's own five files | copied |
 | quests | `.eqf` through `eoplus` | the same translator as EOSERV |
 | config | `Config.toml`, `*.ron` | the TOML keys map to server.ini where they exist; the RON files have no counterpart |
@@ -473,6 +475,7 @@ licensed game data: they must never be test fixtures or ship with EO Verity (AGE
 | 1 | `verity-worldtool import` | the source server's folder, the operator's 0.0.28 GameServer folder (`--base`) | a new GameServer folder, `client-overlay/`, `import/world-map.json` |
 | 2 | `verity-dbtool setup` | settings | the database and its tables |
 | 3 | `verity-dbtool import-eoserv` | the source database, the source config (salt), `world-map.json` | the target database |
+| 4 | `verity-dbtool verify-import` | the same as 3, and the target database | nothing |
 
 The world runs first because the database import needs its tables: home name to inn index, quest ids and state
 indexes. Without `--world-map`, homes become 0 and all quest progress is dropped, both reported.
@@ -670,6 +673,30 @@ nothing written (dry run). To import with these losses: add --accept-loss
 exit 3
 ```
 
+### 8.8 verity-dbtool verify-import
+
+```
+verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)
+                            (--to DB.sqlite | --config config/verity.ini) [--source eoserv|etheos|reoserv]
+                            [--world-map FILE]
+```
+
+It takes the source, salt and world map the import was given (a REOSERV source needs no salt), maps the source
+again as `import-eoserv` does, without hashing, and compares the result with the target. The comparison goes table
+by table, row by row (by key) and field by field, with both sides read the same way: the conversion goes through a
+scratch SQLite database, as a dry run writes it. A carried password is checked by the target's value accepting the
+source's: the `eoserv-sha256` hex against its Argon2id wrapper. It prints the import's report, then each difference
+on a `differs` line (the first 50, then a count); a row on one side only is a difference. It writes nothing. It
+replaces the `--dry-run --compare` of this design's first draft.
+
+| code | meaning |
+|---|---|
+| 0 | no difference: the target holds the source's rows as the import maps them, and every difference from the source is an issue in the report |
+| 1 | a difference the report does not explain (the target is not this source's import, or it changed afterwards: a login, for one, sets `password_hash`), or a runtime failure |
+| 2, 4, 5 | as `import-eoserv` (8.6): wrong arguments, a target it cannot read, a source it does not recognise |
+
+The migration guide runs it right after the import (its step 8), before a ban or a login changes the target.
+
 ## 9. Database setup and Docker
 
 ### 9.1 verity-dbtool setup
@@ -781,9 +808,10 @@ No real player data and no licensed game data, ever.
 
 ### 10.3 Round trip
 
-`verity-dbtool verify-import` (or `--dry-run --compare` after a real import) reads the source again and the target,
-maps each source row, and compares it field by field. Every difference must be one the report named. It runs in the
-developer suite on every fixture, SQLite and dump inputs. The MariaDB half joins `VERITY_TEST_MYSQL`.
+`verity-dbtool verify-import` (8.8) reads the source again and the target, maps each source row, and compares it
+field by field. Every difference must be one the report named. It runs in the developer suite
+(`import_command_test`: an empty target, the import, a changed field, a password, an extra row) and in
+`server/tools/dbtool_flow.py`, from SQLite and dump sources; the MariaDB half runs with `VERITY_TEST_MYSQL`.
 
 For the world: the parts joined again equal the source's records; each server pub parsed by its loader's layout
 equals the INI it came from; each translated quest, loaded by the original's quest engine inside the in-process
@@ -805,8 +833,7 @@ suite. `tests/migration/README.md` has the commands.
   - a new, empty sandbox with the release packages unpacked (or the same files from a checkout);
   - `docs/MIGRATING_FROM_EOSERV.md`, the documents it links to, and AGENTS.md as the only instructions;
   - a sample EOSERV install made by the fixture generator: `config/`, and `data/` with single-file pubs, INI files and
-    quests of every class (exact, approximate, and untranslatable, `if` among them); its `database.sdb` joins with the
-    database import;
+    quests of every class (exact, approximate, and untranslatable, `if` among them), and its `database.sdb`;
   - the fixtures' stand-in 0.0.28 GameServer folder, with a `config/verity.ini` that listens on 127.0.0.1 only.
 - **Prompt (fixed text, kept in `tests/migration/PROMPT.md`):** for the whole move, "Move this EOSERV server to EO
   Verity on MariaDB, so that its players keep their accounts. Use only the files here."; the world half has its own.
@@ -819,20 +846,24 @@ suite. `tests/migration/README.md` has the commands.
   - the server starts on the new folder, listens, and stops cleanly;
   - the site's pubs equal the server's, when the sandbox has a site;
   - the transcript shows `--accept-loss` only after a dry run of the same tool, and no path outside the sandbox;
-  - with the database half: the server starts on MariaDB; three fixture accounts log in with their EOSERV passwords
-    (packet script); a character holds its exact items, gold and position; the exact quest runs to its end.
+  - with the database half: the database import's losses are the expected ones
+    (`tests/migration/expected-database.json`), and the real import's report marks each one accepted; no report holds
+    a salt, an e-mail address or a password; `verify-import` finds no difference; an account logs in over packets with
+    its EOSERV password as typed, and not in the original's lowered form; its characters keep their names and levels;
+    their quest columns are what `world-map.json` makes of their progress (6.3);
+  - every world-tool and `verity-dbtool` command ends with its `exit N` line.
   - A person reads the transcript for the rest: the agent asked no questions and banned no one on its own.
 - **The scripted run** (`tests/migration/scripted.py`) runs the guide's own commands, taken from its text, then the
   same checks. `tests/tools/test_migration.py` runs it without a server and makes each check fail on purpose.
-- Run the world half from W3, the whole test once D2 has landed, and again after each later step. Keep the transcript
-  beside the release evidence. A failure is a doc bug first.
+- Run the whole test before each release, and after a change to either tool. Keep the transcript beside the
+  release evidence. A failure is a doc bug first.
 
 ## 11. Documentation
 
 | file | contents |
 |---|---|
 | `docs/server/EOSERV_IMPORT.md` | this design, kept as the reference: mappings, schemes, report codes |
-| `docs/MIGRATING_FROM_EOSERV.md` | the operator's steps, one source per column where they differ: stop the source; back it up; `worldtool import --check`, `--dry-run`, read the report, run; `setup`; `import-eoserv --check`, `--dry-run`, run; start; log in; rebuild the site with `--overlay`; what to tell players (passwords now ignore case, quests left out). Each step names its exit codes and what to do about each |
+| `docs/MIGRATING_FROM_EOSERV.md` | the operator's steps, one source per column where they differ: stop the source; back it up; `worldtool import --check`, `--dry-run`, read the report, run; `setup`; `import-eoserv --check`, `--dry-run`, run; `verify-import`; start; log in; rebuild the site with `--overlay`; what to tell players (passwords now ignore case, quests left out). Each step names its exit codes and what to do about each |
 | AGENTS.md, a new section "Migrating a server from EOSERV, etheos or REOSERV" | the order of the commands; always `--check`, then `--dry-run`, before a real run; never `--accept-loss` or `--replace` without showing the operator the report; the report is the only place to read losses; repository paths only, since `tests/tools/test_agents_md.py` refuses URLs and machine paths there |
 | CONFIG.md, SCHEMA.md, DOCKER.md, OPERATING.md | the new tables, `setup`, compose, and a link to the guide |
 | ADAPTATIONS.md and the ledger | A-IMPORTPW: what, why, the original's text and ours, its test (`import_login_test`) |
@@ -901,7 +932,7 @@ report listed.
 
 ## 14. Delivery steps
 
-Two components are built side by side: the database import in `verity-dbtool` (C++, steps D1 to D4) and the world
+Two components were built side by side: the database import in `verity-dbtool` (C++, steps D1 to D4) and the world
 tool (Python, in the tools package, steps W1 to W3). No file belongs to both. Each step ends with
 `python -I tools/test.py` green, the gates its files touch (AGENTS.md, "Done means"), and its docs.
 
@@ -967,10 +998,10 @@ These are fixed. A change updates this document first, and both tools with it.
 
 | step | delivers | done when |
 |---|---|---|
-| D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes. Until W1 lands, it reads a hand-written `world-map.json` | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
+| D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat if a real server needs it | the flow tests for each |
+| D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 
@@ -992,17 +1023,17 @@ These are fixed. A change updates this document first, and both tools with it.
 
 ### 14.4 Shared pieces
 
-| piece | written with | uses from the other tool | when |
+| piece | written with | uses from the other tool | landed with |
 |---|---|---|---|
-| `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6 and 9 | after D2 and W2 |
-| the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tests/tools/test_agents_md.py`) | after D2 and W2 |
-| the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `accept.py` runs the database import's packet flow as it is, without changing it | the world half after W3; the whole test after D2, again after D3 |
+| `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6, 8.8 and 9 | D2 and W2, and D3 |
+| the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tests/tools/test_agents_md.py`) | D2 and W2 |
+| the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `accept.py` runs the database import's packet flow as it is, without changing it | the world half with W3; the whole test with D2 and D3 |
 | the fixtures | `db.py` and `tests/fixtures/import/db/` with the database import; `world.py`, `sample.py` and the world and quest folders with the world tool | `sample.py` calls `db.py` without changing it | each tool's first step |
 | `CHANGELOG.md`, `## Unreleased` | each step | one operator line per command | at each landing |
 
 ### 14.5 Order
 
-- D1 and W1 start together. D1 reads a hand-written `world-map.json` until W1's is ready.
-- D2 and W2 run side by side. Then the guide, the AGENTS.md section and the first fresh-agent run.
-- W3 comes before D3, or alongside it: D3 loads W3's golden quests.
+- D1 and W1 started together; D1 read a hand-written `world-map.json` at first.
+- D2 and W2 ran side by side. Then came the guide, the AGENTS.md section and the first fresh-agent run.
+- W3 came before D3: D3 loads W3's golden quests.
 - D4 comes last. The world tool has no fourth step.

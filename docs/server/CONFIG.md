@@ -208,6 +208,12 @@ from.
   - A dump that does have token rows (an export by 1.0.0 or 1.0.1, or a mysqldump) still imports: the table is made
     with the server's own schema and the rows go in. The server deletes the expired ones when it starts.
   - `verity-dbtool upgrade-schema`, `migrate-passwords` and `restore-accounts`: see [security] below.
+  - From EOSERV, etheos or REOSERV: `verity-dbtool setup`, `import-eoserv` and then `verify-import`, in the order
+    [MIGRATING_FROM_EOSERV.md](../MIGRATING_FROM_EOSERV.md) gives ([EOSERV_IMPORT.md](EOSERV_IMPORT.md), section 8).
+    `verify-import` takes the import's own source, salt, world map and target. It maps the source again, compares
+    it with the target field by field, and writes nothing. It exits 0 when the target matches, and 1 for a
+    difference, each named on a `differs` line. For wrong arguments, a target or a source it cannot use, it gives
+    `import-eoserv`'s own codes (2, 4, 5). It replaces the `--dry-run --compare` of the import's first design.
   - `verity-dbtool setup --sqlite <db.sqlite>` makes a new database for an import from EOSERV, etheos or REOSERV: the
     original's tables, the `password_hash` column and the import tables (SCHEMA.md). With `--check` it only
     reports what is there.

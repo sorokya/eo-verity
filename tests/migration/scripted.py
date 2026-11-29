@@ -5,14 +5,14 @@ gets wrong fails here first.
 
     python -I tests/migration/scripted.py --sandbox DIR [--half world|whole] [--no-server] [--write-expected]
 
-The world half runs steps 3 and 4 (the world tool's --check, --dry-run and import), step 5's SQLite database and
-step 9's start (when the sandbox has server/). Until verity-dbtool has `setup`, step 5 uses `init`, which the design
-makes the same for SQLite (docs/server/EOSERV_IMPORT.md 9.1), and says so. The whole move (the default when the
-sandbox has a database and server/) adds steps 6 and 7: the database import's --check and --dry-run, then the import
-with an --accept-loss-file that the run writes as the operator would, from the dry run's report, listing each loss
-by its code and place. accept.py then logs in with a carried password. Each command's exit code must be the one its
-step gives for this sample (3 for a check or dry run that finds losses, 0 for an import whose losses are accepted),
-and each of the two tools' commands must end with its `exit N` line.
+The world half runs steps 3 and 4 (the world tool's --check, --dry-run and import), step 5's SQLite database
+(`setup`) and step 10's start (when the sandbox has server/). The whole move (the default when the sandbox has a
+database and server/) adds steps 6 to 8: the database import's --check and --dry-run; the import with an
+--accept-loss-file that the run writes as the operator would, from the dry run's report, listing each loss by its
+code and place; and verify-import. accept.py then verifies the import again and logs in with a carried password.
+Each command's exit code must be the one its step gives for this sample (3 for a check or dry run that finds
+losses, 0 for an import whose losses are accepted and for a verify that finds no difference), and each of the two
+tools' commands must end with its `exit N` line.
 
 --write-expected writes tests/migration/expected-world.json and expected-database.json from this run instead of
 checking them (only for a change made on purpose). Exit code 0 when every step and every check passes, 1 when one
@@ -161,26 +161,10 @@ def scripted(box: Path, server: bool = True, write_expected: bool = False, half:
               "tests/tools/import_fixtures/db.py)")
         return 1
     if has_server:
-        setup = steps[5][0]
-        done = accept.run(substitute(setup, paths), cwd=new)
-        if done.returncode == 2 and "setup" not in done.stdout + done.stderr:
-            print("NOTE    step 5: this verity-dbtool has no setup yet; init makes the same SQLite database",
-                  flush=True)
-            setup = [setup[0], "init"] + setup[3:]
-        else:
-            print(f"{'PASS' if done.returncode == 0 else 'FAIL':<7} step 5, setup: exit {done.returncode}", flush=True)
-            if done.returncode != 0:
-                failed.append("step 5")
-            said = accept.ends_with_exit(done)
-            print(f"{'PASS' if said else 'FAIL':<7} step 5, setup: its last line is exit {done.returncode}", flush=True)
-            if not said:
-                failed.append("step 5, setup: no exit line")
-            setup = None
-        if setup:
-            step("step 5, the database", setup, 0, cwd=new)
+        step("step 5, setup", steps[5][0], 0, cwd=new)
     if whole:
-        if len(steps.get(6, [])) != 2 or len(steps.get(7, [])) != 1:
-            print("FAIL    the guide: step 6 must hold two commands (--check, --dry-run) and step 7 one")
+        if len(steps.get(6, [])) != 2 or len(steps.get(7, [])) != 1 or len(steps.get(8, [])) != 1:
+            print("FAIL    the guide: step 6 must hold two commands (--check, --dry-run), step 7 one and step 8 one")
             return 1
         db_losses = 3 if write_expected or accept.expected_database()["losses"] else 0
         step("step 6, --check", steps[6][0], db_losses, cwd=new)
@@ -191,6 +175,7 @@ def scripted(box: Path, server: bool = True, write_expected: bool = False, half:
         if not step("step 7, import with the operator's --accept-loss-file", with_accept_file(steps[7][0]), 0,
                     cwd=new):
             return 1
+        step("step 8, verify-import", steps[8][0], 0, cwd=new)
     if write_expected:
         data = accept.observed(box, new)
         accept.EXPECTED.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")

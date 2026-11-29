@@ -3,7 +3,7 @@
 This guide moves a running EOSERV, etheos or REOSERV server to EO Verity, step by step. When it is done:
 
 - the server runs on EO Verity;
-- players log in with their old account names and passwords (the database steps, 5 to 8);
+- players log in with their old account names and passwords (the database steps, 5 to 9);
 - their characters keep their items, gold, levels and positions (the same);
 - the world comes along: maps, items, NPCs, spells, classes, shops, skill masters, drops, homes and news;
 - quests come along where the original's quest engine can run them.
@@ -15,17 +15,11 @@ section 13. That document is also the reference for every mapping and every issu
 It is written for a server operator, and for an AI agent following AGENTS.md (see
 [If you are an agent](#if-you-are-an-agent)).
 
-> **Database steps: placeholders.** The database steps (5 to 8) use `verity-dbtool setup` and
-> `verity-dbtool import-eoserv`, which are being finished for 1.3.0. Their flags, messages and exit codes here are
-> the design's (EOSERV_IMPORT.md, sections 8.2, 8.6 and 9.1). They are checked against the finished commands before
-> 1.3.0 ships. The world steps (3 and 4) and the site step (10) describe the world tool as it is.
-
-> **Moving only the world.** The world steps (3, 4 and 10) work on their own. They make a new server folder with the
+> **Moving only the world.** The world steps (3, 4 and 11) work on their own. They make a new server folder with the
 > source's maps, items, NPCs, spells, classes, shops, skill masters, drops, homes, news and quests. Accounts and
-> characters need the database steps, and those need a `verity-dbtool` that has `setup` and `import-eoserv` (from
-> 1.3.0). With an earlier `verity-dbtool` (its usage lists neither), a world-only move is all it can do: step 5
-> makes an empty database with `init`, steps 6 to 8 are left out, and players make new accounts. That is a choice for
-> the operator, not a fault in the steps.
+> characters need the database steps (5 to 9). A world-only move still makes the database in step 5, which the
+> server needs to start, and leaves out steps 6 to 9; players make new accounts. That is a choice for the operator,
+> not a fault in the steps.
 
 ## Before you start
 
@@ -35,9 +29,9 @@ You need:
 |---|---|
 | the EO Verity server package (`verity-server`, `verity-dbtool`, the example configs) | the release |
 | the EO Verity tools package (`verity_worldtool.py`, `worldimport/`, `assets.py`) | the release |
-| the EO Verity web package (the site's page), for step 10 only | the release |
+| the EO Verity web package (the site's page), for step 11 only | the release |
 | your own 0.0.28 GameServer folder (its `config/server.ini`, `pub/`, `maps/`, `quests/`) | your own copy; EO Verity never ships game data |
-| your own 0.0.28 client folder, for the site's assets: step 10 only | your own copy |
+| your own 0.0.28 client folder, for the site's assets: step 11 only | your own copy |
 | Python 3.10 or later (3.11 or later for REOSERV) | python.org or your system's packages. The commands say `python3`, as on Linux and macOS; on Windows type `python` (or `py -3`) |
 | the source server's folder and its database | your server |
 
@@ -80,7 +74,7 @@ the `exit N` line ends standard error, after the summary; `--version` prints onl
 
 ## Step 1. Stop the source server
 
-Stop it the way you always do, and keep it stopped until the end of step 8. If players keep playing during the
+Stop it the way you always do, and keep it stopped until the end of step 9. If players keep playing during the
 move, whatever they do after the database step is lost.
 
 Tell your players first: the server is down for the move.
@@ -190,7 +184,7 @@ lists each one. The file is the operator's, written after reading a dry run's re
 | `quests-source/` | the source quests that were not translated, and the approximate ones, as they were |
 | `import/world-map.json` | homes, quests and pub counts for the database import (step 7) |
 | `import/server.ini.proposed` | the `server.ini` keys the source's settings give (the list below) |
-| `client-overlay/` | the world's client pubs and maps again, for the site (step 10) |
+| `client-overlay/` | the world's client pubs and maps again, for the site (step 11) |
 
 `maxmaps` and `maxquests` are always written into `NEW_DIR/config/server.ini`, since the new world needs them.
 `--write-config` writes the other proposed keys too. Without it, copy the ones you want from
@@ -215,11 +209,7 @@ TCP be turned on, without your choosing it.
 
 ## Step 5. Settings and the database
 
-**World-only move:** do this step, but make the database with `init` (below) instead of `setup`: the server needs
-an empty one to start.
-
-> Placeholder: `verity-dbtool setup` (EOSERV_IMPORT.md, section 9.1). For SQLite it does what
-> `verity-dbtool init data/endless_db.sqlite` does today: use that while your `verity-dbtool` has no `setup`.
+**World-only move:** do this step too: the server needs a database to start, even an empty one.
 
 From inside `NEW_DIR`:
 
@@ -258,8 +248,6 @@ From inside `NEW_DIR`:
 
 **World-only move:** leave this step out. Accounts and characters are not moved.
 
-> Placeholder: `verity-dbtool import-eoserv` (EOSERV_IMPORT.md, sections 8.2 and 8.6).
-
 From inside `NEW_DIR`. `--from` names the source database:
 
 | source database | `--from` |
@@ -270,8 +258,8 @@ From inside `NEW_DIR`. `--from` names the source database:
 
 The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
 
-REOSERV: leave out `--source-dir SOURCE_DIR` in this step and the next. Its passwords need no salt, and its homes
-and quests come from `import/world-map.json`. A REOSERV database from before its own migrations (`Account`,
+REOSERV: leave out `--source-dir SOURCE_DIR` in this step, and in steps 7 and 8. Its passwords need no salt, and its
+homes and quests come from `import/world-map.json`. A REOSERV database from before its own migrations (`Account`,
 `Character` ... tables) is refused with exit 5: start REOSERV once, so it brings its database up to date, then run
 the import again.
 
@@ -324,7 +312,31 @@ Before it writes anything, it backs up the target to `backups/import-<time>.sqli
 | 1 | the message names the backup; nothing else changed on SQLite, which imports in one transaction |
 | 6 | MariaDB only: a load was interrupted. Run the same command again with `--resume` |
 
-## Step 8. Ban on purpose what the import could not carry
+## Step 8. Verify the import
+
+**World-only move:** leave this step out.
+
+Run it right after step 7, before anything else changes the database. From inside `NEW_DIR`, give it the same
+source, salt, world map and target as step 7:
+
+```
+SERVER/verity-dbtool verify-import --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --world-map import/world-map.json
+```
+
+It maps the source again as the import does, and compares the result with the target table by table, row by row
+and field by field. It writes nothing. It prints the import's report, then each difference that the report does
+not explain, one per `differs` line. A ban (step 9) or a login (step 10) changes the target, so a later run shows
+those changes as differences.
+
+| exit | what to do |
+|---|---|
+| 0 | the target holds the source's rows as the import maps them: go on |
+| 1 | read the message. A file or the database could not be opened, or the `differs` lines name what is not as the import maps it: the target is not this source's import, or it changed after step 7. Import again (step 7 with `--replace`, which backs the target up first) and verify again |
+| 2 | fix the command: it takes step 7's flags, without `--accept-loss` and the report flags |
+| 4, 5 | as in step 6 |
+
+## Step 9. Ban on purpose what the import could not carry
 
 **World-only move:** leave this step out. With no accounts moved, no source ban applies to anyone.
 
@@ -369,7 +381,7 @@ the entry's `detail` says why. For example, the source stored no value the impor
 `PasswordSalt` and the account name are 72 bytes or more, so bcrypt never read the password and the source server
 accepted any password for that account. Set a new one with `verity-dbtool set-password` and tell the player.
 
-## Step 9. Start the server and log in
+## Step 10. Start the server and log in
 
 ```
 SERVER/verity-server --root NEW_DIR
@@ -391,7 +403,7 @@ Then check, with a 0.0.28 client or the site:
 If the login fails with "wrong password", check that `config/verity.ini` has `password_hash = argon2id`, and that
 the account is not in the report as `password_reset_required`.
 
-## Step 10. Put the world on the site
+## Step 11. Put the world on the site
 
 The site must carry the new world's pubs and maps. Without them, every new browser downloads them from the game
 server. Build the site's assets with the world laid over your client's data, then check that the site matches the
@@ -407,7 +419,7 @@ python3 -I TOOLS/verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
 again from the same `NEW_DIR`. Run both again whenever the server's pubs or maps change.
 [docs/OPERATING.md](OPERATING.md), "Run a private server for players", covers the site's host, port and TLS.
 
-## Step 11. Tell your players
+## Step 12. Tell your players
 
 Pass this on as it is:
 
@@ -458,9 +470,9 @@ in plain words. The losses you are most likely to see:
 | `value_clamped` | a number larger than the original's field (a price, an amount); the entry gives both values | accept, or change the source and run again |
 | `field_dropped` | a source record or list the import leaves out, such as a drop, shop or learn list that is not whole (the source server skips it too), or a map past the original's map ids | fix the source and run again, or accept it |
 | `source_missing` | a file the source's own settings count but do not have, such as a map past the last one in its maps folder; that map is empty in the new world | add the file to the source and run again, or accept it |
-| `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 8 |
+| `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 9 |
 | `character_orphaned` | a character whose account does not exist in the source | none: it has no account to log in to |
-| `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 11) |
+| `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 12) |
 
 Every code is in EOSERV_IMPORT.md, sections 8.5 and 13.
 
@@ -483,7 +495,7 @@ Follow AGENTS.md, and these rules on top:
   the folders you were given.
 - With a `verity-dbtool` that has no `import-eoserv`, only the world can move (see "Moving only the world" above):
   do the world steps, say that accounts and characters are not moved, and why.
-- Never ban an account (step 8) on your own. List the `ban_hdid_not_carried` and `ban_timed_not_carried` entries
+- Never ban an account (step 9) on your own. List the `ban_hdid_not_carried` and `ban_timed_not_carried` entries
   for the operator.
 - Never print a password, a salt or a secret file's contents. Give database passwords through the environment
   variables or `_FILE` variables above, never on a command line.
