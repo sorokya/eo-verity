@@ -208,6 +208,21 @@ from.
   - A dump that does have token rows (an export by 1.0.0 or 1.0.1, or a mysqldump) still imports: the table is made
     with the server's own schema and the rows go in. The server deletes the expired ones when it starts.
   - `verity-dbtool upgrade-schema`, `migrate-passwords` and `restore-accounts`: see [security] below.
+  - `verity-dbtool setup --sqlite <db.sqlite>` makes a new database for an import from EOSERV or etheos: the
+    original's tables, the `password_hash` column and the import tables (SCHEMA.md). With `--check` it only
+    reports what is there.
+  - `verity-dbtool import-eoserv --from sqlite:<database.sdb> --to <db.sqlite> [--source-dir <folder>]
+    [--world-map <world-map.json>]` (or `--from dump:<file.sql>`) fills that database from an EOSERV or etheos one.
+    `--source-dir` is the source server's folder, read for `PasswordSalt` and `SeoseCompat` (or give the salt with
+    `--salt-file`). `--check` reports and `--dry-run` converts into a scratch copy; neither writes the target.
+    Every run that would lose data stops with exit code 3 unless given `--accept-loss`; `--report json` prints the
+    report (docs/server/import-report.schema.json) and `--report-file` saves it. The import takes a backup first
+    (`--backup`, else `backups/import-<time>.sqlite`) and writes in one transaction. **Stop the server first:** the
+    original keeps no lock, so the import warns when the server's `logs/` changed in the last ten minutes, and
+    `--replace` refuses while a character is online.
+  - `verity-dbtool set-password <db.sqlite> <account>` (MySQL: `--config config/verity.ini <account>`) sets an
+    account's password under argon2id. It reads the password from stdin's first line, or from the file named by
+    `VERITY_SET_PASSWORD_FILE`, never from an argument, which other users of the host could read.
 
 ### [security]
 

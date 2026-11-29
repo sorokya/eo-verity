@@ -13,6 +13,7 @@ tools package) or is only used to build or test it.
 | TinySoundFont 0.9 (`tsf.h`), Bernhard Schelling, based on SFZero by Steve Folta | `platform/third_party/tinysoundfont/` | MIT (text in `LICENSE` there) | yes, compiled into the web client |
 | TinyMidiLoader 0.7 (`tml.h`), Bernhard Schelling | same folder | zlib (text at the top of `tml.h`) | yes, compiled into the web client |
 | The `vcpkg-boost` helper port, adapted from Microsoft's vcpkg | `cmake/vcpkg-overlay/ports/vcpkg-boost/` | MIT (vcpkg's; its `LICENSE.txt` is installed with the port) | no (build only) |
+| EOSERV's database schema scripts (`install.sql` and two upgrades), Julian Smythe, from https://github.com/eoserv/eoserv at `7025373`; etheos's (`install.sql` and one upgrade), from https://github.com/ethanmoffat/etheos at `d6b6395`. Line endings changed to LF, otherwise unchanged | `tests/fixtures/import/db/` | zlib (text in `LICENSE-eoserv.txt` and `LICENSE-etheos.txt` there) | no (tests only: the import tests build their source databases from them) |
 
 ## Downloaded by the build
 

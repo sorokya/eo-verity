@@ -92,6 +92,34 @@ CREATE TABLE IF NOT EXISTS endl_resume_tokens (token_hash VARCHAR(64) NOT NULL P
 The server deletes expired rows at start-up, and every row when `[network] resume = off`. No original query reads the
 table.
 
+## Imported accounts: endl_import_passwords and endl_import_runs
+
+`verity-dbtool import-eoserv` (EOSERV_IMPORT.md) fills the original's tables from an EOSERV or etheos database, and
+two tables of its own. `verity-dbtool setup` creates both; the import creates them when they are missing. Neither is
+part of the original install script, and no original query reads them:
+
+```
+CREATE TABLE IF NOT EXISTS endl_import_passwords (ident_account INT NOT NULL PRIMARY KEY,
+  scheme VARCHAR(16) NOT NULL, salt VARCHAR(255) NOT NULL DEFAULT '', stored VARCHAR(255) NOT NULL)
+CREATE TABLE IF NOT EXISTS endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16),
+  fingerprint CHAR(64), phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
+```
+
+- `endl_import_passwords` holds an imported account's EOSERV password until its first login (ADAPTATIONS.md
+  A-IMPORTPW). `scheme` is `eoserv-sha256`; `salt` is the source's `PasswordSalt`; `stored` is an Argon2id PHC string
+  over the SHA-256 the source kept, so the table holds no fast hash. The account's own `password` is empty and its
+  `password_hash` NULL until that login.
+- verity-server reads the table once, at start-up, under `password_hash = argon2id`: it first deletes the rows of
+  accounts that have a `password_hash`, and keeps the rest in memory. The first good login stores the account's hash
+  and drops its entry; the next start-up deletes its row. `verity-dbtool set-password` sets a hash by hand and deletes
+  the row.
+- `endl_import_runs` records each finished import: its source kind and the fingerprint of its rows and options. A
+  second run of the same import finds its fingerprint there and changes nothing.
+
+An import writes only while the server is stopped. The original keeps no lock or pid file, so the import cannot see a
+running server for certain. It refuses `--replace` while any character is marked online, and every mode warns when the
+server folder's `logs/` changed in the last ten minutes. Stop the server first, every time.
+
 ## Tools
 
     verity-dbtool init   data/endless_db.sqlite                 a new empty database (with password_hash)
@@ -104,6 +132,12 @@ table.
                                                                legacy passwords to Argon2id, after a backup
     verity-dbtool restore-accounts data/endless_db.sqlite accounts.sql
                                                                endl_accounts from that backup
+    verity-dbtool setup --sqlite data/endless_db.sqlite         a new database for an import (password_hash and the
+                                                               import tables); --check reports what is there
+    verity-dbtool import-eoserv --from sqlite:database.sdb --to data/endless_db.sqlite --world-map world-map.json
+                                                               an EOSERV or etheos database (EOSERV_IMPORT.md);
+                                                               --check and --dry-run write nothing
+    verity-dbtool set-password data/endless_db.sqlite NAME     a new password for one account, read from stdin
 
 For MySQL, give `--config config/verity.ini` instead of the file (run from the server folder; the settings file's
 [database] and [security] are used, with the `VERITY_*` overrides).

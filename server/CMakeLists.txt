@@ -44,6 +44,7 @@ add_library(verity_vcl STATIC
     src/app/Settings.cpp
     src/app/Timers.cpp
     src/db/Database.cpp
+    src/db/ImportTables.cpp
     src/db/MysqlCrypt.cpp
     src/db/MysqlDialect.cpp
     src/db/PasswordStore.cpp
@@ -51,6 +52,7 @@ add_library(verity_vcl STATIC
     src/net/ClientAddress.cpp
     src/net/Endpoint.cpp
     src/resume/Resume.cpp
+    src/security/ImportedPassword.cpp
     src/security/Password.cpp
     src/versions/Versions.cpp)
 target_include_directories(verity_vcl PUBLIC ${VERITY_VCL_INCLUDES} "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -124,8 +126,20 @@ verity_embed_schema("${CMAKE_CURRENT_SOURCE_DIR}/sql/schema.mysql.sql" kVerityMy
     "${CMAKE_CURRENT_BINARY_DIR}/schema_mysql.cpp")
 add_library(verity_schema STATIC "${CMAKE_CURRENT_BINARY_DIR}/schema_sql.cpp" "${CMAKE_CURRENT_BINARY_DIR}/schema_mysql.cpp")
 
+# verity-dbtool import-eoserv, setup and set-password (docs/server/EOSERV_IMPORT.md): new code, in a library the
+# tests link too.
+add_library(verity_import STATIC
+    src/tools/import/Command.cpp
+    src/tools/import/Eoserv.cpp
+    src/tools/import/Json.cpp
+    src/tools/import/Report.cpp
+    src/tools/import/Source.cpp)
+target_link_libraries(verity_import PUBLIC verity_vcl)
+verity_strict_warnings(verity_import)
+verity_semantics(verity_import)
+
 add_executable(verity-dbtool src/tools/dbtool.cpp)
-target_link_libraries(verity-dbtool PRIVATE verity_vcl verity_schema)
+target_link_libraries(verity-dbtool PRIVATE verity_import verity_vcl verity_schema)
 target_compile_definitions(verity-dbtool PRIVATE VERITY_VERSION="${VERITY_VERSION}")
 verity_strict_warnings(verity-dbtool)
 verity_semantics(verity-dbtool)

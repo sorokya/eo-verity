@@ -1,0 +1,263 @@
+// docs/server/EOSERV_IMPORT.md 8: verity-dbtool's setup, import-eoserv and set-password, as the operator runs them:
+// the exit codes, what --check and --dry-run leave alone, the backup, a second run, the report.
+#include "db/Database.h"
+#include "db/ImportTables.h"
+#include "db/PasswordStore.h"
+#include "security/Password.h"
+#include "tools/import/Command.h"
+#include "tools/import/Json.h"
+#include "tools/import/Report.h"
+
+#include "eoserv_source.h"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+
+extern const char* const kVeritySqliteSchema;
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace imp = verity::import;
+using verity::test::EoservSource;
+
+std::string bytesOf(const fs::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+struct Outcome {
+    int code = 0;
+    std::string out;
+    std::string err;
+    std::string all() const { return out + err; }
+};
+
+class Operator {
+public:
+    Operator()
+    {
+        source_.account("alice");
+        source_.character("hero", "alice");
+        std::ofstream(source_.dir() / "salt.txt") << "pepper\n";
+        target_ = source_.dir() / "data" / "endless_db.sqlite";
+    }
+
+    EoservSource& source() { return source_; }
+    const fs::path& target() const { return target_; }
+    fs::path dir() const { return source_.dir(); }
+
+    Outcome run(int (*command)(const std::vector<std::string>&, const imp::Context&), std::vector<std::string> args,
+                const std::string& stdinText = "")
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        std::istringstream in(stdinText);
+        const imp::Context context{"test", kVeritySqliteSchema, &out, &err, &in};
+        Outcome r;
+        r.code = command(args, context);
+        r.out = out.str();
+        r.err = err.str();
+        return r;
+    }
+    Outcome setup() { return run(imp::Setup, {"--sqlite", target_.string()}); }
+    Outcome import(std::vector<std::string> more = {})
+    {
+        std::vector<std::string> args = {
+            "--from",      "sqlite:" + (source_.dir() / "database.sdb").string(),
+            "--salt-file", (source_.dir() / "salt.txt").string(),
+            "--to",        target_.string(),
+            "--backup",    (source_.dir() / ("backup-" + std::to_string(backups_++) + ".sqlite")).string()};
+        args.insert(args.end(), more.begin(), more.end());
+        return run(imp::ImportEoserv, args);
+    }
+    std::string count(const std::string& sql) const
+    {
+        auto c = verity::db::MakeSqliteConnection(target_.string());
+        c->open();
+        return c->query(sql)->rows[0][0].value_or("NULL");
+    }
+
+private:
+    EoservSource source_;
+    fs::path target_;
+    int backups_ = 0;
+};
+
+TEST(ImportCommand, SetupMakesADatabaseReadyForAnImportAndChangesNoneThatIsThere)
+{
+    Operator op;
+    EXPECT_EQ(op.run(imp::Setup, {"--sqlite", op.target().string(), "--check"}).code, imp::kExitTargetNotReady);
+    EXPECT_FALSE(fs::exists(op.target()));
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    auto c = verity::db::MakeSqliteConnection(op.target().string());
+    c->open();
+    EXPECT_TRUE(verity::db::HasPasswordHashColumn(*c));
+    EXPECT_TRUE(verity::db::HasImportPasswordsTable(*c));
+    EXPECT_TRUE(verity::db::HasImportRunsTable(*c));
+    c.reset();
+    const std::string before = bytesOf(op.target());
+    const Outcome again = op.setup();
+    EXPECT_EQ(again.code, imp::kExitDone);
+    EXPECT_NE(again.out.find("nothing changed"), std::string::npos);
+    EXPECT_EQ(bytesOf(op.target()), before);
+    EXPECT_EQ(op.run(imp::Setup, {"--mysql"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(imp::Setup, {}).code, imp::kExitUsage);
+}
+
+TEST(ImportCommand, AnUnusableCommandLineIsExitTwo)
+{
+    Operator op;
+    EXPECT_EQ(op.run(imp::ImportEoserv, {}).code, imp::kExitUsage);
+    EXPECT_EQ(op.import({"--check", "--dry-run"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.import({"--report", "xml"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.import({"--frobnicate"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(imp::ImportEoserv, {"--from", "sqlite:x", "--to", "y"}).code, imp::kExitUsage); // no salt
+}
+
+TEST(ImportCommand, ATargetThatIsNotReadyIsExitFour)
+{
+    Operator op;
+    const Outcome missing = op.import();
+    EXPECT_EQ(missing.code, imp::kExitTargetNotReady);
+    EXPECT_NE(missing.all().find("verity-dbtool setup"), std::string::npos);
+    // a database without password_hash
+    fs::create_directories(op.target().parent_path());
+    verity::db::CreateSqliteDatabase(op.target().string(), kVeritySqliteSchema);
+    EXPECT_EQ(op.import().code, imp::kExitTargetNotReady);
+}
+
+TEST(ImportCommand, ASourceThatIsNotEoservIsExitFive)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().exec("DROP TABLE characters");
+    const Outcome r = op.import({"--report", "json"});
+    EXPECT_EQ(r.code, imp::kExitSourceUnknown);
+    EXPECT_NE(r.out.find("\"schema_unknown\""), std::string::npos);
+    std::vector<std::string> args = {"--from",      "sqlite:" + (op.dir() / "none.sdb").string(),
+                                     "--salt-file", (op.dir() / "salt.txt").string(),
+                                     "--to",        op.target().string()};
+    EXPECT_EQ(op.run(imp::ImportEoserv, args).code, imp::kExitSourceUnknown);
+}
+
+TEST(ImportCommand, CheckAndDryRunWriteNothingAndALossIsExitThreeUntilAccepted)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().character("ghost", "nobody"); // character_orphaned: a loss
+    const std::string before = bytesOf(op.target());
+
+    const Outcome check = op.import({"--check", "--report", "json"});
+    EXPECT_EQ(check.code, imp::kExitLoss);
+    const imp::JsonValue report = imp::ParseJson(check.out);
+    EXPECT_EQ(report.find("mode")->text, "check");
+    EXPECT_EQ(report.find("result")->text, "loss");
+    EXPECT_EQ(report.find("exit_code")->number, 3);
+    EXPECT_NE(check.err.find("character_orphaned"), std::string::npos); // the summary goes to stderr
+
+    EXPECT_EQ(op.import({"--dry-run"}).code, imp::kExitLoss);
+    EXPECT_EQ(op.import().code, imp::kExitLoss);
+    EXPECT_EQ(bytesOf(op.target()), before);
+    EXPECT_FALSE(fs::exists(op.dir() / "backup-0.sqlite"));
+    EXPECT_FALSE(fs::exists(op.dir() / "backup-1.sqlite"));
+    EXPECT_FALSE(fs::exists(op.dir() / "backup-2.sqlite"));
+
+    EXPECT_EQ(op.import({"--dry-run", "--accept-loss"}).code, imp::kExitDone);
+    EXPECT_EQ(bytesOf(op.target()), before);
+}
+
+TEST(ImportCommand, AnImportBacksUpFirstThenWritesAndASecondRunChangesNothing)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    const fs::path reportFile = op.dir() / "report.json";
+    const Outcome first = op.import({"--report-file", reportFile.string()});
+    ASSERT_EQ(first.code, imp::kExitDone) << first.all();
+    EXPECT_TRUE(fs::exists(op.dir() / "backup-0.sqlite"));
+    {
+        auto backup = verity::db::MakeSqliteConnection((op.dir() / "backup-0.sqlite").string());
+        backup->open();
+        EXPECT_EQ(backup->query("SELECT COUNT(*) FROM endl_accounts")->rows[0][0].value_or(""), "0");
+    }
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_accounts"), "1");
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_characters"), "1");
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_passwords"), "1");
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_runs"), "1");
+    EXPECT_EQ(imp::ParseJson(bytesOf(reportFile)).find("result")->text, "ok");
+
+    const std::string after = bytesOf(op.target());
+    const Outcome second = op.import();
+    EXPECT_EQ(second.code, imp::kExitDone);
+    EXPECT_NE(second.all().find("nothing to do"), std::string::npos);
+    EXPECT_EQ(bytesOf(op.target()), after);
+    EXPECT_FALSE(fs::exists(op.dir() / "backup-1.sqlite"));
+}
+
+TEST(ImportCommand, ATargetWithOtherRowsNeedsReplaceAndNeverWhileACharacterIsOnline)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    const Outcome imported = op.import();
+    ASSERT_EQ(imported.code, imp::kExitDone) << imported.all();
+    op.source().account("bob");
+    EXPECT_EQ(op.import().code, imp::kExitTargetNotReady);
+    {
+        auto c = verity::db::MakeSqliteConnection(op.target().string());
+        c->open();
+        c->exec("UPDATE endl_characters SET online = 1");
+    }
+    const Outcome online = op.import({"--replace"});
+    EXPECT_EQ(online.code, imp::kExitTargetNotReady);
+    EXPECT_NE(online.all().find("stop the server"), std::string::npos);
+    {
+        auto c = verity::db::MakeSqliteConnection(op.target().string());
+        c->open();
+        c->exec("UPDATE endl_characters SET online = 0");
+    }
+    ASSERT_EQ(op.import({"--replace"}).code, imp::kExitDone);
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_accounts"), "2");
+}
+
+TEST(ImportCommand, ARecentServerLogIsWarnedOf)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    fs::create_directories(op.dir() / "logs");
+    std::ofstream(op.dir() / "logs" / "server.log") << "running\n";
+    const Outcome r = op.import({"--check"});
+    EXPECT_EQ(r.code, imp::kExitDone);
+    EXPECT_NE(r.all().find("stop the server before an import"), std::string::npos);
+}
+
+TEST(ImportCommand, SetPasswordNeverTakesThePasswordFromTheCommandLine)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    const std::string before = bytesOf(op.target());
+    const Outcome argv = op.run(imp::SetPassword, {op.target().string(), "alice", "newpass1"}, "newpass1\n");
+    EXPECT_EQ(argv.code, imp::kExitUsage);
+    EXPECT_NE(argv.all().find("never an argument"), std::string::npos);
+    EXPECT_EQ(op.run(imp::SetPassword, {op.target().string(), "alice", "--password", "newpass1"}).code,
+              imp::kExitUsage);
+    EXPECT_EQ(op.run(imp::SetPassword, {op.target().string(), "alice"}, "").code, imp::kExitUsage);
+    EXPECT_EQ(bytesOf(op.target()), before);
+
+    const Outcome good = op.run(imp::SetPassword, {op.target().string(), "alice"}, "NewPass1\n");
+    ASSERT_EQ(good.code, imp::kExitDone) << good.all();
+    EXPECT_EQ(good.out.find("NewPass1"), std::string::npos);
+    const std::string hash = op.count("SELECT password_hash FROM endl_accounts WHERE account = 'alice'");
+    EXPECT_TRUE(verity::security::Verify(hash, "newpass1")); // the original's form, as every argon2id password
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_passwords"), "0");
+    EXPECT_EQ(op.run(imp::SetPassword, {op.target().string(), "nobody"}, "x1\n").code, imp::kExitRuntime);
+}
+
+} // namespace
