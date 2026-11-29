@@ -73,9 +73,11 @@ if(VERITY_CLIENT_GAME)
         DESCRIPTION "Endless Online 0.0.28 (EO Verity client)")
     if(EMSCRIPTEN)
         # What the page reads from the game in every browser build (client/web_hooks): the text boxes, for the phone
-        # keyboard (verity-touch.js). An object of the program itself, so its hook registers although nothing calls
-        # into it.
-        add_library(verity_web_hooks OBJECT "${CMAKE_CURRENT_LIST_DIR}/web_hooks/EditFocus.cpp")
+        # keyboard (verity-touch.js), and whether the own character sits, for the Sit control (verity-controls.js); and
+        # a frame drawn after each click, which a finger with no hover needs (ClickRedraw.cpp).
+        # Objects of the program itself, so their hooks register although nothing calls into them.
+        add_library(verity_web_hooks OBJECT "${CMAKE_CURRENT_LIST_DIR}/web_hooks/EditFocus.cpp"
+            "${CMAKE_CURRENT_LIST_DIR}/web_hooks/SitState.cpp" "${CMAKE_CURRENT_LIST_DIR}/web_hooks/ClickRedraw.cpp")
         target_link_libraries(verity_web_hooks PRIVATE verity_game compat::vcl)
         verity_client_legacy_options(verity_web_hooks)
         target_sources(verity_client PRIVATE $<TARGET_OBJECTS:verity_web_hooks>)
@@ -174,9 +176,11 @@ if(VERITY_CLIENT_GAME_0329K)
     verity_add_icon(verity_client_0329k "${CMAKE_CURRENT_LIST_DIR}/../branding/icons/verity-client/verity-client.ico"
         DESCRIPTION "Endless Online 0.3.29K (EO Verity client)")
     if(EMSCRIPTEN)
-        # The same text-box hook as 0.0.28's (client/web_hooks: the phone keyboard follows the game's boxes),
-        # compiled against K's units, whose Edit and box ids are 0.0.28's.
-        add_library(verity_web_hooks_0329k OBJECT "${CMAKE_CURRENT_LIST_DIR}/web_hooks/EditFocus.cpp")
+        # The same hooks as 0.0.28's (client/web_hooks: the phone keyboard follows the game's boxes, the Sit control
+        # follows the sitting, a click draws its result), compiled against K's units, whose Edit, box ids and sit state
+        # are 0.0.28's.
+        add_library(verity_web_hooks_0329k OBJECT "${CMAKE_CURRENT_LIST_DIR}/web_hooks/EditFocus.cpp"
+            "${CMAKE_CURRENT_LIST_DIR}/web_hooks/SitState.cpp" "${CMAKE_CURRENT_LIST_DIR}/web_hooks/ClickRedraw.cpp")
         target_link_libraries(verity_web_hooks_0329k PRIVATE verity_game_0329k compat::vcl)
         verity_client_legacy_options(verity_web_hooks_0329k)
         target_sources(verity_client_0329k PRIVATE $<TARGET_OBJECTS:verity_web_hooks_0329k>)

@@ -22,6 +22,9 @@
 //        reaches the page)
 //        | keyboard:up|down (waits up to 5 s for the phone keyboard, the hidden field's focus, to be so; fails the run
 //        otherwise) | type:text (the phone keyboard types into the focused field) | key:Name
+//        | npc:ID (a tap on the tile of the standing npc of that id nearest the view's centre; test builds)
+//        | label:NAME=TEXT[@SECONDS] (waits, 10 s by default, until the control NAME reads TEXT, and fails the run if
+//        it does not, or if the label does not fit inside its button's padding: label:sit=Stand)
 //        | packet:dir FAMILY ACTION[@SECONDS] (as in lib/session.mjs: waits, 10 s by default, for that packet since the
 //        last action step; fails the run when it does not come) | said:text[@SECONDS] (an outgoing chat line with
 //        exactly that text, since the last action step)
@@ -65,13 +68,15 @@ const FREE_WAIT_S = 30;
 // tap:free's trace: how long it follows what the client makes of the tap.
 const TRACE_MS = 1500;
 const KEYBOARD_WAIT_MS = 5000;
+const LABEL_WAIT_S = 10;
+const NPC_TRIES = 5;
 const PACKET_WAIT_MS = 10_000;
 // control:, press:, hold: how long the page element may take to show (the controls come back after a menu closes).
 const SHOW_WAIT_MS = 5000;
 // The steps that act on the game: a packet: or said: step counts only what came after the last of these.
 const ACTION_STEPS = new Set(['tap', 'doubletap', 'longpress', 'drag', 'control', 'press', 'hold', 'pad', 'type',
   'key',
-  'eval', 'attack', 'call', 'away']);
+  'eval', 'attack', 'call', 'away', 'npc']);
 const PAD_ARMS = { up: [0.5, 0.15], down: [0.5, 0.85], left: [0.15, 0.5], right: [0.85, 0.5] };
 const ARM_STEPS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }; // the tile each arm walks to
 const ARROW_ARMS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -280,6 +285,34 @@ async function main() {
         const [x, y] = await screenPoint(value === 'free' ? freeTile().pixel.join(',') : value);
         if (value === 'free') await traceTap(() => touch(x, y, 40));
         else await touch(x, y, 40);
+      } else if (kind === 'npc') {
+        // A tap on the tile of the standing npc of that id nearest the view's centre (Module.verityWorld), as
+        // lib/session.mjs's npc: clicks it; waits up to FREE_WAIT_S for one.
+        // An npc that wanders can step away in the tap's own 130 ms rest (verity-touch.js): when it stood elsewhere
+        // after the tap, the tap missed it, and it is tapped again where it stands then (up to NPC_TRIES times).
+        const id = Number(value);
+        const find = () => page.evaluate((wanted) => {
+          const world = window.Module?.verityWorld;
+          const npcs = (world?.npcs ?? []).filter((npc) => npc.id === wanted && !npc.walking);
+          npcs.sort((a, b) => Math.hypot(a.x - world.x, a.y - world.y) - Math.hypot(b.x - world.x, b.y - world.y));
+          return npcs.length ? { dx: npcs[0].x - world.x, dy: npcs[0].y - world.y } : null;
+        }, id);
+        let landed = false;
+        for (let tries = 0; !landed && tries < NPC_TRIES; tries += 1) {
+          let target = null;
+          for (const until = Date.now() + FREE_WAIT_S * 1000; !target && Date.now() < until;) {
+            target = await find();
+            if (!target) await page.waitForTimeout(200);
+          }
+          if (!target) throw new Error(`npc:${id}: none standing in view`);
+          const [x, y] = await screenPoint(tilePixel(target.dx, target.dy).join(','));
+          log(`npc ${id} at ${target.dx},${target.dy} from the view's centre`);
+          await touch(x, y, 40);
+          await page.waitForTimeout(400);
+          const after = await find();
+          landed = after?.dx === target.dx && after?.dy === target.dy;
+          if (!landed) log(`npc ${id} moved during the tap: again`);
+        }
       } else if (kind === 'doubletap') {
         // Two taps 150 ms apart, the second 4 CSS pixels off the first (a finger's precision).
         const [x, y] = await screenPoint(value);
@@ -401,6 +434,28 @@ async function main() {
         }
         log(`keyboard ${up ? 'up' : 'down'}`);
         if (up !== want) errors.push(`keyboard: not ${value}`);
+      } else if (kind === 'label') {
+        // label:NAME=TEXT[@seconds]: the control reads TEXT within the time, its label whole inside its padding.
+        const [named, seconds] = value.split('@');
+        const [control, text] = named.split('=');
+        const read = () => page.evaluate((id) => {
+          const element = document.querySelector(`#controls [data-control="${id}"]`);
+          if (!element) return null;
+          const style = getComputedStyle(element);
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return { text: element.textContent, fits: range.getBoundingClientRect().width <= room + 0.5,
+            size: style.fontSize, width: element.clientWidth };
+        }, control);
+        let label = null;
+        for (const until = Date.now() + Number(seconds ?? LABEL_WAIT_S) * 1000;
+          (label = await read())?.text !== text && Date.now() < until;) {
+          await page.waitForTimeout(100);
+        }
+        log(`label ${control}: ${JSON.stringify(label)}`);
+        if (label?.text !== text) errors.push(`label: ${control} reads ${JSON.stringify(label?.text)}, not ${text}`);
+        else if (!label.fits) errors.push(`label: ${control}'s "${text}" does not fit its button`);
       } else if (kind === 'packet') {
         const [wanted, seconds] = value.split('@');
         await awaitPacket(step, (event) => `${event.dir} ${event.name}` === wanted

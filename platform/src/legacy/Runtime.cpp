@@ -194,7 +194,24 @@ std::vector<std::function<void()>>& MessageHooks()
     static std::vector<std::function<void()>> hooks;
     return hooks;
 }
+std::vector<std::function<void()>>& MouseButtonHooks()
+{
+    static std::vector<std::function<void()>> hooks;
+    return hooks;
+}
 } // namespace
+
+void AddMouseButtonHook(std::function<void()> hook)
+{
+    if (hook)
+        MouseButtonHooks().push_back(std::move(hook));
+}
+
+void RunMouseButtonHooks()
+{
+    for (const std::function<void()>& hook : MouseButtonHooks())
+        hook();
+}
 
 void AddMessageHook(std::function<void()> hook)
 {

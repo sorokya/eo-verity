@@ -19,6 +19,12 @@ void RunAfterIdleHook();
 void AddMessageHook(std::function<void()> hook);
 void RunMessageHooks();
 
+// Run by the application loop right after it delivered a mouse button's press or release to the main form (its
+// OnMouseDown or OnMouseUp), in the order they were added (client/web_hooks/ClickRedraw.cpp: the game draws what
+// the click changed).
+void AddMouseButtonHook(std::function<void()> hook);
+void RunMouseButtonHooks();
+
 // Whether the game has a text box focused for typing, as the client's glue last saw it (client/web_hooks): while it
 // has, the application loop holds its ticks back behind a held text key whose release may still be on its way
 // (TypingHold.h). False until set; native builds never set it.
