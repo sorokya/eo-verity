@@ -2,6 +2,7 @@
 // read, on Winsock or POSIX sockets.
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <set>
@@ -77,8 +78,14 @@ private:
 // The port no flow ever binds or connects to: the servers under test get it as --forbid-port.
 inline constexpr int kForbiddenPort = 8078;
 
-// A TCP port free on 127.0.0.1 now (the system's pick for port 0, released): 20000 or above, never kForbiddenPort,
-// and not one of `taken`, to which it is added. The next server under test binds it.
+// The ports a flow never takes for a server under test: kForbiddenPort and the machine's live play servers' ports.
+inline constexpr std::array<int, 4> kRefusedPorts = {kForbiddenPort, 43401, 57385, 35552};
+
+// A port FreePort may hand out: 20000 or above and not one of kRefusedPorts.
+bool IsUsablePort(int port);
+
+// A TCP port free on 127.0.0.1 now (the system's pick for port 0, released): IsUsablePort, and not one of `taken`, to
+// which it is added. The next server under test binds it.
 int FreePort(std::set<int>& taken);
 
 } // namespace verity::flows
