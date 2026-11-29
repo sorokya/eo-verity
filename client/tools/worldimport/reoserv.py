@@ -17,11 +17,16 @@ What differs from the original, and how the import makes up for it:
   trades                      a trade's max amount over 100 is cut to 100: the original bans a player who buys more
                               at once.
   text                        REOSERV's text is UTF-8; the original's is Windows-1252 (3.1).
-The binary pubs are read; JSON pubs (generate_pub = true) are step B3. The RON files have no counterpart.
+  quests                      the same .eqf language as EOSERV's, translated the same way (quests.py); REOSERV
+                              loads any data/quests/N.eqf whose name before the dot is a number.
+  pubs                        the binary files, or with generate_pub = true the JSON REOSERV builds them from at
+                              start-up (reoserv_json.py), every pub, client and server.
+The RON files have no counterpart.
 """
 
 import math
 import os
+import re
 import struct
 
 try:
@@ -29,7 +34,7 @@ try:
 except ImportError:  # Python 3.10: only the REOSERV import needs it
     tomllib = None
 
-from . import eo, pubs, serverpubs
+from . import eo, pubs, reoserv_json, serverpubs
 from .eoserv import DROP_TOTAL, MAX_BUY_AT_ONCE, SourceError, WorldImport, amount_share
 
 CLIENT_PUBS = (("eif", "dat001.eif"), ("enf", "dtn001.enf"), ("esf", "dsl001.esf"), ("ecf", "dat001.ecf"))
@@ -189,6 +194,7 @@ class ReoservImport(WorldImport):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.pub_folder = os.path.join(self.source, "data", "pub")
+        self.json = None  # with generate_pub: what -> REOSERV's records of each server pub, from the JSON
 
     def _path(self, key: str) -> str:
         return os.path.join(self.source, "data", {"NewsFile": "news.txt", "QuestDir": "quests",
@@ -231,14 +237,14 @@ class ReoservImport(WorldImport):
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             r.add("source_unreadable", f"config/Config.toml: {error}", file="config/Config.toml")
             return
-        generate = self.settings.get("server.generate_pub") is True
         self.pubs = {}
-        for name, file in CLIENT_PUBS:
+        if self.settings.get("server.generate_pub") is True:
+            if not self.json_pubs():
+                return
+        for name, file in CLIENT_PUBS if self.json is None else ():
             path = os.path.join(self.pub_folder, file)
             if not os.path.isfile(path):
-                why = " (generate_pub = true: REOSERV makes it from data/pub's JSON at start-up; JSON pubs are a later "
-                r.add("source_unreadable", f"data/pub/{file} is not there" +
-                      (why + "step)" if generate else ""), file=f"data/pub/{file}")
+                r.add("source_unreadable", f"data/pub/{file} is not there", file=f"data/pub/{file}")
                 continue
             try:
                 pub = pubs.read_source(pubs.KINDS[name], path)
@@ -249,10 +255,6 @@ class ReoservImport(WorldImport):
             self.pubs[name] = pub
         if len(self.pubs) < 4:
             return
-        if generate:
-            r.add("defaulted", "generate_pub = true: REOSERV rebuilds its pubs from data/pub's JSON at start-up; the "
-                  "binary pubs there are read (JSON pubs are a later step)", file="config/Config.toml",
-                  key="server.generate_pub")
         enf = self.pubs["enf"]
         self.vendor_ids = {i + 1: enf.field(i, pubs.ENF_VENDOR) for i in range(len(enf.records))}
         self.npc_types = {i + 1: enf.field(i, pubs.ENF_TYPE) for i in range(len(enf.records))}
@@ -271,7 +273,10 @@ class ReoservImport(WorldImport):
 
     def server_pub(self, what: str, name: str, read, read_epf):
         """REOSERV's records of one server pub ([] when it has none), from serv_*.epf when that is there, as REOSERV
-        reads it, else from the original's file name; None when the file cannot be read."""
+        reads it, else from the original's file name; None when the file cannot be read. With generate_pub, the
+        records REOSERV builds from the JSON."""
+        if self.json is not None:
+            return reoserv_json.SERVER[what] + "/", self.json[what]
         for file, reader in ((EPF[what], read_epf), (name, lambda data: read(data, eolib=True))):
             path = os.path.join(self.pub_folder, file)
             if not os.path.isfile(path):
@@ -284,6 +289,129 @@ class ReoservImport(WorldImport):
                                 "does not start with it either", file=f"data/pub/{file}")
             return file, records
         return None, []
+
+    # -- generate_pub: the JSON --
+
+    def json_pubs(self) -> bool:
+        """Every pub from data/pub's JSON, as REOSERV builds them at start-up (reoserv_json.py); False, with
+        source_unreadable, when REOSERV would stop there."""
+        J = reoserv_json
+        self.json = {}
+        try:
+            for kind, (folder, fields) in J.CLIENT.items():
+                self.pubs[kind] = self.json_client_pub(kind, folder, fields)
+            self.json["shops"] = [self.json_shop(v, f"shops/{n}") for n, v in self.json_files("shops")]
+            self.json["masters"] = [self.json_master(v, f"skill_masters/{n}")
+                                    for n, v in self.json_files("skill_masters")]
+            self.json["inns"] = [self.json_inn(v, f"inns/{n}") for n, v in self.json_files("inns")]
+            self.json["drops"], self.json["talk"] = [], []
+            for npc, (name, v) in enumerate(self.json_files("npcs"), start=1):  # (1..).zip(glob(...))
+                where = f"npcs/{name}"
+                drops = [serverpubs.Drop(self.json_number(d, "item_id", 2, where),
+                                         self.json_number(d, "min_amount", 3, where),
+                                         self.json_number(d, "max_amount", 3, where),
+                                         self.json_number(d, "rate", 2, where)) for d in J.array(v, "drops", where)]
+                J.eolib_number(len(drops), 2, f"{where}: drops")
+                if drops:
+                    self.json["drops"].append((npc, drops))
+                messages = [self.json_text(m, "message", where) for m in J.array(v, "talk_messages", where)]
+                J.eolib_number(len(messages), 1, f"{where}: talk_messages")
+                if messages:
+                    self.json["talk"].append(serverpubs.Talk(npc, self.json_number(v, "talk_rate", 1, where),
+                                                             messages))
+        except J.JsonPubError as error:
+            self.report.add("source_unreadable", f"data/pub/{error}: REOSERV stops at start-up with it (generate_pub "
+                            "= true builds the pubs from this JSON)", file="data/pub")
+            return False
+        return True
+
+    def json_files(self, folder: str) -> list:
+        files = reoserv_json.load_folder(os.path.join(self.pub_folder, folder), folder)
+        self.used.update(os.path.join(self.pub_folder, folder, name) for name, _ in files)
+        return files
+
+    def json_text(self, value, key: str, where: str) -> bytes:
+        text = reoserv_json.text(value, key)
+        reoserv_json.utf8_length(text, f"{where}: {key}")
+        return self.text(self.to_original(text, key, f"data/pub/{where}", key), key, f"data/pub/{where}", key)
+
+    def json_number(self, value, key: str, width: int, where: str) -> int:
+        """A number REOSERV keeps in memory, within the original's field (value_clamped when it is not)."""
+        number = reoserv_json.number(value, key, width, where)
+        return self.clamp(number, width, key, f"data/pub/{where}", key)
+
+    def json_client_pub(self, kind: str, folder: str, fields: tuple) -> pubs.Pub:
+        """A client pub as REOSERV writes it: the records in file order, then "eof", version 0, its rid the checksum
+        of the file from the count on."""
+        J = reoserv_json
+        records = []
+        for name, value in self.json_files(folder) + [("eof", {"name": "eof"})]:
+            where = f"{folder}/{name}"
+            fixed, changed = J.record_fields(value, fields, where)
+            for key, item, used in changed:
+                self.report.add("value_clamped", f"{key}: {item} is written as {used} (eolib's encoding of the top "
+                                "value), as REOSERV sends it", file=f"data/pub/{where}", key=key, field=key,
+                                value=item, used=used)
+            title = self.json_text(value, "name", where)
+            if kind == "esf":
+                chant = self.json_text(value, "chant", where)
+                records.append(eo.encode(len(title), 1) + eo.encode(len(chant), 1) + title + chant + fixed)
+            else:
+                records.append(eo.encode(len(title), 1) + title + fixed)
+        if len(records) > eo.MAX[2]:
+            raise J.JsonPubError(f"{folder}: {len(records)} records, more than a pub's count holds")
+        after = eo.encode(len(records), 2) + eo.encode(0, 1)
+        rid = J.rid_for(after + b"".join(records))
+        if rid is None:
+            check = J.cksum(after + b"".join(records))
+            rid = (check % 64009, check // 64009 % 64009)
+            self.report.add("defaulted", f"{folder}: the checksum does not fit eolib's number (REOSERV stops at "
+                            "start-up); the pub's id is made from it another way", file=f"data/pub/{folder}")
+        header = pubs.KINDS[kind].magic + eo.encode(rid[0], 2) + eo.encode(rid[1], 2) + after
+        return pubs.Pub(pubs.KINDS[kind], header, records, [])
+
+    def json_shop(self, v, where: str) -> serverpubs.Shop:
+        J, n = reoserv_json, self.json_number
+        trades, crafts = J.array(v, "trades", where), J.array(v, "crafts", where)
+        J.eolib_number(len(trades), 2, f"{where}: trades")
+        J.eolib_number(len(crafts), 1, f"{where}: crafts")
+        shop = serverpubs.Shop(n(v, "behavior_id", 2, where), self.json_text(v, "name", where),
+                               n(v, "min_level", 1, where), n(v, "max_level", 1, where),
+                               n(v, "class_requirement", 1, where))
+        shop.trades = [serverpubs.Trade(n(t, "item_id", 2, where), n(t, "buy_price", 3, where),
+                                        n(t, "sell_price", 3, where), n(t, "max_amount", 1, where)) for t in trades]
+        shop.crafts = [serverpubs.Craft(n(c, "itemId", 2, where),
+                                        [(n(i, "item_id", 2, where), n(i, "amount", 1, where))
+                                         for i in J.array(c, "ingredients", where, 4)]) for c in crafts]
+        return shop
+
+    def json_master(self, v, where: str) -> serverpubs.Master:
+        J, n = reoserv_json, self.json_number
+        skills = J.array(v, "skills", where)
+        J.eolib_number(len(skills), 2, f"{where}: skills")
+        master = serverpubs.Master(n(v, "behavior_id", 2, where), self.json_text(v, "name", where),
+                                   n(v, "min_level", 1, where), n(v, "max_level", 1, where),
+                                   n(v, "class_requirement", 1, where))
+        for s in skills:
+            needs = [self.json_number({"v": x}, "v", 2, f"{where}: skill_requirements")
+                     for x in J.array(s, "skill_requirements", where, 4)]
+            master.skills.append(serverpubs.Skill(
+                n(s, "id", 2, where), n(s, "level_requirement", 1, where), n(s, "class_requirement", 1, where),
+                n(s, "price", 4, where), needs,
+                [n(s, f"{stat}_requirement", 2, where) for stat in ("str", "int", "wis", "agi", "con", "cha")]))
+        return master
+
+    def json_inn(self, v, where: str) -> serverpubs.Inn:
+        J, n = reoserv_json, self.json_number
+        questions = J.array(v, "questions", where, 3)
+
+        def place(prefix: str) -> tuple:
+            return n(v, f"{prefix}_map", 2, where), n(v, f"{prefix}_x", 1, where), n(v, f"{prefix}_y", 1, where)
+
+        return serverpubs.Inn(n(v, "behavior_id", 2, where), self.json_text(v, "name", where), place("spawn"),
+                              place("sleep"), 1 if J.flag(v, "alternate_spawn_enabled") else 0,
+                              place("alternate_spawn"), [self.json_text(q, "question", where) for q in questions],
+                              [self.json_text(q, "answer", where) for q in questions])
 
     def by_vendor(self, what: str, records: list, file: str) -> dict:
         """Records by behaviour (vendor) id; REOSERV takes the first of two with one id, and none has id 0."""
@@ -483,6 +611,24 @@ class ReoservImport(WorldImport):
             self.copies.append((path, f"maps/{map_id:05d}.emf"))
             self.max_map = max(self.max_map, map_id)
             self.report.count("maps", written=1)
+        self.map_count = self.max_map
+
+    def quest_files(self, folder: str) -> tuple:
+        """REOSERV loads every data/quests/*.eqf whose name before the first dot parses as a number, the later of
+        two with one id winning ([R] src/utils/load_quests.rs: glob order, a HashMap insert)."""
+        found, ignored = {}, []
+        for name in sorted(os.listdir(folder)):
+            if not name.lower().endswith(".eqf"):
+                continue
+            stem = name.split(".")[0]
+            if not re.fullmatch(r"[+-]?[0-9]+", stem) or not -2 ** 31 <= int(stem) < 2 ** 31:
+                ignored.append((name, "REOSERV loads only quests whose file name is a number"))
+                continue
+            quest_id = int(stem)
+            if quest_id in found:
+                ignored.append((found[quest_id], f"a second file for quest {quest_id}; REOSERV uses {name}"))
+            found[quest_id] = name
+        return sorted(found.items()), ignored
 
     def report_not_carried(self) -> None:
         r = self.report

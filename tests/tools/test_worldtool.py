@@ -1,8 +1,9 @@
 """verity-worldtool (client/tools/verity_worldtool.py; docs/server/EOSERV_IMPORT.md 8.3, 10.2): the pub re-split, the
 INI files as EOSERV reads them, etheos's speech.ini, REOSERV's world, each converted server pub as the original's
-loader reads it, the report's issues and exit codes, verify, and the client overlay a site is built with
-(assets.py --overlay, verify --site). Every fixture is written by tests/tools/import_fixtures/world.py; nothing comes
-from the licensed game data."""
+loader reads it, the report's issues and exit codes, verify, the client overlay a site is built with
+(assets.py --overlay, verify --site), the quests translated into the original's language, and REOSERV's JSON pubs.
+Every fixture is written by tests/tools/import_fixtures/world.py (the quests are tests/fixtures/import/quests/source);
+nothing comes from the licensed game data."""
 
 import contextlib
 import io
@@ -24,10 +25,11 @@ sys.path.insert(0, os.path.join(HERE, "import_fixtures"))
 import assets  # noqa: E402
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
-from worldimport import eo, pubs, serverpubs  # noqa: E402
+from worldimport import eo, eqf, pubs, quests, reoserv_json, serverpubs  # noqa: E402
 from worldimport.eoserv_config import Config, ConfigError, tdparse, to_int  # noqa: E402
 
 GOLDEN = os.path.join(REPO, "tests", "fixtures", "import", "world")
+QUESTS = os.path.join(REPO, "tests", "fixtures", "import", "quests")
 
 
 def run_tool(*args):
@@ -159,7 +161,7 @@ class PubTest(Folder):
     def test_source_in_parts_and_the_eof_record(self):
         self.source()
         enf = pubs.read_source(pubs.KINDS["enf"], os.path.join(self.src, "data", "pub", "dtn001.enf"))
-        self.assertEqual(len(enf.parts_read), 2)  # written five a part
+        self.assertEqual(len(enf.parts_read), 3)  # written five a part
         self.assertEqual([enf.name_of(i) for i in range(len(enf.records))], [n for n, _, _ in world.NPCS])
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(code, 0)
@@ -285,14 +287,15 @@ class ImportTest(Folder):
         self.assertEqual(code, 0)
         self.assertEqual(self.read("pub/dbb001.ebf"), b"EBFbase boards")  # the base's own files stay
         self.assertEqual(self.read("config/serial.ini"), b"serial=base\r\n")
-        self.assertEqual(self.read("quests/00001.txt")[:4], b"Main")  # --quests skip: the base's quests
-        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00001.eqf")))
+        self.assertTrue(self.read("quests/00001.txt").startswith(b"// Quest 1 from EOSERV"))  # the source's
+        self.assertFalse(os.path.isfile(os.path.join(self.to, "quests-source", "00001.eqf")))  # exact: not copied
+        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00003.eqf")))
         self.assertEqual(sorted(os.listdir(os.path.join(self.to, "maps"))), ["00001.emf", "00002.emf"])
         self.assertEqual(report["counts"]["maps"], {"read": 3, "written": 2, "skipped": 1})
         self.assertFalse(os.path.exists(os.path.join(self.to, "pub", "dat003.eif")))
         self.assertEqual(self.read("pub/ttd001.etf"), b"ETF")  # EOSERV has no npc talk
-        self.assertEqual(report["quests"]["skipped"], 1)
-        self.assertEqual(self.issues(report, "quest_not_carried")[0]["file"], "data/quests/00001.eqf")
+        self.assertEqual(report["quests"], {"exact": 2, "approximate": 1, "untranslatable": 5, "skipped": 0})
+        self.assertEqual(self.issues(report, "quest_not_carried")[0]["file"], "data/quests/00000.eqf")
         self.assertEqual(run_tool("verify", "--server", self.to)[0], 0)
 
     def test_world_map_matches_the_golden_file(self):
@@ -524,8 +527,8 @@ class MutationTest(Folder):
         shutil.copytree(self.src, pristine)
         targets = ["data/pub/dat001.eif", "data/pub/dtn001.enf", "data/pub/dsl001.esf", "data/pub/dat001.ecf",
                    "data/shops.ini", "data/skills.ini", "data/drops.ini", "data/home.ini", "data/news.txt",
-                   "config.ini"]
-        for run in range(60):
+                   "config.ini", "data/quests/00001.eqf", "data/quests/00002.eqf", "data/quests/00007.eqf"]
+        for run in range(80):
             shutil.rmtree(self.src)
             shutil.copytree(pristine, self.src)
             rel = rng.choice(targets)
@@ -705,7 +708,8 @@ class ReoservTest(Folder):
         self.assertEqual(len(self.issues(report, "arenas_not_carried")), 1)
         self.assertEqual(len(self.issues(report, "formulas_not_carried")), 1)
         self.assertNotIn("not-for-the-report", json.dumps(report))
-        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00001.eqf")))
+        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00003.eqf")))
+        self.assertEqual(self.read("quests/00007.txt"), golden_quest("00007.txt").replace(b"EOSERV", b"REOSERV"))
 
     def test_the_older_epf_files_come_first(self):
         shop = (eo.encode(4, 2) + text(b"Epf shop") + eo.encode(300, 2) + eo.encode(5, 2) + eo.encode(0, 1)
@@ -866,7 +870,7 @@ class ReoservMutationTest(Folder):
         shutil.copytree(self.src, pristine)
         targets = ["config/Config.toml", "data/pub/dts001.esf", "data/pub/dsm001.emf", "data/pub/din001.eid",
                    "data/pub/dtd001.edf", "data/pub/ttd001.etf", "data/pub/dtn001.enf", "data/news.txt",
-                   "data/maps/5.emf"]
+                   "data/maps/5.emf", "data/quests/7.eqf"]
         for run in range(40):
             shutil.rmtree(self.src)
             shutil.copytree(pristine, self.src)
@@ -895,6 +899,378 @@ class ReoservMutationTest(Folder):
                 self.assertFalse(os.path.exists(self.to), f"run {run} ({how} {rel}): exit {code}, then {err}")
             else:
                 self.assertEqual(verity_worldtool.verify_folder(self.to), [], f"run {run} ({how} {rel})")
+
+
+def golden_quest(name: str) -> bytes:
+    with open(os.path.join(QUESTS, "translated", name), "rb") as handle:
+        return handle.read()
+
+
+def expected_quests() -> dict:
+    with open(os.path.join(QUESTS, "expected.json"), encoding="utf-8") as handle:
+        return json.load(handle)["quests"]
+
+
+QUEST_VENDORS = {1, 2, 3, 4, 6, 7}
+
+
+def quest(body: str, header: str = 'main { questname "Q" version 1 }', quest_id: int = 1, source: str = "eoserv",
+          maps: int = 5) -> quests.Translated:
+    """A quest made of `body` (its states) translated for a world whose quest NPCs have vendor ids 1-4, 6 and 7."""
+    return quests.translate(header + "\n" + body, quest_id, source, QUEST_VENDORS, maps)
+
+
+BEGIN = 'state begin { action AddNpcText(1, "Hi") rule TalkedToNpc(1) goto two }\n'
+
+
+class QuestTest(Folder):
+    """EOSERV's quests in the original's language (EOSERV_IMPORT.md 6): every fixture quest in its class, the golden
+    translations the database import's quest test loads (A3), and each rule of the translation."""
+
+    def test_every_fixture_quest_lands_in_its_class(self):
+        self.source()
+        code, report, _ = self.run_import("--accept-loss")
+        self.assertEqual(code, 0)
+        expected = expected_quests()
+        written = sorted(os.listdir(os.path.join(self.to, "quests")))
+        self.assertEqual(written, sorted(e["file"].split("/")[1] for e in expected.values() if "file" in e))
+        for name in written:  # the base's 00001.txt is gone: the source's quest 1 takes its place
+            self.assertEqual(self.read("quests/" + name), golden_quest(name), name)
+        world_map = json.loads(self.read("import/world-map.json"))["quests"]
+        for source, entry in expected.items():
+            if entry["class"] == "untranslatable":
+                self.assertNotIn(str(int(source[:5])), world_map)
+                self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", source)), source)
+                found = [i for i in self.issues(report, "quest_not_carried") if i["file"] == f"data/quests/{source}"]
+                self.assertEqual(len(found), 1, source)
+                self.assertIn(entry["reason"], found[0]["detail"])
+                continue
+            self.assertEqual(world_map[str(entry["id"])], {k: entry[k] for k in ("id", "version", "states",
+                                                                                 "counters")})
+            approximate = [i for i in self.issues(report, "quest_approximate") if i["file"] == f"data/quests/{source}"]
+            self.assertEqual(len(approximate), 1 if entry["class"] == "approximate" else 0, source)
+            self.assertEqual(os.path.isfile(os.path.join(self.to, "quests-source", source)),
+                             entry["class"] == "approximate")
+        proposed = self.read("import/server.ini.proposed").decode("latin-1")
+        self.assertIn("maxquests=250\r\n", proposed)
+
+    def test_the_golden_translations_read_as_the_original_reads_them(self):
+        # What A3's import_quest_test loads in the original's engine: here, through its tokenizer and ParseToken.
+        for source, entry in expected_quests().items():
+            if "file" not in entry:
+                continue
+            data = golden_quest(entry["file"].split("/")[1])
+            self.assertEqual(quests.original_problems(data), [], source)
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""))  # CR LF throughout
+            loaded = quests.read_original(data.decode("latin-1"))
+            self.assertEqual({s.name: i for i, s in enumerate(loaded.states)}, entry["states"])
+            self.assertEqual(loaded.version, entry["version"])
+            for state, slot in entry["counters"].items():
+                rules = loaded.states[entry["states"][state]].rules
+                self.assertEqual(rules[slot][0], "KilledNpcs")
+                self.assertLess(slot, quests.COUNTER_SLOTS)
+        fetch = quests.read_original(golden_quest("00001.txt").decode("latin-1"))
+        self.assertEqual(fetch.name, "Fetch")
+        self.assertEqual(fetch.states[0].actions[2], ["AddNpcInput", ["1", "1", "Yes, I will", ""]])
+        self.assertEqual(fetch.states[0].rules[1], ["InputNpc", ["2", "", "", ""], "done"])
+        self.assertEqual(fetch.states[4].actions, [["Reset", ["", "", "", ""]]])  # Reset() as a rule's action
+
+    def test_skip_leaves_the_base_quests(self):
+        self.source()
+        code, report, _ = self.run_import("--accept-loss", "--quests", "skip")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read("quests/00001.txt")[:4], b"Main")  # the base's own
+        self.assertEqual(len(os.listdir(os.path.join(self.to, "quests-source"))), 8)
+        self.assertEqual(report["quests"], {"exact": 0, "approximate": 0, "untranslatable": 0, "skipped": 8})
+        self.assertEqual(json.loads(self.read("import/world-map.json"))["quests"], {})
+        self.assertNotIn("maxquests", self.read("import/server.ini.proposed").decode("latin-1"))
+
+    def test_file_names_eoserv_does_not_load(self):
+        self.source()
+        self.write("data/quests/7.eqf", "main { questname \"Seven\" version 1 }\n")
+        self.write("data/quests/notes.txt", "not a quest")
+        code, report, _ = self.run_import("--accept-loss")
+        found = [i for i in self.issues(report, "quest_not_carried") if i["file"] == "data/quests/7.eqf"]
+        self.assertIn("loads only quests named NNNNN.eqf", found[0]["detail"])
+        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "7.eqf")))
+        self.assertFalse(os.path.isfile(os.path.join(self.to, "quests-source", "notes.txt")))
+
+    def test_reoserv_names_and_a_second_file_for_one_quest(self):
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src)
+        folder = os.path.join(self.src, "data", "quests")
+        shutil.copyfile(os.path.join(folder, "7.eqf"), os.path.join(folder, "007.eqf"))
+        code, report, _ = self.run_import("--accept-loss", kind="reoserv")
+        self.assertEqual(code, 0)
+        found = [i for i in self.issues(report, "quest_not_carried") if i["file"] == "data/quests/007.eqf"]
+        self.assertIn("a second file for quest 7; REOSERV uses 7.eqf", found[0]["detail"])
+        self.assertIn("7", json.loads(self.read("import/world-map.json"))["quests"])
+
+    def test_verify_reads_the_translated_quests_only(self):
+        self.source()
+        self.assertEqual(self.run_import("--accept-loss")[0], 0)
+        world.write_text(os.path.join(self.to, "quests", "00009.txt"), "Main\n{\nquestname \"Hand made\"\n}\n")
+        self.assertEqual(run_tool("verify", "--server", self.to)[0], 0)  # the operator's own: not the import's
+        path = os.path.join(self.to, "quests", "00001.txt")
+        with open(path, "rb") as handle:
+            data = handle.read()
+        with open(path, "wb") as handle:
+            handle.write(data.replace(b"\r\n", b"\n"))  # saved with LF line ends
+        code, out, _ = run_tool("verify", "--server", self.to)
+        self.assertEqual(code, 1)
+        self.assertIn("quests/00001.txt: a line ends without a carriage return", out)
+
+    # -- the translation, rule by rule --
+
+    def test_an_exact_quest_and_its_state_table(self):
+        t = quest(BEGIN + 'state two { desc "Kill" rule GotItems(3) goto three\n'
+                  'goal KilledNpcs(9) goto three }\nstate three { action GiveItem(4) action End() }')
+        self.assertEqual((t.cls, t.differences), ("exact", []))
+        self.assertEqual(t.states, {"begin": 0, "two": 1, "three": 2})
+        self.assertEqual(t.counters, {"two": 1})
+        back = quests.read_original(t.text.decode("latin-1"))
+        self.assertEqual(back.states[1].rules, [["GotItems", ["3", "1", "", ""], "three"],  # the default 1, written
+                                                ["KilledNpcs", ["9", "1", "", ""], "three"]])
+        self.assertEqual(back.states[2].actions, [["GiveItem", ["4", "1", "", ""]], ["End", ["", "", "", ""]]])
+
+    def test_texts_the_original_would_read_as_something_else(self):
+        t = quest('state begin { desc "DESC" action AddNpcText(1, ")") action AddNpcText(1, "99999999999")\n'
+                  'action AddNpcText(1, "say \\"hi\\"") action AddNpcInput(1, 1, "a, b; (c) {d}")\n'
+                  'rule InputNpc(1) goto state }\nstate state { action End() }',
+                  header='main { questname "Version" version 3 }')
+        self.assertEqual(t.cls, "approximate")
+        back = quests.read_original(t.text.decode("latin-1"))
+        self.assertEqual(back.name, "Version ")
+        self.assertEqual(back.states[0].desc, "DESC ")
+        self.assertEqual([a[1][1] for a in back.states[0].actions[:3]], [") ", "99999999999 ", "say 'hi'"])
+        self.assertEqual(back.states[0].actions[3][1][2], "a, b; (c) {d}")  # kept whole inside its quotes
+        self.assertEqual(t.states, {"begin": 0, "state_state": 1})  # a state named like a keyword is renamed
+        self.assertEqual(len(t.differences), 6)
+
+    def test_what_cannot_be_expressed(self):
+        cases = {
+            "branch": (BEGIN + "state two { if IsClass(1) GiveExp(1) }", "a branch"),
+            "cross-quest": (BEGIN + "state two { action ResetQuest(2) }", "ResetQuest (a cross-quest action)"),
+            "stat rule": (BEGIN + "state two { rule StatIs(\"level\", 5) goto begin }", "StatIs (a stat rule)"),
+            "player kills": (BEGIN + "state two { rule KilledPlayers(1) goto begin }", "KilledPlayers"),
+            "rule action": (BEGIN + "state two { rule GotItems(1) GiveExp(5) }", "rules only go to a state"),
+            "begin gives": ('state begin { action GiveItem(1) rule Always() goto begin }', "begin runs GiveItem"),
+            "map 80": (BEGIN + "state two { action SetMap(80, 1, 1) }", "the original ignores a warp there"),
+            "map 0": (BEGIN + "state two { action SetMap(0, 1, 1) }", "a map the world does not have"),
+            "map 6": (BEGIN + "state two { action SetMap(6, 1, 1) }", "a map the world does not have"),
+            "two moves": (BEGIN + "state two { action End() action Reset() }", "two actions that leave the state"),
+            "unknown": (BEGIN + "state two { action Teleport(1) }", "EOSERV does not know the action teleport"),
+            "arguments": (BEGIN + "state two { action GiveExp(1, 2) }", "EOSERV does not load the quest either"),
+            "no state": (BEGIN + "state two { action SetState(\"nowhere\") }", "goto nowhere, which is not a state"),
+            "no begin": ('state start { action End() }', "no begin state"),
+            "end rules": (BEGIN + "state two { action End() }\nstate end { rule Always() goto begin }",
+                          "state end has rules"),
+            "counter 6": (BEGIN + "state two {" + " rule InputNpc(1) goto begin" * 5 +
+                          " rule KilledNpcs(1, 2) goto begin }", "KilledNpcs is rule 6"),
+            "a bool": (BEGIN + "state two { action GiveExp(true) }", "does not parse"),
+        }
+        for label, (body, why) in cases.items():
+            t = quest(body)
+            self.assertEqual(t.cls, "untranslatable", label)
+            self.assertIn(why, t.reason, label)
+        self.assertIn("quest 0", quest(BEGIN, quest_id=0).reason)
+        self.assertIn("no quest NPC", quest(BEGIN, quest_id=5).reason)
+        self.assertIn("disabled", quest(BEGIN, header='main { questname "Q" disabled }').reason)
+        reo = quest(BEGIN + "state two { rule EquippedItem(1) goto begin }", source="reoserv")
+        self.assertIn("EquippedItem (an equipment rule) has no counterpart", reo.reason)
+
+    def test_moves_and_endings(self):
+        # A goto as an action is the state's only rule; End(), Reset() and ResetDaily() as a rule's action go through
+        # a state that does just that; the source's end and done states run their actions, then end the quest.
+        t = quest(BEGIN + 'state two { action GiveExp(1) action SetState("three") action GiveKarma(2) }\n'
+                  'state three { rule TalkedToNpc(1) End() rule InputNpc(1) Reset() rule InputNpc(2) ResetDaily()\n'
+                  'rule Always() goto two rule InputNpc(3) goto two }')
+        back = quests.read_original(t.text.decode("latin-1"))
+        names = [s.name for s in back.states]
+        self.assertEqual(names, ["begin", "two", "three", "end", "done", "done_daily"])
+        self.assertEqual(back.states[1].actions, [["GiveExp", ["1", "", "", ""]], ["GiveKarma", ["2", "", "", ""]]])
+        self.assertEqual(back.states[1].rules, [["Always", ["", "", "", ""], "three"]])
+        self.assertEqual([r[2] for r in back.states[2].rules], ["end", "done", "done_daily", "two"])  # none after
+        self.assertEqual([s.actions[0][0] for s in back.states[3:]], ["End", "Reset", "ResetDaily"])
+        self.assertTrue(any("GiveKarma after SetState run before" in d for d in t.differences))
+        own = quest(BEGIN + 'state two { rule InputNpc(1) End() rule InputNpc(2) ResetDaily() }\n'
+                    'state end { action GiveExp(9) }\nstate done { action ShowHint("again") }')
+        back = quests.read_original(own.text.decode("latin-1"))
+        self.assertEqual([(s.name, [a[0] for a in s.actions]) for s in back.states],
+                         [("begin", ["AddNpcText"]), ("two", []), ("end", ["GiveExp", "End"]),
+                          ("done", ["ShowHint", "Reset"]), ("done_daily", ["ShowHint", "ResetDaily"])])
+        self.assertEqual(own.cls, "exact")
+
+    def test_begin_runs_no_actions_in_the_original(self):
+        t = quest('state begin { action ShowHint("hi") action AddNpcChat(1, "psst") action AddNpcText(1, "Hi")\n'
+                  'rule DoneDaily(2) goto two rule TalkedToNpc(1) goto two }\nstate two { action End() }')
+        self.assertEqual(t.cls, "approximate")
+        self.assertEqual(len(t.differences), 3)  # ShowHint and AddNpcChat left out, DoneDaily checked later
+        back = quests.read_original(t.text.decode("latin-1"))
+        self.assertEqual([a[0] for a in back.states[0].actions], ["AddNpcText"])
+
+    def test_eqf_as_eoserv_reads_it(self):
+        q = eqf.parse('// a comment\nMAIN { QuestName "A \\"b\\"" Version 1.2 hidden }\n'
+                      'State Begin { Action AddNpcText(1, "x"); ; Rule TalkedToNpc(99999999999) GOTO Next }\n'
+                      'state next { desc "multi\\\nline" }')
+        self.assertEqual((q.name, q.version, q.hidden), ('A "b"', (1, 2), True))
+        self.assertEqual([s.name for s in q.states], ["begin", "next"])
+        self.assertEqual(q.states[0].entries[1][1].args, [quests.INT_MAX])  # numbers stop at INT_MAX
+        self.assertEqual(q.states[0].entries[1][2], eqf.Call("setstate", ["next"]))
+        self.assertEqual(q.states[1].desc, "multi\nline")
+        for broken in ('main { questname "x }', "state begin { }", 'main { } main { }', 'main { version x }',
+                       'main { } state a { } state A { }', 'main { hidden hidden_end }', 'main { } state a { é }'):
+            with self.assertRaises(eqf.EqfError, msg=broken):
+                eqf.parse(broken)
+
+    def test_the_original_tokenizer(self):
+        tokens = quests.original_tokens
+        self.assertEqual(tokens('a b,c;d\te(f){g}\r\nh'), ["a", "b", "c", "d", "e", "(", "f", ")", "{", "g", "}",
+                                                             "h"])
+        self.assertEqual(tokens("ab\ncd\r\n"), ["a", "cd"])  # the character before a line feed is dropped
+        self.assertEqual(tokens('"a b, c" "" x//y\r\nz'), ["a b, c", "z"])  # "" gives nothing; // to the end
+        with self.assertRaises(quests.OriginalError):
+            quests.read_original('state s { Always ( 99999999999 ) goto s }\r\n')
+
+    def test_a_quest_from_reoserv_in_windows_1252(self):
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src)
+        with open(os.path.join(self.src, "data", "quests", "00004.eqf"), "wb") as handle:
+            handle.write(('main { questname "Café ★" version 1 }\nstate begin { action AddNpcText(4, "Olá") '
+                          'rule TalkedToNpc(4) End() }').encode("utf-8"))
+        code, report, _ = self.run_import("--accept-loss", kind="reoserv")
+        data = self.read("quests/00004.txt")
+        self.assertIn('questname\t"Caf\xe9 ?"'.encode("latin-1"), data)
+        self.assertIn('AddNpcText(4, "Ol\xe1")'.encode("latin-1"), data)
+        self.assertTrue(any(i["file"] == "data/quests/00004.eqf" for i in self.issues(report, "text_unmappable")))
+
+
+class JsonPubTest(Folder):
+    """REOSERV's JSON pubs (generate_pub = true), built as REOSERV builds them at start-up."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src, json_pubs=True)
+
+    def reo(self):
+        return self.run_import("--accept-loss", kind="reoserv")
+
+    def json_path(self, kind, number):
+        return os.path.join(self.src, "data", "pub", kind, f"{number:05d}.json")
+
+    def edit(self, kind, number, change):
+        with open(self.json_path(kind, number), "rb") as handle:
+            value = json.loads(handle.read().decode("utf-8"))
+        change(value)
+        with open(self.json_path(kind, number), "wb") as handle:
+            handle.write(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+    def test_the_same_world_as_the_binary_pubs(self):
+        code, report, _ = self.reo()
+        self.assertEqual(code, 0)
+        binary = os.path.join(self.tmp, "binary")
+        world.make_reoserv(binary)
+        to, self.to = self.to, os.path.join(self.tmp, "out-binary")
+        src, self.src = self.src, binary
+        self.assertEqual(self.reo()[0], 0)
+        self.src, self.to = src, to
+        for name in (serverpubs.SHOPS, serverpubs.MASTERS, serverpubs.INNS, serverpubs.DROPS, serverpubs.TALK):
+            with open(os.path.join(self.tmp, "out-binary", "pub", name), "rb") as handle:
+                self.assertEqual(self.read("pub/" + name), handle.read(), name)
+        with open(os.path.join(self.tmp, "out-binary", "import", "world-map.json"), "rb") as handle:
+            self.assertEqual(self.read("import/world-map.json"), handle.read())
+        for kind in pubs.KINDS.values():
+            mine = pubs.read_source(kind, os.path.join(self.to, "pub", kind.part_name(1)))
+            theirs = pubs.read_source(kind, os.path.join(self.tmp, "out-binary", "pub", kind.part_name(1)))
+            self.assertEqual(mine.name_of(len(mine.records) - 1), b"eof")  # REOSERV's own end record, version 0
+            self.assertEqual(mine.header[9:10], eo.encode(0, 1))
+            spec = reoserv_json.CLIENT[kind.name][1]
+            for a, b in zip(mine.records, theirs.records):
+                self.assertEqual(self.fields(kind, spec, a), self.fields(kind, spec, b))
+        self.assertEqual(verity_worldtool.verify_folder(self.to), [])
+
+    @staticmethod
+    def fields(kind, spec, record):
+        fixed = record[len(record) - kind.fixed:]
+        out, at = [], 0
+        for item in spec:
+            if item[0] is not None:  # the constant bytes are eo-protocol's, not the fixture's
+                out.append(eo.decode(fixed[at:at + item[1]]))
+            at += item[1]
+        return record[:len(record) - kind.fixed], out
+
+    def test_the_rid_is_reoservs_checksum(self):
+        self.assertEqual(reoserv_json.cksum(b"123456789"), 0x765E7680)  # CRC-32/CKSUM's check value
+        self.assertEqual(self.reo()[0], 0)
+        data = self.read("pub/dat001.ecf")
+        rid = reoserv_json.rid_for(data[7:])
+        self.assertEqual(data[3:7], eo.encode(rid[0], 2) + eo.encode(rid[1], 2))
+        self.assertEqual(reoserv_json.eolib_number(253, 1, "x"), bytes([1]))  # eolib's top char: written as 0
+        self.assertEqual(reoserv_json.eolib_number(-1, 4, "x"), eo.encode(2 ** 31, 4))  # a negative int
+        self.assertEqual(reoserv_json.as_i32(2 ** 32 + 5), 5)
+        self.assertEqual([reoserv_json.as_i32(v) for v in (-1, 1.5, True, "7", None)], [0] * 5)
+
+    def test_what_reoserv_reads_as_0_or_cannot_start_with(self):
+        self.edit("items", 1, lambda v: v.update(graphic_id=-4, hp=2.5, weight="9"))
+        self.edit("items", 2, lambda v: v.update(weight=253))
+        self.edit("spells", 1, lambda v: v.update(name="Fire ★", chant="é"))
+        code, report, _ = self.reo()
+        self.assertEqual(code, 0)
+        items = pubs.read_source(pubs.KINDS["eif"], os.path.join(self.to, "pub", "dat001.eif"))
+        self.assertEqual(items.records[0][-58:-56], eo.encode(0, 2))  # graphic id -4: 0
+        clamped = [i for i in self.issues(report, "value_clamped") if i.get("field") == "weight"]
+        self.assertEqual((clamped[0]["value"], clamped[0]["used"]), (253, 0))
+        spells = pubs.read_source(pubs.KINDS["esf"], os.path.join(self.to, "pub", "dsl001.esf"))
+        self.assertEqual(spells.records[0][:9], bytes([eo.encode(6, 1)[0], eo.encode(1, 1)[0]]) + b"Fire ?\xe9")
+        self.assertTrue(self.issues(report, "text_unmappable"))
+        for kind, number, change, why in (
+                ("npcs", 3, lambda v: v.pop("drops"), "npcs/00003.json: drops is not an array"),
+                ("inns", 1, lambda v: v["questions"].pop(), "questions has 2 entries, REOSERV takes exactly 3"),
+                ("shops", 1, lambda v: v["trades"][0].update(buy_price=253 ** 3 + 1), "buy_price: 16194278"),
+                ("classes", 2, lambda v: v.update(str=70000), "classes/00002.json: str: 70000")):
+            shutil.rmtree(self.src)
+            world.make_reoserv(self.src, json_pubs=True)
+            self.edit(kind, number, change)
+            shutil.rmtree(self.to, ignore_errors=True)
+            code, report, _ = self.reo()
+            self.assertEqual(code, 1, why)
+            found = self.issues(report, "source_unreadable")
+            self.assertIn(why, found[0]["detail"])
+            self.assertIn("REOSERV stops at start-up", found[0]["detail"])
+            self.assertFalse(os.path.exists(self.to))
+        with open(self.json_path("items", 5), "wb") as handle:
+            handle.write(b"{ not json")
+        shutil.rmtree(self.to, ignore_errors=True)
+        code, report, _ = self.reo()
+        self.assertIn("items/00005.json: not JSON", self.issues(report, "source_unreadable")[0]["detail"])
+
+    def test_corrupted_json(self):
+        rng = random.Random(1303)
+        pristine = os.path.join(self.tmp, "pristine")
+        shutil.copytree(self.src, pristine)
+        targets = ["data/pub/items/00001.json", "data/pub/npcs/00001.json", "data/pub/npcs/00008.json",
+                   "data/pub/spells/00002.json", "data/pub/classes/00001.json", "data/pub/shops/00002.json",
+                   "data/pub/skill_masters/00001.json", "data/pub/inns/00001.json"]
+        for run in range(30):
+            shutil.rmtree(self.src)
+            shutil.copytree(pristine, self.src)
+            rel = rng.choice(targets)
+            path = os.path.join(self.src, rel)
+            with open(path, "rb") as handle:
+                data = bytearray(handle.read())
+            for _ in range(rng.randint(1, 4)):
+                data[rng.randrange(len(data))] = rng.choice(b'0123456789-.,"{}[]: ')
+            with open(path, "wb") as handle:
+                handle.write(data)
+            shutil.rmtree(self.to, ignore_errors=True)
+            try:
+                code, report, err = self.reo()
+            except Exception as error:  # noqa: BLE001
+                self.fail(f"run {run} ({rel}) crashed: {error!r}")
+            self.assertIn(code, (0, 1, 3, 5), f"run {run} ({rel})")
+            if code == 0:
+                self.assertEqual(verity_worldtool.verify_folder(self.to), [], f"run {run} ({rel})")
 
 
 if __name__ == "__main__":

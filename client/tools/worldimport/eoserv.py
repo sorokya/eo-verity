@@ -17,15 +17,17 @@ What the original needs and how it is made:
   config/news.ini     news.txt's news lines (its first line is the welcome message: joinmessage)
   import/world-map.json, import/server.ini.proposed   for the database import, and the operator
   client-overlay/     the client pubs and maps again, byte for byte, for the site (assets.py --overlay)
-Quests are step B3: here every source quest is copied to quests-source/ and reported as not carried.
+  quests/NNNNN.txt    each .eqf quest the original can run, translated (quests.py), in place of the base's quests;
+                      the rest, and every approximate one, also in quests-source/ as they were
 """
 
 import hashlib
 import json
 import os
+import re
 import shutil
 
-from . import eo, pubs, serverpubs
+from . import eo, pubs, quests, serverpubs
 from .eoserv_config import Config, ConfigError, explode, read_file, to_float, to_int
 from .report import Report
 
@@ -62,7 +64,7 @@ def _bytes(text: str) -> bytes:
 
 
 class WorldImport:
-    def __init__(self, kind: str, source: str, base: str, report: Report, quests: str = "skip",
+    def __init__(self, kind: str, source: str, base: str, report: Report, quests: str = "translate",
                  write_config: bool = False):
         self.kind = kind  # eoserv or etheos
         self.source = os.path.abspath(source)
@@ -75,6 +77,9 @@ class WorldImport:
         self.used = set()  # source files read, for the fingerprint
         self.proposed = {}  # server.ini key -> value (str)
         self.world_map = {}
+        self.quest_map = {}  # source quest id (str) -> the world map's entry
+        self.quest_results = {}  # source file name -> quests.Translated
+        self.map_count = 0
 
     # -- reading --
 
@@ -131,7 +136,7 @@ class WorldImport:
             "source": self.kind,
             "default_home": 0,
             "homes": self.homes_index,
-            "quests": {},
+            "quests": self.quest_map,
             "pub_counts": {name: self.real_count(pub) for name, pub in self.pubs.items()},
         }
         self.files["import/world-map.json"] = (json.dumps(self.world_map, indent=2) + "\n").encode("utf-8")
@@ -533,6 +538,7 @@ class WorldImport:
     def convert_maps(self) -> None:
         folder = self._path("MapDir")
         count = to_int(self.config.get("Maps", DEFAULTS["Maps"]))
+        self.map_count = max(count, 0)
         for map_id in range(1, max(count, 0) + 1):
             name = f"{map_id:05d}.emf"
             path = os.path.join(folder, name)
@@ -633,19 +639,73 @@ class WorldImport:
                             "original's talk timing is fixed", file=file, lost=frequencies)
         self.files["pub/" + serverpubs.TALK] = serverpubs.write_talk(talk)
 
-    def convert_quests(self) -> None:
-        folder = self._path("QuestDir")
-        if not os.path.isdir(folder):
-            return
+    def quest_files(self, folder: str) -> tuple:
+        """The quests the source server loads, [(id, file name)], and the .eqf files it does not, [(file name, why)]:
+        EOSERV opens quests/NNNNN.eqf for quests 0 to the highest of Quests and the quest NPCs' vendor ids
+        ([E] world.cpp), so a file named otherwise is never read."""
+        loaded, ignored = [], []
         for name in sorted(os.listdir(folder)):
             if not name.lower().endswith(".eqf"):
                 continue
+            if re.fullmatch(r"[0-9]{5}\.eqf", name, re.IGNORECASE):
+                loaded.append((int(name[:5]), name))
+            else:
+                ignored.append((name, f"{self.server_name()} loads only quests named NNNNN.eqf"))
+        return loaded, ignored
+
+    def server_name(self) -> str:
+        return {"eoserv": "EOSERV", "etheos": "etheos", "reoserv": "REOSERV"}[self.kind]
+
+    def convert_quests(self) -> None:
+        """Each source quest translated into the original's language (quests.py), or left out with the reason. The
+        world map gets each translated quest's id, version, state indexes and kill counter slots, for the database
+        import's progress."""
+        folder = self._path("QuestDir")
+        if not os.path.isdir(folder):
+            return
+        loaded, ignored = self.quest_files(folder)
+        r = self.report
+        for name, why in ignored:
             path = os.path.join(folder, name)
             self.used.add(path)
             self.copies.append((path, "quests-source/" + name))
-            self.report.quests["skipped"] += 1
-            self.report.add("quest_not_carried", "not translated (--quests skip); copied to quests-source/",
-                            file=self._rel(path))
+            r.count("quests", read=1, skipped=1)
+            r.quests["untranslatable"] += 1
+            r.add("quest_not_carried", f"{why}; copied to quests-source/", file=self._rel(path))
+            self.quest_results[name] = quests.Translated("untranslatable", reason=why)
+        vendors = {v for n, v in self.vendor_ids.items() if self.npc_types.get(n) == pubs.NPC_QUEST and v >= 1}
+        for quest_id, name in loaded:
+            path = os.path.join(folder, name)
+            rel = self._rel(path)
+            self.used.add(path)
+            r.count("quests", read=1)
+            if self.quests_mode == "skip":
+                self.copies.append((path, "quests-source/" + name))
+                r.count("quests", skipped=1)
+                r.quests["skipped"] += 1
+                r.add("quest_not_carried", "not translated (--quests skip); copied to quests-source/", file=rel,
+                      key=str(quest_id))
+                continue
+            result = quests.translate(self.read_text(path), quest_id, self.kind, vendors, self.map_count)
+            self.quest_results[name] = result
+            r.quests[result.cls] += 1
+            if result.cls == "untranslatable":
+                self.copies.append((path, "quests-source/" + name))
+                r.count("quests", skipped=1)
+                r.add("quest_not_carried", f"{result.reason}; copied to quests-source/", file=rel, key=str(quest_id))
+                continue
+            self.files[f"quests/{quest_id:05d}.txt"] = result.text
+            self.quest_map[str(quest_id)] = {"id": quest_id, "version": result.version, "states": result.states,
+                                             "counters": result.counters}
+            r.count("quests", written=1)
+            if result.cls == "approximate":
+                self.copies.append((path, "quests-source/" + name))
+                r.add("quest_approximate", f"translated with {len(result.differences)} difference(s) from "
+                      f"{self.server_name()}: " + "; ".join(result.differences) + "; the source is in quests-source/",
+                      file=rel, key=str(quest_id))
+        if self.quest_map:
+            top = max(int(q) for q in self.quest_map)
+            self.proposed["maxquests"] = str(max(quests.DEFAULT_MAX_QUESTS, top))
 
     def report_not_carried(self) -> None:
         r = self.report
@@ -706,6 +766,12 @@ class WorldImport:
                 if name.lower().endswith(".emf"):
                     os.remove(os.path.join(maps, name))
         self.files.setdefault("pub/" + serverpubs.TALK, serverpubs.write_talk([]))
+        quest_folder = os.path.join(to, "quests")
+        if self.quests_mode == "translate" and os.path.isdir(quest_folder):
+            # The base's quests are its own world's (its NPCs' behaviour ids); the source's take their place.
+            for name in os.listdir(quest_folder):
+                if name.lower().endswith(".txt"):
+                    os.remove(os.path.join(quest_folder, name))
         for rel, data in self.files.items():
             path = os.path.join(to, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)

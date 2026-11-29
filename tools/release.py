@@ -130,8 +130,8 @@ WEB_SITE = ("site/index.html", "site/verity_client.js", "site/verity_client.wasm
 # 1.1.0 (docs/VERSIONS_PLAN.md): the 0.3 graphics updates' module, 0.3.29K's start-up list, and the presets.
 TOOLS_SINCE_1_1 = ("egfpatch.py", "startup-assets-0.3.29k.json")
 # 1.3.0: the world tool (docs/server/EOSERV_IMPORT.md 8.1), its package of modules beside it.
-WORLD_MODULES = ("__init__.py", "eo.py", "eoserv.py", "eoserv_config.py", "pubs.py", "report.py", "reoserv.py",
-                 "serverpubs.py")
+WORLD_MODULES = ("__init__.py", "eo.py", "eoserv.py", "eoserv_config.py", "eqf.py", "pubs.py", "quests.py",
+                 "report.py", "reoserv.py", "reoserv_json.py", "serverpubs.py")
 TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for name in WORLD_MODULES)
 # 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
 # one client (3.3), and each page's verity-version.json is its own build's.

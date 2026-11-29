@@ -46,6 +46,7 @@ ENF_VENDOR = (9, 2)
 NPC_SHOP = 6
 NPC_INN = 7
 NPC_SKILLS = 14
+NPC_QUEST = 15
 
 
 class PubError(Exception):

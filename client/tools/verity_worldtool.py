@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""verity-worldtool: moves an EOSERV or etheos world (pubs, maps, shops, skills, drops, homes, news) into a new
-0.0.28 GameServer folder, and checks a server folder as the original reads it.
+"""verity-worldtool: moves an EOSERV, etheos or REOSERV world (pubs, maps, shops, skills, drops, homes, news,
+quests) into a new 0.0.28 GameServer folder, and checks a server folder as the original reads it.
 
   python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
-                                     --to NEW_DIR [--quests skip] [--write-config] [--check | --dry-run]
+                                     --to NEW_DIR [--quests translate|skip] [--write-config]
+                                     [--check | --dry-run]
                                      [--report json] [--report-file FILE] [--accept-loss]
   python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 
@@ -11,11 +12,15 @@ import reads the source server's folder (its config.ini and the files it names) 
 not exist, or be empty: it becomes a copy of --base (the operator's own 0.0.28 GameServer folder) with the converted
 world laid over it, plus import/world-map.json (for verity-dbtool import-eoserv), import/server.ini.proposed and
 client-overlay/ (the client pubs and maps again, for the site: assets.py --overlay NEW_DIR/client-overlay).
+--quests translate (the default) writes each source quest the original's engine can run into quests/ in its
+language, in place of the base's quests, and copies the rest (and every approximate one) to quests-source/;
+--quests skip keeps the base's quests/ and copies every source quest there.
 --check reads and converts, and writes nothing. --dry-run also writes the result to a temporary folder, runs verify
 on it, and deletes it. Losses (what the original has no place for) stop the run with exit 3 unless --accept-loss.
 
 verify checks a server folder: the client pubs' parts as a mixed server's start-up does, and each server pub as the
-original's loader reads it. With --site it also compares the site's assets folder (pub/ and maps/) with the server's
+original's loader reads it, and each quest the import translated through the original's tokenizer. With --site it
+also compares the site's assets folder (pub/ and maps/) with the server's
 client pubs and maps, byte for byte: a part or map the site lacks or has different is one every new browser would
 download from the game server.
 
@@ -32,7 +37,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off the path
 
-from worldimport import pubs, serverpubs  # noqa: E402
+from worldimport import pubs, quests, serverpubs  # noqa: E402
 from worldimport.eoserv import OVERLAY, SourceError, WorldImport, overlay_files  # noqa: E402
 from worldimport.reoserv import ReoservImport  # noqa: E402
 from worldimport.report import (EXIT_ARGUMENTS, EXIT_OK, EXIT_RUNTIME, EXIT_SOURCE, EXIT_TARGET,  # noqa: E402
@@ -67,8 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--from", dest="source_dir", required=True, metavar="SOURCE_DIR")
     imp.add_argument("--base", required=True, metavar="GAMESERVER_DIR")
     imp.add_argument("--to", required=True, metavar="NEW_DIR")
-    imp.add_argument("--quests", choices=("skip",), default="skip",
-                     help="skip: quests/ stays as --base has it; every source quest goes to quests-source/")
+    imp.add_argument("--quests", choices=("translate", "skip"), default="translate",
+                     help="translate (the default): each quest the original can run replaces the base's quests/, the "
+                          "rest go to quests-source/; skip: quests/ stays as --base has it, and every source quest "
+                          "goes to quests-source/")
     imp.add_argument("--write-config", action="store_true",
                      help="write the proposed keys into the new folder's config/server.ini")
     mode = imp.add_mutually_exclusive_group()
@@ -182,6 +189,13 @@ def verify_folder(folder: str) -> list:
             with open(os.path.join(maps, name), "rb") as handle:
                 if handle.read(3) != b"EMF":
                     problems.append(f"maps/{name}: does not start EMF")
+    folder_quests = os.path.join(folder, "quests")
+    for name in sorted(os.listdir(folder_quests)) if os.path.isdir(folder_quests) else []:
+        if name.lower().endswith(".txt"):
+            with open(os.path.join(folder_quests, name), "rb") as handle:
+                data = handle.read()
+            if quests.is_translated(data):  # the import's own; the base's quests are the operator's
+                problems += [f"quests/{name}: {problem}" for problem in quests.original_problems(data)]
     overlay = os.path.join(folder, OVERLAY)
     if os.path.isdir(overlay):
         problems += [f"{OVERLAY}: {problem}" for problem in compare_site(folder, overlay)]
