@@ -102,12 +102,16 @@ if(TARGET verity_vcl)
     # listener, port, game data or other process. The developer suite's core (docs/server/BUILD.md).
     add_executable(world_tests world/World.cpp world/WorldData.cpp world/Protocol.cpp world/Flows.cpp world/Game.cpp
         world/account_test.cpp world/db_error_test.cpp world/game_test.cpp world/v03_game_test.cpp world/v03_create_test.cpp world/v03_player_test.cpp world/v03_items_test.cpp world/v03_screen_test.cpp world/v03_shop_test.cpp world/v03_lookup_test.cpp world/quirks_test.cpp world/v03_tp_test.cpp world/activity_test.cpp
-        world/import_login_test.cpp
+        world/import_login_test.cpp world/import_quest_test.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/MainFormLoader.cpp ${PROJECT_SOURCE_DIR}/server/src/app/TestHooks.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/ZeroedHeap.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)
     target_include_directories(world_tests PRIVATE "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(world_tests PRIVATE verity_game verity_vcl verity_schema GTest::gtest GTest::gtest_main)
+    # import_quest_test reads the golden translated quests' expected.json with the import's JSON reader
+    target_link_libraries(world_tests PRIVATE verity_game verity_vcl verity_schema verity_import GTest::gtest
+        GTest::gtest_main)
+    target_compile_definitions(world_tests PRIVATE
+        VERITY_QUEST_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/import/quests")
     verity_legacy_warnings(world_tests)
     verity_semantics(world_tests)
     if(MSVC)
