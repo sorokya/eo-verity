@@ -10,6 +10,7 @@
 #include "tools/import/Load.h"
 #include "tools/import/Report.h"
 #include "verity/tools/OwnerOnlyFile.h"
+#include "verity/tools/Text.h"
 
 #include "eoserv_source.h"
 
@@ -304,16 +305,38 @@ protected:
     }
 
     Outcome import(std::vector<std::string> more = {}) { return importFrom(source_, std::move(more)); }
-    // another server's database into the same target (--merge); its salt is this one's too
-    Outcome importFrom(const EoservSource& source, std::vector<std::string> more = {})
+    // another server's database into the same target (--merge); its salt is this one's too. Each run is given a new
+    // backup file, unless `backup` names one.
+    Outcome importFrom(const EoservSource& source, std::vector<std::string> more = {}, const fs::path& backup = {})
     {
         std::vector<std::string> args = {
-            "--from",      "sqlite:" + (source.dir() / "database.sdb").string(),
-            "--salt-file", (source_.dir() / "salt.txt").string(),
-            "--config",    ini_.string(),
-            "--backup",    (source_.dir() / ("backup-" + std::to_string(n_++) + ".sql")).string()};
+            "--from",
+            "sqlite:" + (source.dir() / "database.sdb").string(),
+            "--salt-file",
+            (source_.dir() / "salt.txt").string(),
+            "--config",
+            ini_.string(),
+            "--backup",
+            (backup.empty() ? source_.dir() / ("backup-" + std::to_string(n_++) + ".sql") : backup).string()};
         args.insert(args.end(), more.begin(), more.end());
         return importInto(args, {}, environment_);
+    }
+
+    // the load stops at the carried passwords, as a lost connection would stop it
+    void stopTheLoad() const
+    {
+        asAdmin()->exec("CREATE TRIGGER stop_the_load BEFORE INSERT ON endl_import_passwords FOR EACH ROW SIGNAL "
+                        "SQLSTATE '45000' SET MESSAGE_TEXT = 'the connection was lost'");
+    }
+
+    fs::path stagingFile() const
+    {
+        for (const auto& entry : fs::directory_iterator(source_.dir())) {
+            if (entry.path().string().find(".staging.sqlite") != std::string::npos) {
+                return entry.path();
+            }
+        }
+        return {};
     }
 
     std::unique_ptr<verity::db::Connection> asAdmin() const
@@ -394,23 +417,13 @@ TEST_F(ImportMariaDb, AMergeLoadsAfterTheTargetsRowsAndResumesOnlyFromItsStaging
     EoservSource other;
     other.account("carol");
     other.character("carolhero", "carol");
-    {
-        // the load stops at the carried passwords, as a lost connection would stop it
-        auto admin = asAdmin();
-        admin->exec("CREATE TRIGGER stop_the_load BEFORE INSERT ON endl_import_passwords FOR EACH ROW SIGNAL "
-                    "SQLSTATE '45000' SET MESSAGE_TEXT = 'the connection was lost'");
-    }
+    stopTheLoad();
     const Outcome stopped = importFrom(other, {"--merge"});
     ASSERT_EQ(stopped.code, imp::kExitRuntime) << stopped.out << stopped.err;
     asAdmin()->exec("DROP TRIGGER stop_the_load");
     auto c = asUser();
     EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "passwords");
-    fs::path staging;
-    for (const auto& entry : fs::directory_iterator(source_.dir())) {
-        if (entry.path().string().find(".staging.sqlite") != std::string::npos) {
-            staging = entry.path();
-        }
-    }
+    const fs::path staging = stagingFile();
     ASSERT_FALSE(staging.empty());
     EXPECT_EQ(importFrom(other, {"--merge"}).code, imp::kExitResume);
     // its staging file gone, a merge cannot be made again: the target's highest idents are the merge's own now
@@ -439,6 +452,56 @@ TEST_F(ImportMariaDb, AMergeLoadsAfterTheTargetsRowsAndResumesOnlyFromItsStaging
                                         {}, environment_, imp::VerifyImport);
     EXPECT_EQ(verified.code, imp::kExitDone) << verified.out << verified.err;
     EXPECT_NE(verified.out.find("not compared  6 row(s)"), std::string::npos) << verified.out;
+}
+
+// A resume takes no backup: the interrupted run's holds the target as it was before the import, and one now would hold
+// its half-loaded rows. The same --backup, given again as the note says, is no error; a new one is not written.
+TEST_F(ImportMariaDb, AResumeTakesNoNewBackupAndLoadsItsStagingFileAsItIs)
+{
+    stopTheLoad();
+    const fs::path backup = source_.dir() / "backup.sql";
+    const Outcome stopped = importFrom(source_, {}, backup);
+    ASSERT_EQ(stopped.code, imp::kExitRuntime) << stopped.out << stopped.err;
+    EXPECT_NE(stopped.out.find("the backup is " + backup.string()), std::string::npos) << stopped.out;
+    const std::string taken = verity::tools::ReadFile(backup.string());
+    const Outcome again = importFrom(source_, {"--resume"}, backup);
+    ASSERT_EQ(again.code, imp::kExitRuntime) << again.out << again.err; // stopped again, at the same place
+    EXPECT_EQ(verity::tools::ReadFile(backup.string()), taken);
+    asAdmin()->exec("DROP TRIGGER stop_the_load");
+    const fs::path staging = stagingFile();
+    ASSERT_FALSE(staging.empty());
+    auto staged = verity::db::MakeSqliteConnection(staging.string());
+    staged->open();
+    const std::string passwords = "SELECT GROUP_CONCAT(stored ORDER BY ident_account) FROM endl_import_passwords";
+    const std::string values = staged->query(passwords)->rows[0][0].value_or("");
+    staged.reset();
+    const fs::path unused = source_.dir() / "backup-new.sql";
+    const Outcome resumed = importFrom(source_, {"--resume"}, unused);
+    ASSERT_EQ(resumed.code, imp::kExitDone) << resumed.out << resumed.err;
+    EXPECT_FALSE(fs::exists(unused));
+    auto c = asUser();
+    EXPECT_EQ(c->query(passwords)->rows[0][0].value_or(""), values); // the staged values, not hashed again
+    EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "done");
+}
+
+// --replace starts again from nothing, so an interrupted run goes even when the target has no rows: it never waits for
+// a --resume after the import that replaced it
+TEST_F(ImportMariaDb, ReplaceDropsAnInterruptedRunOfAnEmptyTarget)
+{
+    ASSERT_EQ(import().code, imp::kExitDone);
+    auto c = asUser();
+    const long long run = verity::db::ImportRuns(*c).back().runId;
+    c->exec("UPDATE endl_import_runs SET phase = 'characters', finished = NULL WHERE run_id = " + std::to_string(run));
+    for (const char* table :
+         {"endl_import_passwords", "endl_banlist", "endl_characters", "endl_guilds", "endl_accounts"}) {
+        c->exec(std::string("DELETE FROM ") + table);
+    }
+    const Outcome replaced = import({"--replace"});
+    ASSERT_EQ(replaced.code, imp::kExitDone) << replaced.out << replaced.err;
+    EXPECT_EQ(verity::db::ImportRuns(*c).size(), 1U);
+    const Outcome again = import();
+    EXPECT_EQ(again.code, imp::kExitDone) << again.out << again.err;
+    EXPECT_NE(again.out.find("nothing to do"), std::string::npos) << again.out;
 }
 
 TEST_F(ImportMariaDb, ReplaceBacksUpThenEmptiesTheTarget)

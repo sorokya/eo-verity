@@ -223,7 +223,16 @@ private:
             p.stored = stored;
         } else {
             p.scheme = security::kSchemeEoservSha256;
-            p.stored = options_.wrapPasswords ? security::WrapEoservSha256(stored, options_.policy) : std::string();
+            switch (options_.passwordValues) {
+            case PasswordValues::Wrapped:
+                p.stored = security::WrapEoservSha256(stored, options_.policy);
+                break;
+            case PasswordValues::Placeholder:
+                p.stored = security::EoservSha256Placeholder(options_.policy);
+                break;
+            case PasswordValues::Counted:
+                break;
+            }
         }
         ++report_.passwords[p.scheme];
         out_.passwords.push_back(std::move(p));

@@ -53,6 +53,16 @@ TEST(ImportedPassword, TheWrappedValueHoldsNoFastHash)
     EXPECT_EQ(wrapped.find(value), std::string::npos);
 }
 
+TEST(ImportedPassword, ThePlaceholderHasTheWrappedValuesParametersAndLength)
+{
+    const std::string wrapped = security::WrapEoservSha256(eoservValue("ChangeMe", "alice", "Secret#1"), fast());
+    const std::string placeholder = security::EoservSha256Placeholder(fast());
+    ASSERT_EQ(placeholder.size(), wrapped.size());
+    const std::size_t settings = wrapped.find('$', std::string("$argon2id$v=19$").size());
+    EXPECT_EQ(placeholder.substr(0, settings), wrapped.substr(0, settings)); // $argon2id$v=19$m=8192,t=1,p=1
+    EXPECT_TRUE(security::IsArgon2idPhc(placeholder));
+}
+
 TEST(ImportedPassword, TheTypedPasswordIsCheckedAsTypedWithTheSaltAndTheLowerCaseName)
 {
     const std::string stored = security::WrapEoservSha256(eoservValue("pepper", "alice", "Secret#1"), fast());

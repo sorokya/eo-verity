@@ -240,6 +240,27 @@ TEST(ImportEoserv, AnEoservPasswordIsWrappedAndChecksAsTyped)
     EXPECT_EQ(r.report.passwords.at("eoserv-sha256"), 1U);
 }
 
+// A dry run's rows are never loaded: a placeholder of the wrapped value's form and length stands in for it, without
+// Argon2id's cost on every account
+TEST(ImportEoserv, AnUnloadedPasswordIsAPlaceholderOfTheWrappedValuesForm)
+{
+    EoservSource source;
+    source.account("alice", "Secret#1");
+    imp::Options o = options();
+    o.passwordValues = imp::PasswordValues::Placeholder;
+    const Result r = convert(source, o);
+    const Result wrapped = convert(source);
+    ASSERT_EQ(r.rows.passwords.size(), 1U);
+    ASSERT_EQ(wrapped.rows.passwords.size(), 1U);
+    const std::string& value = r.rows.passwords[0].stored;
+    EXPECT_EQ(value, verity::security::EoservSha256Placeholder(o.policy));
+    EXPECT_EQ(value.size(), wrapped.rows.passwords[0].stored.size());
+    EXPECT_TRUE(verity::security::IsArgon2idPhc(value));
+    EXPECT_FALSE(verity::security::VerifyImported("eoserv-sha256", "pepper", value, "alice", "Secret#1"));
+    o.passwordValues = imp::PasswordValues::Counted;
+    EXPECT_TRUE(convert(source, o).rows.passwords[0].stored.empty());
+}
+
 TEST(ImportEoserv, AValueThatIsNoDigestOrSeoseNeedsAReset)
 {
     EoservSource source;

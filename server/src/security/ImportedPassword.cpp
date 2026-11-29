@@ -88,6 +88,13 @@ std::string WrapEoservSha256(const std::string& sha256Hex, const PasswordPolicy&
     return Hash(lower(sha256Hex), policy);
 }
 
+std::string EoservSha256Placeholder(const PasswordPolicy& policy)
+{
+    // libsodium's PHC string: one lane always, then 16 bytes of salt and 32 of hash in unpadded base64 (22 and 43)
+    return "$argon2id$v=19$m=" + std::to_string(policy.memoryKib) + ",t=" + std::to_string(policy.iterations) +
+           ",p=1$" + std::string(22, 'A') + "$" + std::string(43, 'A');
+}
+
 bool IsBcrypt(const std::string& value)
 {
     // $2?$NN$ and 53 characters of bcrypt's base64 (22 of salt, 31 of hash): 60 in all.

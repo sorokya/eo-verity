@@ -36,6 +36,10 @@ bool IsSha256Hex(const std::string& value);
 // What the import stores for an EOSERV SHA-256 value: Argon2id of its lower-case hex, with `policy`'s parameters.
 std::string WrapEoservSha256(const std::string& sha256Hex, const PasswordPolicy& policy);
 
+// A value of WrapEoservSha256's form and length under `policy`, made without its cost: its salt and hash are all zero
+// bits. It stands in where the rows are never loaded (the import's --dry-run).
+std::string EoservSha256Placeholder(const PasswordPolicy& policy);
+
 // True when `value` is a bcrypt string crypt_blowfish checks as libbcrypt made it: $2a$, $2b$ or $2y$, a cost of 04
 // to 31, and 53 characters of salt and hash. ($2x$, the marker of a long-fixed bug's hashes, is not one.)
 bool IsBcrypt(const std::string& value);

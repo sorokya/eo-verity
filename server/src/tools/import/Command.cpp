@@ -134,16 +134,24 @@ std::string recentLog(const fs::path& serverFolder)
     return "";
 }
 
-// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file beside the backup, then into the
-// target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
-// fingerprint), so --resume takes it as it is; it is deleted once the load is done.
+// A MariaDB load's staging file: beside the backup (backups/ when --backup is not given), named for the import's
+// fingerprint, so a --resume of the same import finds it.
+fs::path stagingFile(const std::string& backup, const std::string& fingerprint)
+{
+    const fs::path folder = backup.empty() ? fs::absolute("backups") : fs::absolute(backup).parent_path();
+    return folder / ("import-" + fingerprint.substr(7, 16) + ".staging.sqlite");
+}
+
+// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file, then into the target in batches
+// (Load.h). The staging file of an interrupted run is the same conversion (its name carries the fingerprint), so
+// --resume takes it as it is; it is deleted once the load is done. `emptyFirst` deletes the target's rows and runs
+// before a new run.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
-              bool targetHasRows, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
-              const std::string& backup, const std::function<std::string()>& afterLoad, Report& report, bool json,
+              bool emptyFirst, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
+              const fs::path& staging, const std::function<std::string()>& afterLoad, Report& report, bool json,
               const std::string& reportFile, const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
-    const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
     std::error_code ignored;
     if (pending && merge && !fs::exists(staging)) {
         // its rows were moved past the target's as the target was then; made again now they would not be
@@ -154,6 +162,7 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
     try {
         if (!pending || !fs::exists(staging)) {
             fs::remove(staging, ignored);
+            fs::create_directories(staging.parent_path());
             StageConverted(staging.string(), context.sqliteSchema, rows);
         }
         // every account the load writes may take an ident a resume token names (A-RESUME): none survives it
@@ -162,7 +171,7 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
         if (pending) {
             run = *pending;
         } else {
-            if (targetHasRows) {
+            if (emptyFirst) {
                 for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
                                           "endl_import_passwords", "endl_import_runs"}) {
                     target.exec(std::string("DELETE FROM ") + table);
@@ -179,8 +188,10 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
         for (auto& [table, count] : report.counts) {
             count.written = 0;
         }
-        report.note = std::string("the load stopped: ") + e.what() +
-                      ". Run the same command again with --resume to finish it; the backup is " + backup;
+        report.note =
+            std::string("the load stopped: ") + e.what() +
+            ". Run the same command again with --resume to finish it; the backup is " +
+            (report.targetBackup.empty() ? std::string("the one the interrupted run took") : report.targetBackup);
         return finish(report, kExitRuntime, json, reportFile, context);
     }
     fs::remove(staging, ignored);
@@ -668,7 +679,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             }
         }
         if (pending && replace) {
-            pending.reset(); // started again from the start, after the backup
+            pending.reset(); // started again from the start, after the backup; its run is deleted with the rows
         }
         for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist"}) {
             targetHasRows = targetHasRows || rowsIn(*target, table) > 0;
@@ -739,7 +750,15 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
 
     // -- the conversion
-    options.wrapPasswords = report.mode != "check";
+    // A dry run's rows are never loaded, nor are a resume's when its staging file holds them already: neither spends
+    // Argon2id's time on every account.
+    const bool resuming = resume && pending;
+    const fs::path staging = stagingFile(backup, report.fingerprint);
+    if (report.mode == "check") {
+        options.passwordValues = PasswordValues::Counted;
+    } else if (report.mode == "dry-run" || (resuming && mysql && fs::exists(staging))) {
+        options.passwordValues = PasswordValues::Placeholder;
+    }
     Converted rows;
     try {
         rows = Convert(source, options, report);
@@ -835,26 +854,34 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                                 " of them are not in " + acceptFile;
         return finish(report, kExitLoss, json, reportFile, context);
     }
-    // -- the import: a backup first
-    if (backup.empty()) {
-        backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
-    }
-    if (fs::exists(backup)) {
-        return usage("the backup file " + backup + " exists already: give a new one with --backup");
-    }
-    try {
-        const fs::path parent = fs::absolute(backup).parent_path();
-        fs::create_directories(parent);
-        if (mysql) {
-            BackupMysql(*target, backup);
-        } else {
-            tools::CreateOwnerOnlyFile(backup); // VACUUM INTO fills an empty file and keeps its access rules
-            target->exec("VACUUM INTO " + sqlPath(backup));
+    // -- the import: a backup first. A --resume takes none: the interrupted run's backup holds the target as it was
+    // before the import, where one now would hold its half-loaded rows. Its --backup, given again, finds the staging
+    // file.
+    if (resuming) {
+        if (!backup.empty() && fs::is_regular_file(backup)) {
+            report.targetBackup = backup;
         }
-        report.targetBackup = backup;
-    } catch (const std::exception& e) {
-        report.note = std::string("the backup: ") + e.what() + ": nothing written";
-        return finish(report, kExitRuntime, json, reportFile, context);
+    } else {
+        if (backup.empty()) {
+            backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
+        }
+        if (fs::exists(backup)) {
+            return usage("the backup file " + backup + " exists already: give a new one with --backup");
+        }
+        try {
+            const fs::path parent = fs::absolute(backup).parent_path();
+            fs::create_directories(parent);
+            if (mysql) {
+                BackupMysql(*target, backup);
+            } else {
+                tools::CreateOwnerOnlyFile(backup); // VACUUM INTO fills an empty file and keeps its access rules
+                target->exec("VACUUM INTO " + sqlPath(backup));
+            }
+            report.targetBackup = backup;
+        } catch (const std::exception& e) {
+            report.note = std::string("the backup: ") + e.what() + ": nothing written";
+            return finish(report, kExitRuntime, json, reportFile, context);
+        }
     }
     // The boards go to FILE.partial before the target is written, and become FILE once it is.
     const fs::path boardsFile = boardsTo.empty() ? fs::path() : fs::absolute(boardsTo);
@@ -878,15 +905,18 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                   : std::string();
     };
     const auto started = static_cast<long long>(std::time(nullptr));
+    // --replace empties the target even when it holds no rows: an interrupted run's record goes with them, so no later
+    // import finds it waiting
+    const bool emptyFirst = (targetHasRows || replace) && !merge;
     if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, mergeBase, started, backup,
-                         boardsInPlace, report, json, reportFile, context);
+        return loadMysql(*target, rows, pending, emptyFirst, merge, mergeBase, started, staging, boardsInPlace, report,
+                         json, reportFile, context);
     }
     // SQLite: one transaction, all or nothing
     try {
         db::CreateImportTables(*target);
         target->exec("BEGIN");
-        if (targetHasRows && !merge) {
+        if (emptyFirst) {
             for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
                                       "endl_import_passwords", "endl_import_runs"}) {
                 target->exec(std::string("DELETE FROM ") + table);
@@ -1043,7 +1073,7 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
     }
 
     // The conversion, without hashing: the rows the import wrote, and the issues it named for them.
-    options.wrapPasswords = false;
+    options.passwordValues = PasswordValues::Counted;
     Converted rows;
     try {
         rows = Convert(source, options, report);
