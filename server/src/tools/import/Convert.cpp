@@ -6,6 +6,8 @@
 #include <cctype>
 #include <ctime>
 #include <exception>
+#include <limits>
+#include <stdexcept>
 
 namespace verity::import::detail {
 
@@ -134,6 +136,39 @@ std::string ConverterBase::fit(const std::string& s, std::size_t width, const st
     issue("text_truncated", table, key, field,
           std::to_string(s.size()) + " characters; the original's column holds " + std::to_string(width));
     return s.substr(0, width);
+}
+
+long long ConverterBase::intOf(const Table& t, const Row& r, const char* column, long long otherwise)
+{
+    const Value v = get(t, r, column);
+    const std::string s = v ? tools::Trim(*v) : std::string();
+    if (s.empty()) {
+        return otherwise;
+    }
+    long long n = otherwise;
+    bool whole = false;
+    try {
+        std::size_t used = 0;
+        n = std::stoll(s, &used);
+        whole = used == s.size();
+    } catch (const std::out_of_range&) {
+        n = s[0] == '-' ? std::numeric_limits<long long>::min() : std::numeric_limits<long long>::max();
+    } catch (const std::invalid_argument&) {
+        n = otherwise;
+    }
+    if (!whole && notWhole_.emplace(&t, &r, column).second) {
+        std::string table;
+        for (const auto& [name, candidate] : source_.tables) {
+            if (&candidate == &t) {
+                table = name;
+            }
+        }
+        const bool inRows = !t.rows.empty() && &r >= t.rows.data() && &r < t.rows.data() + t.rows.size();
+        const std::string key = inRows ? "row=" + std::to_string(&r - t.rows.data() + 1) : std::string();
+        issue("value_clamped", table, key, column,
+              "the value " + *v + " is not a whole number: read as " + std::to_string(n));
+    }
+    return n;
 }
 
 long long ConverterBase::clamp(long long v, long long low, long long high, const std::string& table,

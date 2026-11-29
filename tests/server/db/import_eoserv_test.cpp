@@ -861,6 +861,43 @@ TEST(ImportEoserv, ADumpsReplaceStatementsAreItsRowsAndAnUpdateIsRefused)
     EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
 }
 
+// A dump is read by its words, never by text inside a name or a string: "values" in a table's name, an escaped quote
+// in a column's comment. An INSERT naming only some columns, or a _binary value (a dump made without --hex-blob), is
+// refused: the rows it would give are not the source's.
+TEST(ImportEoserv, ADumpIsReadByItsWordsAndWhatItCannotReadWholeIsRefused)
+{
+    EoservSource source;
+    const fs::path dump = source.dir() / "dump.sql";
+    const std::string head = "/*!40101 SET NAMES utf8mb4 */;\n"
+                             "CREATE TABLE `oldvalues` (\n  `id` int(11) NOT NULL COMMENT 'it\\'s, the id',\n"
+                             "  `note` varchar(8)\n);\n";
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` VALUES (1,'a'),(2,'b');\n";
+    const imp::Source s = imp::ReadDumpSource(dump.string());
+    ASSERT_NE(s.table("oldvalues"), nullptr);
+    EXPECT_EQ(s.table("oldvalues")->columns, (std::vector<std::string>{"id", "note"}));
+    EXPECT_EQ(s.table("oldvalues")->rows.size(), 2U);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` (`id`) VALUES (1);\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `oldvalues` VALUES (1,_binary 'a');\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+}
+
+// A number column holding text that is no whole number is reported, never read silently
+TEST(ImportEoserv, ANumberThatIsNotWholeIsReported)
+{
+    EoservSource source;
+    source.account("alice");
+    source.exec("UPDATE accounts SET created = '12abc' WHERE username = 'alice'");
+    const Result r = convert(source);
+    const auto clamped = issues(r.report, "value_clamped");
+    ASSERT_EQ(clamped.size(), 1U); // read for the account and for its signup date, reported once
+    EXPECT_EQ(clamped[0].table, "accounts");
+    EXPECT_EQ(clamped[0].key, "row=1");
+    EXPECT_EQ(clamped[0].field, "created");
+    EXPECT_NE(clamped[0].detail.find("12abc is not a whole number: read as 12"), std::string::npos)
+        << clamped[0].detail;
+}
+
 // An accounts table with no rows (a dump made with --no-data) imports nothing: a loss, never a quiet success
 TEST(ImportEoserv, AnEmptyAccountsTableIsALoss)
 {

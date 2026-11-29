@@ -94,8 +94,8 @@ private:
             row.emplace_back("description",
                              text(fit(clientText(get(*t, r, "description"), "guilds", key, "description"), 240,
                                       "guilds", key, "description")));
-            row.emplace_back("money", number(clamp(toInt(get(*t, r, "bank")), 0, 2147483647, "guilds", key, "bank")));
-            row.emplace_back("signup", date(toInt(get(*t, r, "created"))));
+            row.emplace_back("money", number(clamp(intOf(*t, r, "bank"), 0, 2147483647, "guilds", key, "bank")));
+            row.emplace_back("signup", date(intOf(*t, r, "created")));
             // EOSERV src/guild.cpp: "r1,r2,...,r9," (the ranks after the founder's)
             std::vector<std::string> ranks;
             std::istringstream parts(clientText(get(*t, r, "ranks"), "guilds", key, "ranks"));
@@ -140,7 +140,7 @@ private:
             takeName(seen, account, kNameWidth, username);
             ++ident;
             accountIdent_[k] = ident;
-            accountCreated_[ident] = toInt(get(*t, r, "created"));
+            accountCreated_[ident] = intOf(*t, r, "created");
             TargetRow row;
             row.emplace_back("ident", number(ident));
             const std::string stored = fit(account, kNameWidth, "accounts", key, "username");
@@ -156,8 +156,8 @@ private:
                              text(fit(OriginalSanitize(clientText(get(*t, r, "email"), "accounts", key, "email")), 64,
                                       "accounts", key, "email")));
             row.emplace_back("type", text(""));
-            row.emplace_back("signup", date(toInt(get(*t, r, "created"))));
-            row.emplace_back("lastvisit", date(toInt(get(*t, r, "lastused"))));
+            row.emplace_back("signup", date(intOf(*t, r, "created")));
+            row.emplace_back("lastvisit", date(intOf(*t, r, "lastused")));
             row.emplace_back("serial_c",
                              text(fit(OriginalSanitize(clientText(get(*t, r, "computer"), "accounts", key, "computer")),
                                       32, "accounts", key, "computer")));
@@ -182,7 +182,7 @@ private:
                   const Table& t, const Row& r)
     {
         const std::string stored = tools::Trim(toText(get(t, r, "password")));
-        const long long version = t.has("password_version") ? toInt(get(t, r, "password_version"), 1) : 1;
+        const long long version = t.has("password_version") ? intOf(t, r, "password_version", 1) : 1;
         // etheos HashFunc: 1 is SHA-256 (EOSERV's only kind), 2 is bcrypt.
         constexpr long long kSha256 = 1;
         constexpr long long kBcrypt = 2;
@@ -250,16 +250,16 @@ private:
         for (const Row* sourceRow : ordered(*t, {"username", "ip", "hdid", "expires"})) {
             const Row& r = *sourceRow;
             ++count.read;
-            const Value ipValue = get(*t, r, "ip");
+            const long long ip = intOf(*t, r, "ip");
             const Value hdidValue = get(*t, r, "hdid");
             const std::string username = tools::Trim(toText(get(*t, r, "username")));
             const std::string setter = tools::Trim(toText(get(*t, r, "setter")));
-            const long long expires = toInt(get(*t, r, "expires"));
-            const bool hasIp = ipValue && !ipValue->empty() && toInt(ipValue) != 0;
-            const bool hasHdid = hdidValue && !hdidValue->empty() && toInt(hdidValue) != 0;
+            const long long expires = intOf(*t, r, "expires");
+            const bool hasIp = ip != 0;
+            const bool hasHdid = intOf(*t, r, "hdid") != 0;
             std::string key = username.empty() ? std::string() : "username=" + username;
             if (hasIp) {
-                key += std::string(key.empty() ? "" : " ") + "ip=" + dotted(toInt(ipValue));
+                key += std::string(key.empty() ? "" : " ") + "ip=" + dotted(ip);
             }
             if (hasHdid) {
                 key += std::string(key.empty() ? "" : " ") + "hdid=" + tools::Trim(*hdidValue);
@@ -289,7 +289,7 @@ private:
                 row.emplace_back("bandate", date(options_.now));
                 row.emplace_back("permanent", number(1));
                 row.emplace_back("executor", text(fit(OriginalSanitize(setter), 16, "bans", key, "setter")));
-                row.emplace_back("ipaddress", text(dotted(toInt(ipValue))));
+                row.emplace_back("ipaddress", text(dotted(ip)));
                 row.emplace_back("serial_h",
                                  text(hasHdid ? fit(tools::Trim(*hdidValue), 32, "bans", key, "hdid") : ""));
                 row.emplace_back("reason", text(""));
@@ -391,7 +391,7 @@ private:
     {
         const char* table = "characters";
         auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
-        auto intOf = [&](const char* column) { return toInt(get(t, r, column)); };
+        auto intOf = [&](const char* column) { return this->intOf(t, r, column); };
         // guild (1.3, 1.4)
         const std::string tag = tools::Trim(toText(get(t, r, "guild")));
         std::string guildName;

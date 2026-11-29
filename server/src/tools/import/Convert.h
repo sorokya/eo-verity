@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -88,6 +89,10 @@ protected:
     {
         return t.has(column) ? r[t.index(column)] : std::nullopt;
     }
+    // A number column of `t`'s row `r` (one of t.rows): `otherwise` when it is NULL, empty or not there. A value that
+    // is not a whole number ("12abc", or past 64 bits) is read as its leading number (`otherwise` when it has none,
+    // the 64-bit limit past it) and reported as value_clamped, keyed by its row.
+    long long intOf(const Table& t, const Row& r, const char* column, long long otherwise = 0);
     // The rows of `t` in the order of the columns `by` (numbers as numbers, text by its client-text name key), ties in
     // source order. EOSERV's tables have no row id: SQLite gives its rows in creation order but a mysqldump in
     // primary-key order, so reading both in this order makes the same rows import the same (EOSERV_IMPORT.md 1.1).
@@ -117,6 +122,7 @@ protected:
 
 private:
     bool utf8_;
+    std::set<std::tuple<const Table*, const Row*, std::string>> notWhole_; // intOf's values reported already
 };
 
 } // namespace verity::import::detail

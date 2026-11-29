@@ -27,15 +27,48 @@ std::string readFile(const std::string& path)
     }
 }
 
+bool identifierChar(char c)
+{
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '$';
+}
+
+// The first `upper` (a keyword in upper case) in `s` from `from`, matched without case as a whole word: never inside a
+// quoted string, a `quoted` name or a -- comment, and with no name character either side, so "values" in a table's
+// name is not VALUES.
 std::size_t findWord(const std::string& s, const char* upper, std::size_t from = 0)
 {
-    std::string w(upper);
-    for (std::size_t i = from; i + w.size() <= s.size(); ++i) {
+    const std::string w(upper);
+    char quote = 0;
+    for (std::size_t i = from; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote != 0) {
+            if (c == '\\' && quote != '`') {
+                ++i; // an escaped character, never the closing quote
+            } else if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (c == '\'' || c == '"' || c == '`') {
+            quote = c;
+            continue;
+        }
+        if (c == '-' && s.compare(i, 3, "-- ") == 0) {
+            i = std::min(s.find('\n', i), s.size());
+            continue;
+        }
+        if (i + w.size() > s.size()) {
+            break;
+        }
+        if (i > 0 && identifierChar(s[i - 1])) {
+            continue;
+        }
         bool same = true;
         for (std::size_t k = 0; k < w.size() && same; ++k) {
             same = std::toupper(static_cast<unsigned char>(s[i + k])) == w[k];
         }
-        if (same) {
+        const std::size_t end = i + w.size();
+        if (same && (!identifierChar(w.back()) || end >= s.size() || !identifierChar(s[end]))) {
             return i;
         }
     }
@@ -212,9 +245,20 @@ Source ReadDumpSource(const std::string& path)
             if (table.columns.empty()) {
                 table.columns = named;
             }
+            // mysqldump --complete-insert names every column; an INSERT naming fewer would leave the others to the
+            // source server's defaults, which a dump does not hold
+            if (named.size() != table.columns.size()) {
+                throw SourceError(path + ": an INSERT into " + name + " names " + std::to_string(named.size()) +
+                                  " of its " + std::to_string(table.columns.size()) +
+                                  " columns: a dump's INSERT gives every column, as mysqldump writes it");
+            }
             if (named != table.columns) {
                 // An INSERT naming its columns in another order: put each value under the table's column.
                 for (auto& row : rows) {
+                    if (row.size() != named.size()) {
+                        throw SourceError(path + ": an INSERT into " + name + " has " + std::to_string(row.size()) +
+                                          " values for " + std::to_string(named.size()) + " columns");
+                    }
                     Row ordered(table.columns.size());
                     for (std::size_t i = 0; i < named.size() && i < row.size(); ++i) {
                         const auto at = std::find(table.columns.begin(), table.columns.end(), named[i]);
@@ -466,7 +510,7 @@ bool StartsWithWord(const std::string& s, const char* word)
         }
         ++n;
     }
-    return true;
+    return a + n >= s.size() || !identifierChar(s[a + n]); // a whole word: INSERT, never INSERTED
 }
 
 std::string InsertTable(const std::string& s)
@@ -594,6 +638,13 @@ std::vector<Row> InsertRows(const std::string& s)
                 if (v.empty()) {
                     throw SourceError("an empty value in VALUES");
                 }
+                if (v[0] == '_') {
+                    // _binary '...': a dump made without --hex-blob, whose binary bytes went through the connection's
+                    // character set
+                    throw SourceError("a value with a character set introducer (" + v.substr(0, v.find(' ')) +
+                                      "): make the dump with --hex-blob, which writes binary values as 0x literals "
+                                      "(EOSERV_IMPORT.md 8.2)");
+                }
                 row.emplace_back(v);
             }
             skip();
@@ -632,7 +683,9 @@ std::vector<std::string> CreateColumns(const std::string& s)
         const char c = s[i];
         if (quote != 0) {
             part += c;
-            if (c == quote) {
+            if (c == '\\' && quote != '`' && i + 1 < s.size()) {
+                part += s[++i]; // an escaped character (COMMENT 'it\'s'), never the closing quote
+            } else if (c == quote) {
                 quote = 0;
             }
             continue;
