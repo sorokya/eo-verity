@@ -138,7 +138,7 @@ TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for nam
 # operator moving a server starts from either.
 GUIDE = "MIGRATING_FROM_EOSERV.md"
 GUIDE_SINCE_1_3 = (GUIDE,)
-# 1.3.0: the Compose stack that runs a release's Linux programs (docs/server/DOCKER.md, "From a release"), copied
+# 1.3.0: the Compose stack that runs a release's Linux programs (docs/server/DOCKER.md, lane A's), copied
 # unchanged from server/docker/ into the Linux tarball, as {path in the package: file in server/docker/}. The one
 # list to change. compose.release.yml builds with the package folder as its context, so the folder's .dockerignore
 # keeps docker/secrets/ out of the build.
