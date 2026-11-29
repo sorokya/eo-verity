@@ -9,6 +9,7 @@
 #include "tools/import/Eoserv.h"
 #include "tools/import/Load.h"
 #include "tools/import/Report.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include "eoserv_source.h"
 
@@ -22,6 +23,7 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,6 +100,14 @@ protected:
     fs::path staging_;
     fs::path target_;
 };
+
+// The staging file, and the dry run's and verify-import's scratch databases made the same way, hold accounts and
+// their password values: owner-only before the first row.
+TEST_F(Load, TheStagingFileIsOwnerOnly)
+{
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(staging_.string()));
+    EXPECT_THROW(imp::StageConverted(staging_.string(), kVeritySqliteSchema, rows_), std::runtime_error);
+}
 
 TEST_F(Load, LoadsEveryStagedRowAndMarksTheRunDone)
 {
@@ -341,6 +351,8 @@ TEST_F(ImportMariaDb, ImportsAsTheLeastPrivilegeUserAndASecondRunChangesNothing)
     EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_import_passwords")->rows[0][0].value_or(""), "2");
     EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "done");
     EXPECT_TRUE(fs::exists(source_.dir() / "backup-0.sql")); // the backup came before the first write
+    // the target's accounts and their password values: owner-only (0600; on Windows an owner-only DACL)
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile((source_.dir() / "backup-0.sql").string()));
     // the staging file is gone once the load is done
     for (const auto& entry : fs::directory_iterator(source_.dir())) {
         EXPECT_EQ(entry.path().string().find(".staging.sqlite"), std::string::npos) << entry.path();

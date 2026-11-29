@@ -845,6 +845,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         if (mysql) {
             BackupMysql(*target, backup);
         } else {
+            tools::CreateOwnerOnlyFile(backup); // VACUUM INTO fills an empty file and keeps its access rules
             target->exec("VACUUM INTO " + sqlPath(backup));
         }
         report.targetBackup = backup;

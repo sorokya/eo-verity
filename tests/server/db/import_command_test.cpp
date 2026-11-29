@@ -243,6 +243,8 @@ TEST(ImportCommand, AnImportBacksUpFirstThenWritesAndASecondRunChangesNothing)
     const Outcome first = op.import({"--report-file", reportFile.string()});
     ASSERT_EQ(first.code, imp::kExitDone) << first.all();
     EXPECT_TRUE(fs::exists(op.dir() / "backup-0.sqlite"));
+    // the target's accounts and password values: owner-only from the start (0600; on Windows an owner-only DACL)
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile((op.dir() / "backup-0.sqlite").string()));
     {
         auto backup = verity::db::MakeSqliteConnection((op.dir() / "backup-0.sqlite").string());
         backup->open();

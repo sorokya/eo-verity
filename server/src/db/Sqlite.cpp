@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <string_view>
 
 namespace verity::db {
@@ -425,6 +426,9 @@ private:
     sqlite3* db_ = nullptr;
 };
 
+// The schema into a database just opened, with the MySQL functions it may call; closes it.
+void applySchema(sqlite3* db, const std::string& schemaSql);
+
 } // namespace
 
 std::unique_ptr<Connection> MakeSqliteConnection(const std::string& path)
@@ -449,6 +453,28 @@ void CreateSqliteDatabase(const std::string& path, const std::string& schemaSql)
         sqlite3_close(db);
         throw Error("cannot create " + path);
     }
+    applySchema(db, schemaSql);
+}
+
+void FillNewSqliteDatabase(const std::string& path, const std::string& schemaSql)
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size != 0) {
+        throw Error(ec ? "cannot read " + path : path + " is not an empty file");
+    }
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_EXRESCODE, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        throw Error("cannot open " + path);
+    }
+    applySchema(db, schemaSql);
+}
+
+namespace {
+
+void applySchema(sqlite3* db, const std::string& schemaSql)
+{
     registerMysqlFunctions(db);
     char* message = nullptr;
     const int rc = sqlite3_exec(db, schemaSql.c_str(), nullptr, nullptr, &message);
@@ -459,5 +485,7 @@ void CreateSqliteDatabase(const std::string& path, const std::string& schemaSql)
         throw Error("schema: " + text);
     }
 }
+
+} // namespace
 
 } // namespace verity::db

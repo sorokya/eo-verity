@@ -527,6 +527,35 @@ TEST_F(SetupMariaDb, TheUserItMakesReadsAndWritesButCannotCreateOrDrop)
               "latin1");
 }
 
+// The generated password's file comes after the user: a user the server refuses leaves no secret behind. Here the
+// admin may make the database and its tables but not users, so CREATE USER is refused after every step before it.
+TEST_F(SetupMariaDb, AUserTheServerRefusesLeavesNoPasswordFile)
+{
+    const std::string limited = "verity_a" + database_.substr(std::string("verity_setup_").size());
+    {
+        auto c = verity::db::MakeMysqlConnection(admin_);
+        c->open();
+        c->exec("CREATE USER '" + limited + "'@'%' IDENTIFIED BY 'limited-pw'");
+        c->exec("GRANT ALL PRIVILEGES ON `" + database_ + "`.* TO '" + limited + "'@'%'");
+        c->exec("GRANT SELECT ON mysql.* TO '" + limited + "'@'%'");
+    }
+    const verity::db::Config kept = admin_;
+    admin_.user = limited;
+    environment_["VERITY_SETUP_ADMIN_PASSWORD"] = "limited-pw";
+    environment_.erase("VERITY_DB_PASSWORD");
+    const fs::path file = fs::temp_directory_path() / ("verity-setup-secret-" + database_ + ".txt");
+    fs::remove(file);
+    std::string said;
+    EXPECT_EQ(setup({"--new-password-file", file.string()}, &said), imp::kExitRuntime) << said;
+    EXPECT_NE(said.find("CREATE USER"), std::string::npos) << said;
+    EXPECT_FALSE(fs::exists(file)) << said;
+    fs::remove(file);
+    admin_ = kept;
+    auto c = verity::db::MakeMysqlConnection(admin_);
+    c->open();
+    c->exec("DROP USER IF EXISTS '" + limited + "'@'%'");
+}
+
 TEST_F(SetupMariaDb, RunningItTwiceChangesNothing)
 {
     ASSERT_EQ(setup(), imp::kExitDone);

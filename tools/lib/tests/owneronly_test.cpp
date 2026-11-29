@@ -35,4 +35,18 @@ TEST(OwnerOnlyFile, OnlyAFileItWroteIsOwnerOnly)
     EXPECT_FALSE(verity::tools::IsOwnerOnlyFile((dir.path() / "missing").string()));
 }
 
+// An empty owner-only file for a program to fill (SQLite, VACUUM INTO, a stream): what it writes keeps the rules.
+TEST(OwnerOnlyFile, AnEmptyOneKeepsItsRulesAsItIsFilled)
+{
+    const verity::tools::test::Folder dir;
+    const fs::path file = dir.path() / "backup.sql";
+    verity::tools::CreateOwnerOnlyFile(file.string());
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(file.string()));
+    EXPECT_EQ(fs::file_size(file), 0U);
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "INSERT ...\n";
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(file.string()));
+    EXPECT_THROW(verity::tools::CreateOwnerOnlyFile(file.string()), std::runtime_error);
+    EXPECT_GT(fs::file_size(file), 0U); // a file that is there is left as it is
+}
+
 } // namespace

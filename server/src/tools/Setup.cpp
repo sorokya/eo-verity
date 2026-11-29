@@ -397,10 +397,19 @@ int setupMysql(const MysqlOptions& o, const import::Context& context)
             std::string password = userPassword.value_or("");
             if (!userPassword) {
                 password = newPassword();
-                writeNewSecret(o.newPasswordFile, password);
+            }
+            // The user first, then its password's file: a user the server refuses leaves no secret behind, and a
+            // file that cannot be written leaves no user whose password nobody has.
+            server->exec("CREATE USER " + account + " IDENTIFIED BY " + literal(password));
+            if (!userPassword) {
+                try {
+                    writeNewSecret(o.newPasswordFile, password);
+                } catch (const std::exception&) {
+                    server->exec("DROP USER IF EXISTS " + account);
+                    throw;
+                }
                 created = " (its password is in " + o.newPasswordFile + ")";
             }
-            server->exec("CREATE USER " + account + " IDENTIFIED BY " + literal(password));
         } else if (userPassword) {
             // the password the server will be given is tried, so a mismatch is found here, not at the server's start
             db::Config asUser = o.server;
