@@ -4,8 +4,6 @@
 #include "verity/tools/Text.h"
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include <system_error>
 
 namespace verity::tools::world {
@@ -51,9 +49,6 @@ std::vector<std::string> NamesIn(const std::filesystem::path& folder)
 std::string ReadBytes(const std::filesystem::path& path)
 {
     std::error_code error;
-    if (std::filesystem::is_directory(path, error)) {
-        fail(path, "cannot be read (a folder)", {});
-    }
     if (!std::filesystem::exists(path, error)) {
         fail(path, "cannot be read (no such file)", error);
     }
@@ -66,17 +61,13 @@ std::string ReadBytes(const std::filesystem::path& path)
 
 void WriteBytes(const std::filesystem::path& path, std::string_view bytes)
 {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) {
+    try {
+        WriteFile(path, bytes);
+    } catch (const std::runtime_error&) {
         std::error_code error;
         const std::filesystem::path folder = path.parent_path().empty() ? "." : path.parent_path();
         const bool there = std::filesystem::is_directory(folder, error);
         fail(path, there ? "cannot be written" : "cannot be written (no such folder)", error);
-    }
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (!out) {
-        fail(path, "cannot be written", {});
     }
 }
 

@@ -3,6 +3,7 @@
 #include "tools/world/Eoserv.h"
 #include "tools/world/Files.h"
 #include "tools/world/Pubs.h"
+#include "tools/world/Quests.h"
 #include "tools/world/Report.h"
 #include "tools/world/ServerPubs.h"
 
@@ -19,9 +20,6 @@ namespace verity::tools::world {
 namespace fs = std::filesystem;
 
 namespace {
-
-// The first line of every quest the import writes; verify checks those, the base's own quests are the operator's.
-constexpr std::string_view kTranslatedHeader = "translated by verity-worldtool import";
 
 bool isFile(const fs::path& path)
 {
@@ -200,8 +198,10 @@ std::vector<std::string> VerifyFolder(const fs::path& folder)
             continue;
         }
         const std::string data = ReadBytes(quests / PathFromUtf8(name));
-        if (data.substr(0, data.find('\n')).find(kTranslatedHeader) != std::string::npos) {
-            throw std::logic_error("quests/" + name + ": checking a translated quest is not part of this build yet");
+        if (IsTranslatedQuest(data)) { // the import's own; the base's quests are the operator's
+            for (const std::string& problem : OriginalQuestProblems(data)) {
+                problems.push_back("quests/" + name + ": " + ShownText(problem));
+            }
         }
     }
     const fs::path overlay = folder / kOverlay;

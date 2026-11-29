@@ -1,6 +1,7 @@
 #include "tools/world/Eoserv.h"
 
 #include "tools/world/Files.h"
+#include "tools/world/Quests.h"
 
 #include "verity/tools/Config.h"
 #include "verity/tools/Fingerprint.h"
@@ -65,8 +66,7 @@ const std::set<std::string> kDatabaseKeys{"DBType",         "DBHost",          "
 
 constexpr std::int64_t kMaxBuyAtOnce = 100; // the original bans a player who buys more [code: Packets.cpp AC_BUY]
 constexpr std::int64_t kIntMax = 2147483647;
-constexpr double kDropTotal = 64000.0;          // the original rolls once in 64,000 [code: Npcvalues.cpp GetDrop]
-constexpr std::int64_t kDefaultMaxQuests = 250; // server.ini maxquests [code: Settings.cpp]
+constexpr double kDropTotal = 64000.0; // the original rolls once in 64,000 [code: Npcvalues.cpp GetDrop]
 // The files the import writes that hold the source's settings, which only their owner may open.
 const char* const kPrivate = "import/server.ini.proposed";
 // The server.ini keys the converted world needs, written whatever --write-config says: the map and quest counts.
@@ -148,6 +148,13 @@ std::int64_t towardZero(double value)
 std::int64_t nearest(double value)
 {
     return towardZero(std::nearbyint(value));
+}
+
+// The nearest whole number, a half up (to the larger one).
+std::int64_t nearestHalfUp(double value)
+{
+    const double whole = std::floor(value);
+    return towardZero(value - whole >= 0.5 ? whole + 1 : whole);
 }
 
 // The trimming EOSERV gives a news line ([E] handlers/Welcome.cpp, util::trim).
@@ -1225,7 +1232,12 @@ void EoservImport::convertSpeech()
             continue;
         }
         const double chance = TdParse(config->Get(key + ".chance", "0"));
-        const std::int64_t rate = clamp(nearest(chance * 100), 1, "speech chance", file, key + ".chance", 0, 100);
+        // etheos speaks with probability `chance` itself: it never rounds it. The original's rate r speaks with
+        // probability exactly r% (random(100) is 0 to 99, and it speaks when rate > roll), and its file holds whole
+        // percent. So the closest odds are the nearest whole percent. An exact half is equally far from both
+        // neighbours; etheos speaks on a roll equal to its chance (rand <= chance), so the tie goes to the larger
+        // rate, where that roll still speaks.
+        const std::int64_t rate = clamp(nearestHalfUp(chance * 100), 1, "speech chance", file, key + ".chance", 0, 100);
         const std::size_t maxPhrases = static_cast<std::size_t>(FieldMax(1));
         if (phrases.size() > maxPhrases) {
             report_.Add("value_clamped",
@@ -1279,18 +1291,66 @@ void EoservImport::convertQuests()
         report_.Quest("untranslatable");
         report_.Add("quest_not_carried", why + "; copied to quests-source/", {{"file", rel(path)}});
     }
+    std::set<std::int64_t> vendors;
+    for (const auto& [npc, vendor] : vendorIds_) {
+        const auto type = npcTypes_.find(npc);
+        if (type != npcTypes_.end() && type->second == kNpcQuest && vendor >= 1) {
+            vendors.insert(vendor);
+        }
+    }
     for (const auto& [id, name] : loaded) {
         const fs::path path = folder / PathFromUtf8(name);
         use(path);
         report_.Count("quests", 1);
-        if (options_.quests != "skip") {
-            throw std::logic_error("quest translation is not part of this build yet: run with --quests skip");
+        if (options_.quests == "skip") {
+            copies_.emplace_back(path, "quests-source/" + name);
+            report_.Count("quests", 0, 0, 1);
+            report_.Quest("skipped");
+            report_.Add("quest_not_carried", "not translated (--quests skip); copied to quests-source/",
+                        {{"file", rel(path)}, {"key", number(id)}});
+            continue;
         }
-        copies_.emplace_back(path, "quests-source/" + name);
-        report_.Count("quests", 0, 0, 1);
-        report_.Quest("skipped");
-        report_.Add("quest_not_carried", "not translated (--quests skip); copied to quests-source/",
-                    {{"file", rel(path)}, {"key", number(id)}});
+        const TranslatedQuest result = TranslateQuest(ReadBytes(path), id, options_.kind, vendors, mapCount_);
+        report_.Quest(result.cls);
+        if (result.cls == "untranslatable") {
+            copies_.emplace_back(path, "quests-source/" + name);
+            report_.Count("quests", 0, 0, 1);
+            report_.Add("quest_not_carried", ShownText(result.reason) + "; copied to quests-source/",
+                        {{"file", rel(path)}, {"key", number(id)}});
+            continue;
+        }
+        char written[32];
+        std::snprintf(written, sizeof written, "quests/%05lld.txt", static_cast<long long>(id));
+        files_[written] = result.text;
+        JsonValue entry = JsonValue::Object();
+        entry.set("id", JsonValue::Integer(id));
+        entry.set("version", JsonValue::Integer(result.version));
+        JsonValue& states = entry.set("states", JsonValue::Object());
+        for (const auto& [state, index] : result.states) {
+            states.set(ShownText(state), JsonValue::Integer(index));
+        }
+        JsonValue& counters = entry.set("counters", JsonValue::Object());
+        for (const auto& [state, slot] : result.counters) {
+            counters.set(ShownText(state), JsonValue::Integer(slot));
+        }
+        JsonValue& sourceStates = entry.set("source_states", JsonValue::Array());
+        for (const std::string& state : result.sourceStates) {
+            sourceStates.push(JsonValue::String(ShownText(state)));
+        }
+        questMap_.set(number(id), std::move(entry));
+        report_.Count("quests", 0, 1);
+        if (result.cls == "approximate") {
+            copies_.emplace_back(path, "quests-source/" + name);
+            std::string differences;
+            for (std::size_t i = 0; i < result.differences.size(); ++i) {
+                differences += (i == 0 ? "" : "; ") + result.differences[i];
+            }
+            report_.Add("quest_approximate",
+                        "translated with " + number(static_cast<std::int64_t>(result.differences.size())) +
+                            " difference(s) from " + serverName() + ": " + ShownText(differences) +
+                            "; the source is in quests-source/",
+                        {{"file", rel(path)}, {"key", number(id)}});
+        }
     }
     if (questMap_.members.empty()) {
         return;
