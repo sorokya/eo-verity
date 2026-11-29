@@ -27,6 +27,10 @@ TEST(Text, ReadFileGivesTheBytes)
     const auto file = f.write("a.bin", std::string("x\r\n\0y", 5));
     EXPECT_EQ(ReadFile(file.string()), std::string("x\r\n\0y", 5));
     EXPECT_THROW(ReadFile((f.path() / "missing").string()), std::runtime_error);
+    EXPECT_THROW(ReadFile(f.path()), std::runtime_error); // a folder is not a file
+    const auto written = f.path() / "w.bin";
+    WriteFile(written, std::string("a\r\n\0b", 5));
+    EXPECT_EQ(ReadFile(written), std::string("a\r\n\0b", 5));
 }
 
 // A name that came as UTF-8 (a JSON or TOML value) is read by its path, which holds it whatever the narrow encoding

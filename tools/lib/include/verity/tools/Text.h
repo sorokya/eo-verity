@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace verity::tools {
 
@@ -11,6 +12,10 @@ namespace verity::tools {
 // std::string is a path in the native narrow encoding, as main's argv gives it (on Windows the ANSI code page); give a
 // std::filesystem::path made from UTF-8 (path(std::u8string)) for a name that came as UTF-8.
 std::string ReadFile(const std::filesystem::path& path);
+
+// Replaces the file at `path` with `bytes`, as they are (no line-break translation); throws
+// std::runtime_error("cannot write PATH") when it cannot be written.
+void WriteFile(const std::filesystem::path& path, std::string_view bytes);
 
 // ASCII letters lowered; every other byte as it is.
 std::string Lower(std::string s);

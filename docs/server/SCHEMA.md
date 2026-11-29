@@ -3,7 +3,7 @@
 ## Source and reconciliation
 
 The tables come from the author's install script `db_install.sql`: a 2022 script, 7 tables, MyISAM, latin1. It is
-parsed by `server/tools/gen_sqlite_schema.py`, never run. The generated schema is `server/sql/schema.sqlite.sql`.
+parsed by `verity-gen-schema` (tools/schema), never run. The generated schema is `server/sql/schema.sqlite.sql`.
 
 Every column was checked against the original units: the columns they read
 (`Db_GetString`/`Db_GetInt`/`FieldByName`), the INSERT column lists and the `SET col = ...` assignments.
