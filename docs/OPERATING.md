@@ -316,7 +316,8 @@ its server). From 1.3.0 it also holds the world tool, `verity_worldtool.py` with
 moves an EOSERV, etheos or REOSERV world into a new 0.0.28 GameServer folder, its quests translated into the
 original's language where its engine can run them (the rest copied to `quests-source/`, each reason in the report),
 and checks a server folder as the original reads it (`python3 verity_worldtool.py verify --server DIR`);
-docs/server/EOSERV_IMPORT.md is its design.
+docs/server/EOSERV_IMPORT.md is its design. [docs/MIGRATING_FROM_EOSERV.md](MIGRATING_FROM_EOSERV.md) walks
+through a whole move from EOSERV, etheos or REOSERV, step by step.
 `--source reoserv` needs Python 3.11 or later, for REOSERV's Config.toml (tomllib); the rest runs on 3.10.
 Its fonts are the client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
 MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through the same GDI path, Liberation set

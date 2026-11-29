@@ -1,0 +1,380 @@
+# Moving a server from EOSERV, etheos or REOSERV
+
+This guide moves a running EOSERV, etheos or REOSERV server to EO Verity, step by step. When it is done:
+
+- the server runs on EO Verity;
+- players log in with their old account names and passwords;
+- their characters keep their items, gold, levels and positions;
+- the world comes along: maps, items, NPCs, spells, classes, shops, skill masters, drops, homes and news;
+- quests come along where the original's quest engine can run them.
+
+What does not come along is listed by name in the reports the two tools write, and nothing is lost silently. The
+full list of what has no place in the original, and why, is in [docs/server/EOSERV_IMPORT.md](server/EOSERV_IMPORT.md),
+section 13. That document is also the reference for every mapping and every issue code.
+
+It is written for a server operator, and for an AI agent following AGENTS.md (see
+[If you are an agent](#if-you-are-an-agent)).
+
+> **Database steps: placeholders.** The database steps (5 to 8) use `verity-dbtool setup` and
+> `verity-dbtool import-eoserv`, which are being finished for 1.3.0. Their flags, messages and exit codes here are
+> the design's (EOSERV_IMPORT.md, sections 8.2, 8.6 and 9.1). They are checked against the finished commands before
+> 1.3.0 ships. The world steps (3 and 4) and the site step (10) describe the world tool as it is.
+
+## Before you start
+
+You need:
+
+| what | where it comes from |
+|---|---|
+| the EO Verity server package (`verity-server`, `verity-dbtool`, the example configs) | the release |
+| the EO Verity tools package (`verity_worldtool.py`, `worldimport/`, `assets.py`) | the release |
+| the EO Verity web package (the site's page) | the release |
+| your own 0.0.28 GameServer folder (its `config/server.ini`, `pub/`, `maps/`, `quests/`) | your own copy; EO Verity never ships game data |
+| your own 0.0.28 client folder, for the site's assets | your own copy |
+| Python 3.10 or later (3.11 or later for REOSERV) | python.org or your system's packages |
+| the source server's folder and its database | your server |
+
+In the commands below:
+
+| name | meaning |
+|---|---|
+| `SOURCE_DIR` | the source server's folder (read only, never changed) |
+| `BASE_DIR` | your 0.0.28 GameServer folder (read only, never changed) |
+| `NEW_DIR` | the new server's folder. It must not exist yet: the world tool makes it |
+| `WORK_DIR` | a folder of your own for backups and reports. Keep it outside `NEW_DIR` |
+| `TOOLS` | the unpacked tools package (in a source checkout: `client/tools`) |
+| `SERVER` | the unpacked server package (in a source checkout: the build folder's `server/`) |
+| `CLIENT_DIR` | your 0.0.28 client folder |
+| `ASSETS_DIR` | the site's `assets/` folder, beside the web package's page |
+
+Where the three sources differ:
+
+| | EOSERV | etheos | REOSERV |
+|---|---|---|---|
+| `--source` | `eoserv` | `etheos` | `reoserv` |
+| `SOURCE_DIR` holds | `config.ini` and the files it names | `config.ini`, the files it names and `speech.ini` | `config/Config.toml` and `data/` |
+| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, or MySQL/MariaDB (SQL Server is not read in 1.3.0) | MySQL/MariaDB |
+| password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
+| Python | 3.10 | 3.10 | 3.11 |
+
+Every command prints a summary and ends with `exit N`. The exit codes:
+
+| code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
+|---|---|---|
+| 0 | done; or a `--check` or `--dry-run` found no error and no loss | the same |
+| 1 | something failed while running, or `verify` found a problem. `NEW_DIR` is put back as it was | something failed while running; nothing was written, or the message names the backup |
+| 2 | a wrong argument: read the message and fix the command | the same, or a wrong setting |
+| 3 | losses found and `--accept-loss` not given. Read the report (below) | the same |
+| 4 | `--to` is not empty | the target database is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
+| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads | the source database is not recognised, or its schema version is not supported |
+| 6 | | a MariaDB load was interrupted: run the same command again with `--resume` |
+
+## Step 1. Stop the source server
+
+Stop it the way you always do, and keep it stopped until the end of step 8. If players keep playing during the
+move, whatever they do after the database step is lost.
+
+Tell your players first: the server is down for the move.
+
+## Step 2. Back up the source
+
+Neither tool ever writes to the source, but keep a copy anyway: it is your way back.
+
+- Copy `SOURCE_DIR` to `WORK_DIR/source-backup/`. For a SQLite database this copy includes the database file.
+- MySQL or MariaDB: dump the database, for example
+  `mysqldump --single-transaction SOURCEDB > WORK_DIR/source.sql`. The database import can read this dump directly
+  (`--from dump:WORK_DIR/source.sql`), so the source server is not touched again.
+
+**Going back.** Until players play on the new server, start the source server again and nothing has changed for
+it.
+
+## Step 3. Check the world
+
+```
+python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+    --check --report json --report-file WORK_DIR/world-check.json
+```
+
+(Use `--source etheos` or `--source reoserv` for those servers, here and in every later step.)
+
+`--check` reads and converts everything in memory, and writes nothing but the report. Read it:
+[Reading a report](#reading-a-report).
+
+| exit | what to do |
+|---|---|
+| 0 | go on |
+| 2 | fix the command. A common one: `--base` must be a 0.0.28 GameServer folder, with `config/server.ini` and `pub/` |
+| 3 | read the losses in the report. If you can live with them, go on; step 4 passes `--accept-loss` |
+| 4 | `NEW_DIR` exists and is not empty. Choose a new path. The tool never writes into an existing folder |
+| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder |
+
+## Step 4. Convert the world
+
+First the same run with `--dry-run`: it writes the whole world to a temporary folder, checks it, and deletes it.
+
+```
+python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+    --dry-run --report json --report-file WORK_DIR/world-dry-run.json
+```
+
+Then the real run. Add `--accept-loss` only if the report listed losses, and only after you have read them:
+
+```
+python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+    --write-config --accept-loss --report json --report-file WORK_DIR/world.json
+```
+
+The exit codes are those of step 3. Exit 1 means the written world failed its own check: the lines starting
+`verify:` say why, and `NEW_DIR` has been removed again.
+
+`NEW_DIR` now holds:
+
+| path | what it is |
+|---|---|
+| everything from `BASE_DIR` | your 0.0.28 GameServer folder, copied |
+| `pub/`, `maps/`, `config/news.ini` | the source's world, in the original's layout |
+| `quests/` | each source quest the original's engine can run, translated into its language |
+| `quests-source/` | the source quests that were not translated, and the approximate ones, as they were |
+| `import/world-map.json` | homes, quests and pub counts for the database import (step 7) |
+| `import/server.ini.proposed` | the `server.ini` keys the source's settings give: server name, welcome line, start and jail maps, `maxmaps`, `maxquests` |
+| `client-overlay/` | the world's client pubs and maps again, for the site (step 10) |
+
+`--write-config` writes the proposed keys into `NEW_DIR/config/server.ini`. Without it, copy the ones you want
+from `import/server.ini.proposed` by hand.
+
+`--quests skip` keeps your 0.0.28 folder's own quests instead, and copies every source quest to `quests-source/`.
+
+## Step 5. Settings and the database
+
+> Placeholder: `verity-dbtool setup` (EOSERV_IMPORT.md, section 9.1).
+
+From inside `NEW_DIR`:
+
+1. Make the folders the server needs: `data/` and `logs/`.
+2. If `NEW_DIR/config/verity.ini` does not exist, copy the server package's example config there
+   (`verity.example.ini`). It sets `[security] password_hash = argon2id`, which the import needs.
+3. Make the database.
+
+   SQLite:
+
+   ```
+   SERVER/verity-dbtool setup --sqlite data/endless_db.sqlite
+   ```
+
+   MariaDB (not MySQL 8: it lacks the functions the original's login uses). The admin password comes from
+   `VERITY_SETUP_ADMIN_PASSWORD` (or `VERITY_SETUP_ADMIN_PASSWORD_FILE`), never from the command line. The new
+   user's password comes from `VERITY_DB_PASSWORD` (or `VERITY_DB_PASSWORD_FILE`); without one, `setup` makes one
+   and writes it to a new file that only you can read.
+
+   ```
+   SERVER/verity-dbtool setup --mysql --host DBHOST --port 3306 --database endless_db --user verity \
+       --admin-user root --write-config config/verity.ini
+   ```
+
+   `--write-config` adds the `[database]` lines (never the password) and `password_hash = argon2id` to the settings
+   file, and only the keys it lacks. Running `setup` twice changes nothing.
+
+| exit | what to do |
+|---|---|
+| 0 | go on |
+| 2 | fix the command or the setting it names |
+| 4 | the database server is MySQL 8 or later: use MariaDB |
+
+## Step 6. Check the database import
+
+> Placeholder: `verity-dbtool import-eoserv` (EOSERV_IMPORT.md, sections 8.2 and 8.6).
+
+From inside `NEW_DIR`. `--from` names the source database:
+
+| source database | `--from` |
+|---|---|
+| SQLite | `sqlite:SOURCE_DIR/database.sdb` (it is opened read only) |
+| a dump from step 2 | `dump:WORK_DIR/source.sql` (read as text, never run) |
+| MySQL or MariaDB | `mysql://USER@HOST:3306/DBNAME`, with the password in `VERITY_IMPORT_PASSWORD` (or `VERITY_IMPORT_PASSWORD_FILE`). A user that can only SELECT is enough |
+
+The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
+
+```
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --world-map import/world-map.json --check
+```
+
+`--check` looks at both sides and writes nothing: the source's schema and row counts, and whether the target is
+ready. Then the dry run, which converts every row into a temporary file, lists every issue, and deletes the file:
+
+```
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --world-map import/world-map.json --dry-run \
+    --report json --report-file WORK_DIR/db-dry-run.json
+```
+
+Read the report ([Reading a report](#reading-a-report)).
+
+| exit | what to do |
+|---|---|
+| 0 | go on |
+| 1 | read the message: a file or the database could not be opened |
+| 2 | fix the command; or the salt was not found: pass `--salt-file FILE`, a file holding the source's `PasswordSalt` |
+| 3 | read the losses. If you can live with them, step 7 passes `--accept-loss` |
+| 4 | the target is not ready. It has rows: use a new database, or `--replace` (which backs it up, then empties it). `password_hash` is `legacy` or the column is missing: see step 5. MySQL 8: use MariaDB |
+| 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads |
+
+Without `--world-map`, every character's home becomes the default inn and all quest progress is dropped; the
+report says so.
+
+## Step 7. Import the database
+
+The same command without `--dry-run`. Add `--accept-loss` only if the dry run listed losses you have read:
+
+```
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --world-map import/world-map.json --accept-loss \
+    --report json --report-file WORK_DIR/db.json
+```
+
+Before it writes anything, it backs up the target to `backups/import-<time>.sqlite` (or `.sql`), or to the file
+`--backup` names. The exit codes are those of step 6, plus:
+
+| exit | what to do |
+|---|---|
+| 0 | done. Running the same import again finds it already done and exits 0 |
+| 1 | the message names the backup; nothing else changed on SQLite, which imports in one transaction |
+| 6 | MariaDB only: a load was interrupted. Run the same command again with `--resume` |
+
+## Step 8. Ban on purpose what the import could not carry
+
+Two kinds of entry in the database report need your decision. The import never bans anyone by itself.
+
+**Hardware-id bans (`ban_hdid_not_carried`, EOSERV and etheos).** A source ban on a hardware id alone, with no
+address and no account, has no counterpart: the original's ban list needs an address, and the import does not guess
+one. Each such entry in the report names the hardware id, who set the ban, and the imported accounts whose last
+hardware id is that one.
+
+For each account listed that you want banned, ban the account itself. With the server stopped:
+
+SQLite (with the `sqlite3` program):
+
+```
+sqlite3 data/endless_db.sqlite "UPDATE endl_accounts SET banned = 1 WHERE account = 'ACCOUNTNAME';"
+```
+
+MariaDB (with the `mariadb` program, as the server's user):
+
+```
+mariadb -u verity -p endless_db -e "UPDATE endl_accounts SET banned = 1 WHERE account = 'ACCOUNTNAME';"
+```
+
+This is the same ban the original's own permanent account ban writes. A banned account is refused at login. A
+hardware id can be shared, or changed, so look at each account before you ban it. Use the account name exactly as
+the report gives it, one account per command.
+
+**Timed bans (`ban_timed_not_carried`).** A ban that was still running with an end date is not carried, because the
+original's bans have no end date: carrying it would make it last forever. The report lists each one. Ban again by
+hand, as above, any you want to keep.
+
+**Accounts that need a new password (`password_reset_required`).** A few accounts cannot keep their password (for
+example, the source stored none the import can check). Set a new one with `verity-dbtool set-password` and tell
+the player.
+
+## Step 9. Start the server and log in
+
+From inside `NEW_DIR`:
+
+```
+SERVER/verity-server
+```
+
+It prints its settings and its pub check. A mixed 0.0.28 and 0.3 server checks the pub files' parts at start-up and
+names any file that is wrong instead of starting. See [docs/OPERATING.md](OPERATING.md), "Run", for the rest.
+
+Then check, with a 0.0.28 client or the site:
+
+1. Log in with an account from the source, using its old password.
+2. Pick a character: its items, gold, level and position are as they were.
+3. Talk to a quest NPC whose quest the report counts as `exact`, and play it a little.
+4. Type `status` at the server's console.
+
+If the login fails with "wrong password", check that `config/verity.ini` has `password_hash = argon2id`, and that
+the account is not in the report as `password_reset_required`.
+
+## Step 10. Put the world on the site
+
+The site must carry the new world's pubs and maps. Without them, every new browser downloads them from the game
+server. Build the site's assets with the world laid over your client's data, then check that the site matches the
+server byte for byte:
+
+```
+python3 -I TOOLS/assets.py --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay \
+    --site-server eo.example.org:443
+python3 -I TOOLS/verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
+```
+
+`verify` ends with exit 0 when the site matches. Exit 1 lists each pub part or map that differs: build the assets
+again from the same `NEW_DIR`. Run both again whenever the server's pubs or maps change.
+[docs/OPERATING.md](OPERATING.md), "Run a private server for players", covers the site's host, port and TLS.
+
+## Step 11. Tell your players
+
+Pass this on as it is:
+
+> Your account and characters have moved to the new server. Log in with your old password. From now on, passwords
+> are not case-sensitive, and these characters in a password are ignored: `' % [ * ] ( , ) & { # } " : ; = / \`
+
+Why: the original server checks passwords this way, and EO Verity keeps it. The old password is checked once, as the
+old server stored it, and then stored again under the original's rule.
+
+Also tell them, from the reports:
+
+- **Quests left out.** Each quest the world report lists as `quest_not_carried` is not on the new server, and
+  progress in it is gone (`quest_progress_dropped` in the database report). Their files are in
+  `NEW_DIR/quests-source/` if you want to rewrite them by hand in the original's quest language.
+- **Anything else the reports list that a player would notice**, such as a title cut short (`text_truncated`), or
+  bank items that did not fit (`blob_overflow`). Each entry names the character.
+
+## Reading a report
+
+`--report json` prints the report on standard output and the summary on standard error. `--report-file FILE` also
+writes it to `FILE`, readable only by you: it names accounts and characters. It never holds a password, a hash, a
+salt or an e-mail address. Keep report files outside `NEW_DIR`: the world tool refuses a `--to` folder that has
+anything in it.
+
+The summary counts the issues by severity:
+
+| severity | meaning |
+|---|---|
+| `error` | the run stops. Fix what it names |
+| `loss` | something the original has no place for. The run stops with exit 3 unless you pass `--accept-loss` |
+| `warning` | carried, but look at it (for example `name_too_long_for_client`, `over_slot_limit`, `password_reset_required`) |
+| `info` | for the record (for example `defaulted`, `quest_approximate`, `vendor_id_assigned`, `ban_expired_skipped`) |
+
+Each issue in the JSON has its `code`, its `severity`, what it is about (a file, a record, a name) and a `detail`
+in plain words. The losses you are most likely to see:
+
+| code | what it means | what you can do |
+|---|---|---|
+| `quest_not_carried` | a quest that uses something the original's engine lacks (branches, cross-quest actions, stat checks, random rolls); `detail` says what | rewrite it by hand from `quests-source/`, or accept the loss |
+| `config_not_carried` | settings with no counterpart (rates, PK, weddings, admin levels per command, ...) | none: the original's behaviour is fixed |
+| `drop_odds_changed` | drop chances that the original's single roll cannot give exactly | accept, or change the drops in the source and run again |
+| `value_clamped` | a number larger than the original's field (a price, an amount); the entry gives both values | accept, or change the source and run again |
+| `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 8 |
+| `character_orphaned` | a character whose account does not exist in the source | none: it has no account to log in to |
+| `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 11) |
+
+Every code is in EOSERV_IMPORT.md, sections 8.5 and 13.
+
+## If you are an agent
+
+Follow AGENTS.md, and these rules on top:
+
+- Do the steps in order. Never skip `--check` and `--dry-run` before a real run.
+- Never pass `--accept-loss` or `--replace` before you have run the dry run and shown the operator its losses, in
+  your reply, from the report. The report is the only place to read losses: do not infer them from the summary's
+  counts or from the source files.
+- Never ban an account (step 8) on your own. List the `ban_hdid_not_carried` and `ban_timed_not_carried` entries
+  for the operator.
+- Never print a password, a salt or a secret file's contents. Give database passwords through the environment
+  variables or `_FILE` variables above, never on a command line.
+- Use only the folders the operator named. If one is missing, say which and stop: never search the machine for it,
+  download it, or make a stand-in for it.
+- Never write into `SOURCE_DIR` or `BASE_DIR`, and never run either tool against a server that is running.
+- Report the last line (`exit N`) of every command you ran, and the report files you wrote.
