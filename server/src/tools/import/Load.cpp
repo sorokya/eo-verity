@@ -75,17 +75,28 @@ bool LoadStaged(db::Connection& target, const std::string& stagingPath, const db
     }
     auto staging = db::MakeSqliteConnection(stagingPath);
     staging->open();
+    // Below its first key a table holds no row of this load: the target's own rows, when --merge put the source after
+    // them. Nothing there is deleted.
+    auto belowFirst = [&](const LoadTable& table) {
+        const auto r = staging->query(std::string("SELECT MIN(") + table.key + ") FROM " + table.table);
+        const auto low = r->rows.empty() ? std::nullopt : r->rows[0][0];
+        return low ? std::stoll(*low) - 1 : -1;
+    };
     // what an interrupted batch may have left: the rest of this table, and the later tables, from the start
-    const std::string last = std::to_string(run.lastIdent);
-    target.exec(std::string("DELETE FROM ") + tables[first].table + " WHERE " + tables[first].key + " > " + last);
-    for (std::size_t i = first + 1; i < tables.size(); ++i) {
-        target.exec(std::string("DELETE FROM ") + tables[i].table);
+    for (std::size_t i = first; i < tables.size(); ++i) {
+        const long long floor = belowFirst(tables[i]);
+        if (floor < 0) {
+            continue; // the staging file has none of this table's rows
+        }
+        const long long from = i == first ? std::max(run.lastIdent, floor) : floor;
+        target.exec(std::string("DELETE FROM ") + tables[i].table + " WHERE " + tables[i].key + " > " +
+                    std::to_string(from));
     }
     const std::size_t batchRows = options.batchRows == 0 ? 1 : options.batchRows;
     std::size_t batches = 0;
     for (std::size_t t = first; t < tables.size(); ++t) {
         const LoadTable& table = tables[t];
-        const long long after = t == first ? run.lastIdent : 0;
+        const long long after = std::max(t == first ? run.lastIdent : 0LL, std::max(belowFirst(table), 0LL));
         const auto rows = staging->query(std::string("SELECT * FROM ") + table.table + " WHERE " + table.key + " > " +
                                          std::to_string(after) + " ORDER BY " + table.key);
         std::size_t keyColumn = rows->names.size();

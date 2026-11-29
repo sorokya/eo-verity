@@ -26,6 +26,7 @@
 #include <optional>
 #include <ostream>
 #include <random>
+#include <set>
 #include <sstream>
 
 namespace verity::import {
@@ -38,10 +39,11 @@ const char* const kUsage =
     "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
     "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
     "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
-    "                                   [--report-file FILE] [--backup FILE] [--replace] [--resume]\n"
+    "                                   [--report-file FILE] [--backup FILE] [--replace | --merge] [--resume]\n"
     "                                   [--accept-loss | --accept-loss-file FILE]\n"
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
-    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file\n";
+    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file. --merge adds the\n"
+    "       source to a target that has rows, refusing any name the target has already\n";
 
 // How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
 // --hex-blob writes binary values as the 0x literals the reader takes.
@@ -147,12 +149,18 @@ std::string recentLog(const fs::path& serverFolder)
 // target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
 // fingerprint), so --resume takes it as it is; it is deleted once the load is done.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
-              bool targetHasRows, long long started, const std::string& backup, Report& report, bool json,
+              bool targetHasRows, bool merge, long long started, const std::string& backup, Report& report, bool json,
               const std::string& reportFile, const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
     const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
     std::error_code ignored;
+    if (pending && merge && !fs::exists(staging)) {
+        // its rows were moved past the target's as the target was then; made again now they would not be
+        report.note = "the interrupted merge's staging file " + staging.string() +
+                      " is gone: restore the target from the backup it made, then merge again";
+        return finish(report, kExitTargetNotReady, json, reportFile, context);
+    }
     try {
         if (!pending || !fs::exists(staging)) {
             fs::remove(staging, ignored);
@@ -193,6 +201,7 @@ struct Inputs {
     std::string saltFile;
     std::string worldMap;
     bool noSalt = false;
+    bool merge = false; // --merge: rows moved past the target's, so another import than without it (the fingerprint)
 };
 
 // The source read and recognised (1.1), and the options its conversion takes: the salt, SeoseCompat, the world map,
@@ -265,6 +274,9 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
         return stop(kExitRuntime);
     }
     optionText += "salt=" + options.salt + ";seose=" + (options.seoseCompat ? "1" : "0") + ";tool=" + context.version;
+    if (in.merge) {
+        optionText += ";merge=1";
+    }
     report.fingerprint = Fingerprint(source, optionText);
     return -1;
 }
@@ -299,6 +311,85 @@ int readTarget(const std::string& to, const std::string& config, Report& report,
         return stop(kExitTargetNotReady);
     }
     return -1;
+}
+
+// --merge (EOSERV_IMPORT.md 14.2, D4): the source's rows go in after the target's. A name the target has already, an
+// account's, a character's or a guild's tag or name, compared as the original compares them (case and trailing spaces
+// ignored, SCHEMA.md), is a duplicate_name and nothing is written: the original keys its logins, its characters and
+// its guilds by them, so two of one name cannot both be kept.
+std::string nameKeyOf(const std::optional<std::string>& v)
+{
+    std::string s = lowerCase(v.value_or(""));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+const std::optional<std::string>* columnOf(const TargetRow& row, const std::string& column)
+{
+    for (const auto& [name, value] : row) {
+        if (name == column) {
+            return &value;
+        }
+    }
+    return nullptr;
+}
+
+std::size_t mergeClashes(db::Connection& target, const Converted& rows, Report& report)
+{
+    std::size_t clashes = 0;
+    auto check = [&](const char* table, const char* column, const std::vector<TargetRow>& converted,
+                     const char* reportTable, const char* what) {
+        std::set<std::string> taken;
+        const auto names = target.query(std::string("SELECT ") + column + " FROM " + table);
+        for (const auto& row : names->rows) {
+            taken.insert(nameKeyOf(row[0]));
+        }
+        for (const TargetRow& row : converted) {
+            const auto* value = columnOf(row, column);
+            if (value != nullptr && taken.count(nameKeyOf(*value)) != 0) {
+                report.add(
+                    Issue{"duplicate_name", reportTable, std::string(column) + "=" + value->value_or(""), column,
+                          std::string("the target has ") + what + " already, and --merge never makes two of one name"});
+                ++clashes;
+            }
+        }
+    };
+    check("endl_accounts", "account", rows.accounts, "accounts", "an account of this name");
+    check("endl_characters", "name", rows.characters, "characters", "a character of this name");
+    check("endl_guilds", "tag", rows.guilds, "guilds", "a guild of this tag");
+    check("endl_guilds", "name", rows.guilds, "guilds", "a guild of this name");
+    return clashes;
+}
+
+long long highestIdent(db::Connection& target, const char* table)
+{
+    const auto r = target.query(std::string("SELECT MAX(ident) FROM ") + table);
+    return r->rows.empty() ? 0 : std::stoll(r->rows[0][0].value_or("0"));
+}
+
+// Every ident of `rows` moved past the target's highest, and each account's characters and carried password with it.
+void moveIdentsPast(db::Connection& target, Converted& rows)
+{
+    const long long accounts = highestIdent(target, "endl_accounts");
+    auto shift = [](std::vector<TargetRow>& table, const char* column, long long by) {
+        for (TargetRow& row : table) {
+            for (auto& [name, value] : row) {
+                if (name == column && value) {
+                    value = std::to_string(std::stoll(*value) + by);
+                }
+            }
+        }
+    };
+    shift(rows.accounts, "ident", accounts);
+    shift(rows.characters, "ident", highestIdent(target, "endl_characters"));
+    shift(rows.characters, "ident_account", accounts);
+    shift(rows.guilds, "ident", highestIdent(target, "endl_guilds"));
+    shift(rows.banlist, "ident", highestIdent(target, "endl_banlist"));
+    for (ImportedPassword& password : rows.passwords) {
+        password.ident += accounts;
+    }
 }
 
 } // namespace
@@ -374,6 +465,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     std::string reportFile;
     bool json = false;
     bool replace = false;
+    bool merge = false;
     bool acceptLoss = false;
     bool resume = false;
     std::string acceptFile;
@@ -420,6 +512,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 report.mode = report.mode == "check" ? "both" : "dry-run";
             } else if (a == "--replace") {
                 replace = true;
+            } else if (a == "--merge") {
+                merge = true;
             } else if (a == "--resume") {
                 resume = true;
             } else if (a == "--accept-loss") {
@@ -447,6 +541,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     if (acceptLoss && !acceptFile.empty()) {
         return usage("--accept-loss and --accept-loss-file cannot both be given");
     }
+    if (replace && merge) {
+        return usage("--replace empties the target and --merge keeps its rows: give one of them");
+    }
     std::vector<AcceptedLoss> accepted;
     if (!acceptFile.empty()) {
         try {
@@ -469,8 +566,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     Source source;
     Options options;
     if (const int stop = readInputs(
-            {from, requested, sourceDir, saltFile, worldMap, noSalt}, "import-eoserv", report, source, options, context,
-            [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
+            {from, requested, sourceDir, saltFile, worldMap, noSalt, merge}, "import-eoserv", report, source, options,
+            context, [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
         stop >= 0) {
         return stop;
     }
@@ -545,8 +642,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                     return finish(report, kExitDone, json, reportFile, context);
                 }
             }
-            if (!replace) {
-                report.note = "the target has rows: give --replace to back it up and empty it first";
+            if (!replace && !merge) {
+                report.note = "the target has rows: give --replace to back it up and empty it first, or --merge to "
+                              "add the source to them";
                 return finish(report, kExitTargetNotReady, json, reportFile, context);
             }
         }
@@ -589,6 +687,25 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             count.written = 0;
         }
         return finish(report, kExitSourceUnknown, json, reportFile, context);
+    }
+    // --merge: nothing of a name the target has, and every ident after the target's. An interrupted merge's staging
+    // file holds its rows as they were moved, so --resume takes it as it is (loadMysql).
+    if (merge && targetHasRows && !(resume && pending)) {
+        try {
+            if (const std::size_t clashes = mergeClashes(*target, rows, report); clashes > 0) {
+                for (auto& [table, count] : report.counts) {
+                    count.written = 0;
+                }
+                report.note = std::to_string(clashes) +
+                              " name(s) the target has already: nothing written. --merge refuses a name clash; rename "
+                              "them in the source (or the target) first";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+            moveIdentsPast(*target, rows);
+        } catch (const std::exception& e) {
+            report.note = std::string("the target: ") + e.what();
+            return finish(report, kExitRuntime, json, reportFile, context);
+        }
     }
     bool losses = report.countOf(Severity::Loss) > 0;
     if (losses && !acceptFile.empty()) {
@@ -687,13 +804,14 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     const auto started = static_cast<long long>(std::time(nullptr));
     if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows, started, backup, report, json, reportFile, context);
+        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, started, backup, report, json,
+                         reportFile, context);
     }
     // SQLite: one transaction, all or nothing
     try {
         db::CreateImportTables(*target);
         target->exec("BEGIN");
-        if (targetHasRows) {
+        if (targetHasRows && !merge) {
             for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
                                       "endl_import_passwords", "endl_import_runs"}) {
                 target->exec(std::string("DELETE FROM ") + table);
@@ -714,7 +832,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         report.note = std::string("the import failed and was rolled back: ") + e.what() + "; the backup is " + backup;
         return finish(report, kExitRuntime, json, reportFile, context);
     }
-    report.note = "imported";
+    report.note = merge && targetHasRows ? "imported (merged after the target's rows)" : "imported";
     return finish(report, kExitDone, json, reportFile, context);
 }
 

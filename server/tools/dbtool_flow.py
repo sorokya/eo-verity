@@ -335,6 +335,60 @@ def import_eoserv(a, data: Path) -> None:
         tool = dbtool(a, "ban-account", str(target), "nobody")
         check(tool.returncode == 1 and "no account nobody" in tool.stderr,
               f"ban-account: an unknown account is named (exit {tool.returncode})")
+
+        # 14.2 --merge: a second server's account after the target's, its password carried; a name the target has
+        # already is refused with nothing written
+        second = data / "dbtool_flow_eoserv_second.sdb"
+        made.append(second)
+        import_source.build(second)
+        con = sqlite3.connect(str(second))
+        try:
+            for sql in ["DELETE FROM accounts WHERE username <> 'alice'",
+                        "DELETE FROM characters WHERE account <> 'alice'", "DELETE FROM guilds", "DELETE FROM bans",
+                        "UPDATE characters SET name = 'z' || name, account = 'zed', guild = NULL, guild_rank = NULL, "
+                        "guild_rank_string = NULL, partner = NULL, fiance = NULL"]:
+                con.execute(sql)
+            con.execute("UPDATE accounts SET username = 'zed', password = ?",
+                        (import_source.eoserv_value("zed", "Secret#1"),))
+            con.commit()
+        finally:
+            con.close()
+        before = target.read_bytes()
+        tool = dbtool(a, "import-eoserv", "--from", f"sqlite:{second}", "--salt-file", str(salt), "--to", str(target),
+                      "--merge", "--replace", "--accept-loss")
+        check(tool.returncode == 2 and target.read_bytes() == before,
+              f"merge: --merge with --replace is a usage error (exit {tool.returncode})")
+        tool = dbtool(a, "import-eoserv", "--from", f"sqlite:{second}", "--salt-file", str(salt), "--to", str(target),
+                      "--merge", "--accept-loss", "--backup", str(backup))
+        con = sqlite3.connect(str(target))
+        try:
+            # (the target's text columns compare under the server's MYSQL_CI collation, so the rows are sorted here)
+            idents = dict((name, ident) for ident, name in con.execute("SELECT ident, account FROM endl_accounts"))
+            owners = {owner for name, owner in con.execute("SELECT name, ident_account FROM endl_characters")
+                      if name in ("zhero", "zsidekick")}
+        finally:
+            con.close()
+        zed = idents.pop("zed", None)
+        highest = max(idents.values(), default=0)
+        check(tool.returncode == 0 and "merged after the target's rows" in tool.stdout and zed is not None
+              and zed > highest and owners == {zed},
+              f"merge: the second server's account comes after the target's, with its characters (exit "
+              f"{tool.returncode}: {zed}, {highest}, {owners})")
+        backup.unlink(missing_ok=True)
+        server, tcp, _ = start(a, target.name, "argon2id")
+        try:
+            s = eo.Session.tcp("127.0.0.1", tcp)
+            s.init()
+            merged = login(s, b"zed", b"Secret#1")
+            s.close()
+        finally:
+            server.stop()
+        check(merged["code"] == eo.LOGIN_OK, f"merge: the merged account logs in with its own password ({merged})")
+        before = target.read_bytes()
+        tool = run("--to", str(target), "--merge", "--accept-loss")
+        check(tool.returncode == 4 and "duplicate_name" in tool.stdout and target.read_bytes() == before
+              and not backup.exists(),
+              f"merge: the first server again clashes on its names and nothing is written (exit {tool.returncode})")
     finally:
         for path in made:
             path.unlink(missing_ok=True)
