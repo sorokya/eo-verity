@@ -191,8 +191,8 @@ lists each one. The file is the operator's, written after reading a dry run's re
 
 From inside `NEW_DIR`:
 
-1. Make the folders the server needs: `data/` and `logs/`, and `cache/` if your GameServer folder lacks it (the
-   original's has one; without it the server cannot save its caches and logs an error every few seconds).
+1. Make the folder the database goes in, `data/`. The server makes `logs/` and `cache/` itself when they are not
+   there.
 2. If `NEW_DIR/config/verity.ini` does not exist, copy the server package's example config there
    (`verity.example.ini`). It sets `[security] password_hash = argon2id`, which the import needs.
 3. Make the database.
@@ -292,30 +292,33 @@ address and no account, has no counterpart: the original's ban list needs an add
 one. Each such entry in the report names the hardware id, who set the ban, and the imported accounts whose last
 hardware id is that one.
 
-For each account listed that you want banned, ban the account itself. With the server stopped:
-
-> Placeholder: `verity-dbtool ban-account` takes the place of the two commands below before 1.3.0 ships, so that no
-> SQL is typed by hand.
-
-SQLite (with the `sqlite3` program):
+For each account listed that you want banned, ban the account itself. With the server stopped, from inside
+`NEW_DIR`, one account per command:
 
 ```
-sqlite3 data/endless_db.sqlite "UPDATE endl_accounts SET banned = 1 WHERE account = 'ACCOUNTNAME';"
+SERVER/verity-dbtool ban-account data/endless_db.sqlite ACCOUNTNAME
 ```
 
-MariaDB (with the `mariadb` program, as the server's user):
+For MariaDB, name the settings file instead of the database: `verity-dbtool ban-account --config config/verity.ini
+ACCOUNTNAME`. `unban-account`, with the same arguments, lifts a ban.
 
-```
-mariadb -u verity -p endless_db -e "UPDATE endl_accounts SET banned = 1 WHERE account = 'ACCOUNTNAME';"
-```
+This is the same ban the original's own permanent account ban writes (`banned = 1`). A banned account is refused at
+login. A hardware id can be shared, or changed, so look at each account before you ban it. Use the account name as
+the report gives it.
 
-This is the same ban the original's own permanent account ban writes. A banned account is refused at login. A
-hardware id can be shared, or changed, so look at each account before you ban it. Use the account name exactly as
-the report gives it, one account per command.
+| exit | what to do |
+|---|---|
+| 0 | done; an account that was already banned (or already not banned) is reported, and nothing changes |
+| 1 | "no account NAME": check the name against the report |
+| 2 | fix the command |
+| 4 | a character is online: stop the server first |
+
+Like the import, it warns when the server folder's `logs/` changed in the last 10 minutes: a sign the server may
+still be running.
 
 **Timed bans (`ban_timed_not_carried`).** A ban that was still running with an end date is not carried, because the
-original's bans have no end date: carrying it would make it last forever. The report lists each one. Ban again by
-hand, as above, any you want to keep.
+original's bans have no end date: carrying it would make it last forever. The report lists each one. Ban again with
+`ban-account`, as above, any you want to keep for good.
 
 **Accounts that need a new password (`password_reset_required`).** A few accounts cannot keep their password (for
 example, the source stored none the import can check). Set a new one with `verity-dbtool set-password` and tell
