@@ -135,6 +135,7 @@ add_library(verity_schema STATIC "${CMAKE_CURRENT_BINARY_DIR}/schema_sql.cpp" "$
 # verity-dbtool import-eoserv, setup and set-password (docs/server/EOSERV_IMPORT.md): new code, in a library the
 # tests link too.
 add_library(verity_import STATIC
+    src/tools/import/Boards.cpp
     src/tools/import/Command.cpp
     src/tools/import/Convert.cpp
     src/tools/import/Eoserv.cpp

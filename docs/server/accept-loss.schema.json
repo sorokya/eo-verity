@@ -31,6 +31,7 @@
               "ban_hdid_not_carried",
               "ban_timed_not_carried",
               "blob_overflow",
+              "board_post_dropped",
               "character_orphaned",
               "config_not_carried",
               "drop_odds_changed",

@@ -35,6 +35,10 @@
    accepted, each loss marked accepted), its text in Windows-1252 and its password carried, and verify-import finds it
    from the dump and from the SQLite file; without its SET NAMES
    header it is exit 2. setup ends with exit 0.
+8. A CSV folder (csv:DIR), as an etheos database on SQL Server is exported: db.py's etheos rows written as TABLE.csv
+   files have the same --check report as the SQLite file, and imported they are what verify-import finds from the
+   SQLite file. With PowerShell 7 (pwsh), the same rows go through Export-Csv -Encoding utf8BOM -UseQuotes AsNeeded,
+   the export the guide gives, and read the same way.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
 ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
@@ -261,8 +265,8 @@ def import_eoserv(a, data: Path) -> None:
         made += [dump, dump.with_suffix(".dump-source.sdb")]
         import_source.dump(dump)
 
-        def verify_import(given: str) -> subprocess.CompletedProcess:
-            return dbtool(a, "verify-import", "--from", given, "--salt-file", str(salt), "--to", str(target))
+        def verify_import(given: str, *more: str) -> subprocess.CompletedProcess:
+            return dbtool(a, "verify-import", "--from", given, "--salt-file", str(salt), "--to", str(target), *more)
 
         for given in (f"sqlite:{source}", f"dump:{dump}"):
             tool = verify_import(given)
@@ -375,6 +379,13 @@ def import_eoserv(a, data: Path) -> None:
               f"merge: the second server's account comes after the target's, with its characters (exit "
               f"{tool.returncode}: {zed}, {highest}, {owners})")
         backup.unlink(missing_ok=True)
+        tool = verify_import(f"sqlite:{second}", "--merge")
+        check(tool.returncode == 0 and "verified: the target holds the source's rows" in tool.stdout
+              and "not compared  " in tool.stdout,
+              f"verify-import --merge: the merged rows are the second server's, under the recorded idents (exit "
+              f"{tool.returncode}: {tool.stdout.strip().splitlines()[-3:]})")
+        tool = verify_import(f"sqlite:{second}")
+        check(tool.returncode == 1, f"verify-import: without --merge a merged target differs (exit {tool.returncode})")
         server, tcp, _ = start(a, target.name, "argon2id")
         try:
             s = eo.Session.tcp("127.0.0.1", tcp)
@@ -586,6 +597,28 @@ def difference(read: dict, direct: dict) -> str:
     return "; ".join(out) or "same"
 
 
+def ebf(boards: dict[int, list[tuple[bytes, bytes, bytes]]]) -> bytes:
+    """The original's pub/dbb001.ebf (Msgboardcontrol.cpp SaveBoards, BuildBoardData), for boards 1 to 8."""
+    def number(value: int, width: int) -> bytes:
+        digits = bytearray()
+        while True:
+            digits.append(value % 253 + 1)
+            value //= 253
+            if value == 0:
+                break
+        return bytes(digits) + b"\xfe" * (width - len(digits))
+
+    lengths, contents = b"", b""
+    for board in range(1, 9):
+        posts = boards.get(board, [])
+        data = number(len(posts), 2) + b"\xff"
+        data += b"".join(number(len(part), 2) + b"\xff" for post in posts for part in post)
+        data += b"".join(b"".join(post) for post in posts)
+        lengths += number(len(data), 4)
+        contents += data
+    return lengths + contents
+
+
 def dump_flow(a, data: Path) -> None:
     """Step 7: a real mysqldump of EOSERV's and REOSERV's MariaDB schemas reads as the same rows read from SQLite."""
     container = os.environ.get("VERITY_TEST_MYSQL_CONTAINER")
@@ -691,10 +724,18 @@ def dump_flow(a, data: Path) -> None:
               "mysqldump --single-transaction --default-character-set=utf8mb4" in ran.stderr and
               files["target.sqlite"].read_bytes() == before,
               f"dump: without its SET NAMES header it is exit 2 and says how to remake it (exit {ran.returncode})")
-        # and imports: Windows-1252 text, the carried password, every loss accepted
+        # and imports: Windows-1252 text, the carried password, every loss accepted, its boards into a new folder
+        boards = data / "dbtool_flow_dump_new" / "pub" / "dbb001.ebf"
+        shutil.rmtree(boards.parent.parent, ignore_errors=True)
+        boards.parent.mkdir(parents=True)
         ran = subprocess.run([str(a.dbtool), "import-eoserv", "--from", f"dump:{files['reoserv.sql']}", *target,
-                              "--backup", str(files["backup.sqlite"]), "--accept-loss", "--report", "json"],
+                              "--backup", str(files["backup.sqlite"]), "--accept-loss", "--report", "json",
+                              "--boards-to", str(boards)],
                              capture_output=True, text=True, timeout=300)
+        written = boards.read_bytes() if boards.exists() else b""
+        shutil.rmtree(boards.parent.parent, ignore_errors=True)
+        check(written == ebf({1: [(b"hero", b"hello", b"world")]}),
+              f"dump: --boards-to writes REOSERV's board post as the original's pub/dbb001.ebf ({written!r})")
         report = report_of(ran)
         losses = [i for i in report.get("issues", []) if i["severity"] == "loss"]
         check(ran.returncode == 0 and report.get("result") == "accepted" and losses and
@@ -718,6 +759,104 @@ def dump_flow(a, data: Path) -> None:
         for path in files.values():
             path.unlink(missing_ok=True)
         mariadb(f"DROP DATABASE IF EXISTS `{eoserv_db}`; DROP DATABASE IF EXISTS `{reoserv_db}`;")
+
+
+# The guide's export of one table (EOSERV_IMPORT.md 1.1), from the rows Invoke-Sqlcmd would give: here, from JSON.
+# Export-Csv writes numbers in the current culture, so the machine's is made one with another minus sign first, and the
+# guide's first line, the invariant culture, must undo it.
+EXPORT_CSV = """param([string]$json, [string]$csv)
+$local = [cultureinfo]::new('en-US'); $local.NumberFormat.NegativeSign = '~'
+[System.Threading.Thread]::CurrentThread.CurrentCulture = $local
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::InvariantCulture
+$rows = Get-Content -Raw -Encoding utf8 $json | ConvertFrom-Json
+$rows | Export-Csv -Path $csv -NoTypeInformation -Encoding utf8BOM -UseQuotes AsNeeded
+if (-not (Test-Path $csv)) { New-Item -ItemType File $csv | Out-Null }
+"""
+
+
+def csv_flow(a, data: Path) -> None:
+    """Step 8: etheos on SQL Server, read through a folder of CSV files."""
+    source = data / "dbtool_flow_csv_etheos.sdb"
+    folder = data / "dbtool_flow_csv"
+    exported = data / "dbtool_flow_csv_pwsh"
+    salt = data / "dbtool_flow_csv_salt.txt"
+    target = data / "dbtool_flow_csv_target.sqlite"
+    script = data / "dbtool_flow_export_csv.ps1"
+    empty = data / "dbtool_flow_csv_empty.sqlite"  # a target with no rows, for --check
+    made = [source, salt, target, empty, script, data / "dbtool_flow_csv_backup.sqlite"]
+    for path in made:
+        path.unlink(missing_ok=True)
+    for path in (folder, exported):
+        shutil.rmtree(path, ignore_errors=True)
+    try:
+        import_source.build(source, "etheos-0.7.1")
+        import_source.csv_folder(folder, "etheos-0.7.1")
+        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        for path in (target, empty):
+            tool = dbtool(a, "setup", "--sqlite", str(path))
+            check(tool.returncode == 0, f"csv: setup makes {path.name} (exit {tool.returncode})")
+
+        def report(given: str) -> dict:
+            ran = dbtool(a, "import-eoserv", "--from", given, "--salt-file", str(salt), "--to", str(empty),
+                         "--check", "--report", "json")
+            return report_of(ran)
+
+        direct = report(f"sqlite:{source}")
+        read = report(f"csv:{folder}")
+        check(read.get("source", {}).get("engine") == "csv" and difference(read, direct) == "same"
+              and direct.get("source", {}).get("kind") == "etheos",
+              f"csv: the folder's --check report is the SQLite file's ({difference(read, direct)})")
+        tool = dbtool(a, "import-eoserv", "--from", f"csv:{folder}", "--salt-file", str(salt), "--to", str(target),
+                      "--accept-loss", "--backup", str(data / "dbtool_flow_csv_backup.sqlite"))
+        check(tool.returncode == 0, f"csv: the folder imports (exit {tool.returncode}: {tool.stdout[-200:]})")
+        tool = dbtool(a, "verify-import", "--from", f"sqlite:{source}", "--salt-file", str(salt), "--to", str(target))
+        check(tool.returncode == 0 and "verified" in tool.stdout,
+              f"csv: verify-import from the SQLite file finds the folder's import (exit {tool.returncode})")
+        tool = dbtool(a, "import-eoserv", "--from", f"csv:{data / 'dbtool_flow_csv_none'}", "--salt-file", str(salt),
+                      "--to", str(target), "--check")
+        check(tool.returncode == 5, f"csv: a folder that is not there is exit 5 (exit {tool.returncode})")
+
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            print("SKIPPED: csv: the Export-Csv folder needs PowerShell 7 (pwsh)", flush=True)
+            return
+        script.write_text(EXPORT_CSV, encoding="utf-8", newline="\n")
+        exported.mkdir(parents=True)
+        con = sqlite3.connect(str(source))
+        try:
+            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+            for table in tables:
+                cursor = con.execute(f"SELECT * FROM `{table}`")
+                names = [d[0] for d in cursor.description]
+                rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+                (exported / f"{table}.json").write_text(json.dumps(rows), encoding="utf-8")
+        finally:
+            con.close()
+        flags = 0x08000000 if os.name == "nt" else 0  # no console window
+        for table in tables:
+            ran = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script),
+                                  str(exported / f"{table}.json"), str(exported / f"{table}.csv")],
+                                 capture_output=True, text=True, timeout=120, creationflags=flags)
+            (exported / f"{table}.json").unlink()
+            check(ran.returncode == 0, f"csv: Export-Csv writes {table} (exit {ran.returncode}: {ran.stderr[-200:]})")
+        read = report(f"csv:{exported}")
+        check(difference(read, direct) == "same",
+              f"csv: Export-Csv's folder reads as the SQLite file's rows ({difference(read, direct)})")
+        # a negative number (etheos's columns are INTEGER, CHAR and VARCHAR only) keeps its ASCII minus
+        probe = data / "dbtool_flow_csv_probe.json"
+        made.append(probe)
+        probe.write_text('[{"x": -5, "y": 1234567}]', encoding="utf-8")
+        ran = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), str(probe),
+                              str(exported / "probe.csv")], capture_output=True, text=True, timeout=120,
+                             creationflags=flags)
+        written = (exported / "probe.csv").read_bytes() if (exported / "probe.csv").exists() else b""
+        check(ran.returncode == 0 and written.replace(b"\r\n", b"\n") == b"\xef\xbb\xbfx,y\n-5,1234567\n",
+              f"csv: under the invariant culture a number is written as SQL Server gives it ({written!r})")
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+        for path in (folder, exported):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def main() -> int:
@@ -762,6 +901,7 @@ def main() -> int:
         import_eoserv(a, data)
         mysql_flow(a, data)
         dump_flow(a, data)
+        csv_flow(a, data)
     finally:
         for path in made:
             path.unlink(missing_ok=True)

@@ -82,12 +82,14 @@ if(TARGET verity_vcl)
     # built as the units are (legacy warnings: they include the units' headers).
     add_executable(game_tests game/uninit_test.cpp game/idtable_test.cpp game/console_test.cpp game/zeroed_heap_test.cpp
         game/chest_test.cpp game/stdio_test.cpp game/missing_pub_test.cpp game/tile_spec_test.cpp
-        game/banned_test.cpp
+        game/banned_test.cpp game/import_boards_test.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/Console.cpp ${PROJECT_SOURCE_DIR}/server/src/app/TestHooks.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/ZeroedHeap.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)
     target_include_directories(game_tests PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
-    target_link_libraries(game_tests PRIVATE verity_game verity_vcl verity_schema GTest::gtest GTest::gtest_main)
+    # import_boards_test writes the boards file with the import's own writer
+    target_link_libraries(game_tests PRIVATE verity_game verity_vcl verity_schema verity_import GTest::gtest
+        GTest::gtest_main)
     verity_legacy_warnings(game_tests)
     verity_semantics(game_tests)
     if(MSVC)

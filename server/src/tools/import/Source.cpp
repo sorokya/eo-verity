@@ -90,7 +90,10 @@ Source ReadSource(const std::string& from)
     if (from.rfind("dump:", 0) == 0) {
         return ReadDumpSource(from.substr(5));
     }
-    throw SourceError("--from must be sqlite:PATH or dump:PATH (mysql:// comes with MariaDB support)");
+    if (from.rfind("csv:", 0) == 0) {
+        return ReadCsvSource(from.substr(4));
+    }
+    throw SourceError("--from must be sqlite:PATH, dump:PATH or csv:DIR");
 }
 
 Source ReadSqliteSource(const std::string& path)
@@ -242,6 +245,184 @@ Source ReadDumpSource(const std::string& path)
             table.rows.push_back(std::move(row));
         }
     }
+    return source;
+}
+
+std::vector<Row> CsvRecords(const std::string& text, const std::string& where)
+{
+    std::vector<Row> records;
+    Row record;
+    std::size_t line = 1;
+    std::size_t i = 0;
+    auto endOfRecord = [&](std::size_t at) {
+        return at >= text.size() || text[at] == '\n' ||
+               (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n');
+    };
+    auto skipLineEnd = [&] {
+        i += text[i] == '\r' ? 2 : 1;
+        ++line;
+    };
+    while (i < text.size()) {
+        if (record.empty() && endOfRecord(i)) {
+            skipLineEnd(); // a blank line holds no record
+            continue;
+        }
+        if (text[i] == '"') {
+            std::string field;
+            ++i;
+            for (;;) {
+                if (i >= text.size()) {
+                    throw SourceError(where + ": a quoted field from line " + std::to_string(line) + " is not closed");
+                }
+                if (text[i] == '"') {
+                    if (i + 1 < text.size() && text[i + 1] == '"') {
+                        field += '"';
+                        i += 2;
+                        continue;
+                    }
+                    ++i;
+                    break;
+                }
+                if (text[i] == '\n') {
+                    ++line;
+                }
+                field += text[i++];
+            }
+            record.emplace_back(std::move(field));
+            if (i < text.size() && text[i] != ',' && !endOfRecord(i)) {
+                throw SourceError(where + " line " + std::to_string(line) + ": a character after a closing quote");
+            }
+        } else {
+            std::string field;
+            while (i < text.size() && text[i] != ',' && !endOfRecord(i)) {
+                if (text[i] == '"') {
+                    throw SourceError(where + " line " + std::to_string(line) +
+                                      ": a quote inside a field that is "
+                                      "not quoted");
+                }
+                field += text[i++];
+            }
+            record.emplace_back(field.empty() ? Value() : Value(std::move(field)));
+        }
+        if (i < text.size() && text[i] == ',') {
+            ++i;
+            if (i >= text.size()) {
+                record.emplace_back(std::nullopt); // the text ends on an empty last field
+            }
+            continue;
+        }
+        records.push_back(std::move(record));
+        record.clear();
+        if (i < text.size()) {
+            skipLineEnd();
+        }
+    }
+    if (!record.empty()) {
+        records.push_back(std::move(record));
+    }
+    return records;
+}
+
+namespace {
+
+// True when `bytes` has a byte above 0x7F and every such byte is part of a well-formed UTF-8 sequence.
+bool readsAsUtf8(const std::string& bytes)
+{
+    bool wide = false;
+    for (std::size_t i = 0; i < bytes.size();) {
+        const auto b = static_cast<unsigned char>(bytes[i]);
+        const std::size_t len = b < 0x80               ? 1
+                                : (b & 0xE0U) == 0xC0U ? 2
+                                : (b & 0xF0U) == 0xE0U ? 3
+                                : (b & 0xF8U) == 0xF0U ? 4
+                                                       : 0;
+        if (len == 0 || (len == 2 && b < 0xC2) || i + len > bytes.size()) {
+            return false;
+        }
+        for (std::size_t k = 1; k < len; ++k) {
+            if ((static_cast<unsigned char>(bytes[i + k]) & 0xC0U) != 0x80U) {
+                return false;
+            }
+        }
+        wide = wide || len > 1;
+        i += len;
+    }
+    return wide;
+}
+
+} // namespace
+
+Source ReadCsvSource(const std::string& folder)
+{
+    namespace fs = std::filesystem;
+    if (!fs::is_directory(folder)) {
+        throw SourceError(folder + " is not a folder");
+    }
+    Source source;
+    source.engine = "csv";
+    source.path = folder;
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        if (entry.is_regular_file() && lower(entry.path().extension().string()) == ".csv") {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    if (files.empty()) {
+        throw SourceError(folder + " holds no .csv file");
+    }
+    std::string encoding;
+    for (const auto& file : files) {
+        const std::string name = lower(file.stem().string());
+        const std::string where = file.filename().string();
+        if (source.tables.count(name) != 0) {
+            throw SourceError(folder + " holds two files of the table " + name);
+        }
+        std::string text = readFile(file.string());
+        // "" for a file of ASCII only without the mark: it reads the same either way
+        std::string fileEncoding;
+        if (text.rfind("\xEF\xBB\xBF", 0) == 0) {
+            text.erase(0, 3);
+            fileEncoding = "utf-8";
+        } else if (readsAsUtf8(text)) {
+            throw SourceError(where +
+                              " reads as UTF-8 but has no byte order mark, so its text cannot be told apart "
+                              "from Windows-1252: export it again with the mark (Export-Csv -Encoding utf8BOM)");
+        } else if (std::any_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) > 0x7F; })) {
+            fileEncoding = "cp1252";
+        }
+        if (!encoding.empty() && !fileEncoding.empty() && fileEncoding != encoding) {
+            throw SourceError(where + " is " + fileEncoding + " and another file of the folder is " + encoding +
+                              ": export every table the same way");
+        }
+        if (!fileEncoding.empty()) {
+            encoding = fileEncoding;
+        }
+        auto records = CsvRecords(text, where);
+        if (!records.empty() && records.front().size() == 1 && records.front()[0] &&
+            records.front()[0]->rfind("#TYPE ", 0) == 0) {
+            records.erase(records.begin()); // Windows PowerShell's Export-Csv names the .NET type first
+        }
+        Table table;
+        if (records.empty()) {
+            // Export-Csv writes nothing at all for a table with no rows: an empty table whose columns are not known
+            source.tables[name] = std::move(table);
+            continue;
+        }
+        for (const auto& column : records.front()) {
+            table.columns.push_back(lower(trim(column.value_or(""))));
+        }
+        for (std::size_t r = 1; r < records.size(); ++r) {
+            if (records[r].size() != table.columns.size()) {
+                throw SourceError(where + ": record " + std::to_string(r) + " has " +
+                                  std::to_string(records[r].size()) + " fields for " +
+                                  std::to_string(table.columns.size()) + " columns");
+            }
+            table.rows.push_back(std::move(records[r]));
+        }
+        source.tables[name] = std::move(table);
+    }
+    source.textEncoding = encoding.empty() ? "cp1252" : encoding;
     return source;
 }
 

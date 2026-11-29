@@ -5,6 +5,7 @@
 #include "db/ImportTables.h"
 #include "security/ImportedPassword.h"
 #include "tools/Setup.h"
+#include "tools/import/Boards.h"
 #include "tools/import/Command.h"
 #include "tools/import/Eoserv.h"
 #include "tools/import/Json.h"
@@ -14,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -396,6 +398,66 @@ TEST(ImportReoserv, WhatTheOriginalHasNoPlaceForIsReported)
     EXPECT_EQ(tables, (std::vector<std::string>{"table=board_posts", "table=character_auto_pickup"}));
 }
 
+// -- boards (1.7, D4): board_posts into the original's eight boards, with --boards-to
+TEST(ImportReoserv, BoardPostsGoToTheOriginalsBoardsNewestFirst)
+{
+    ReoservSource source;
+    source.account(1, "alice");
+    source.character(1, 1, "hero");
+    source.character(2, 7, "orphan"); // not written: its posts keep its name
+    auto post = [&](int board, int character, const std::string& subject, const std::string& body) {
+        source.exec("INSERT INTO board_posts (board_id, character_id, subject, body) VALUES (" + std::to_string(board) +
+                    ", " + std::to_string(character) + ", '" + subject + "', '" + body + "')");
+    };
+    post(1, 1, "older", "first");
+    post(1, 2, "newer", "second");
+    post(2, 1, std::string(40, 's'), std::string(1300, 'b')); // past the original's 32 and 1200
+    post(2, 1, "J\xC3\xBCrgen", "\xC3\xBF");                  // UTF-8 for the Windows-1252 bytes FC and FF
+    post(5, 1, "report", "a player report");                  // REOSERV's admin board
+    post(9, 1, "nowhere", "board 9");
+    for (int i = 0; i < 30; ++i) {
+        post(3, 1, "p" + std::to_string(i), "x");
+    }
+    imp::Options o = options();
+    const Result without = convert(source, o);
+    EXPECT_TRUE(
+        std::all_of(without.rows.boards.begin(), without.rows.boards.end(), [](const auto& b) { return b.empty(); }));
+    EXPECT_EQ(issues(without.report, "table_not_carried")[0].key, "table=board_posts");
+    o.boards = true;
+    const Result r = convert(source, o);
+    ASSERT_EQ(r.rows.boards[0].size(), 2U);
+    EXPECT_EQ(r.rows.boards[0][0].subject, "newer");
+    EXPECT_EQ(r.rows.boards[0][0].poster, "orphan");
+    EXPECT_EQ(r.rows.boards[0][1].poster, "hero");
+    EXPECT_EQ(r.rows.boards[0][1].message, "first");
+    ASSERT_EQ(r.rows.boards[1].size(), 2U);
+    EXPECT_EQ(r.rows.boards[1][0].subject, "J\xFCrgen");
+    EXPECT_EQ(r.rows.boards[1][0].message, "?"); // a 255 would break the original's lists
+    EXPECT_EQ(r.rows.boards[1][1].subject.size(), 32U);
+    EXPECT_EQ(r.rows.boards[1][1].message.size(), 1200U);
+    ASSERT_EQ(r.rows.boards[2].size(), 28U);
+    EXPECT_EQ(r.rows.boards[2][0].subject, "p29");
+    EXPECT_TRUE(r.rows.boards[4].empty());
+    EXPECT_EQ(issues(r.report, "text_truncated").size(), 2U);
+    EXPECT_EQ(issues(r.report, "text_unmappable").size(), 1U);
+    std::vector<std::string> dropped;
+    for (const auto& i : issues(r.report, "board_post_dropped")) {
+        dropped.push_back(i.key + ": " + i.detail);
+    }
+    ASSERT_EQ(dropped.size(), 3U);
+    EXPECT_EQ(dropped[0], "board=9: 1 post(s): the original has boards 1 to 8 only");
+    EXPECT_NE(dropped[1].find("board=5: 1 post(s) on REOSERV's admin board (REOSERV's default 5; no --source-dir)"),
+              std::string::npos)
+        << dropped[1];
+    EXPECT_NE(dropped[1].find("for privacy"), std::string::npos);
+    EXPECT_EQ(dropped[2], "board=3: 2 older post(s): the original keeps a board's newest 28");
+    EXPECT_EQ(r.report.counts.at("board_posts").read, 36U);
+    EXPECT_EQ(r.report.counts.at("board_posts").written, 32U);
+    for (const auto& i : issues(r.report, "table_not_carried")) {
+        EXPECT_NE(i.key, "table=board_posts");
+    }
+}
+
 // -- bans (1.6)
 
 TEST(ImportReoserv, OnlyAPermanentBanInForceIsCarried)
@@ -512,6 +574,12 @@ TEST(ImportReoserv, ProgressItCannotPlaceIsDroppedWithItsReason)
 
 // -- the command (8.2)
 
+std::string fixtureBytes(const fs::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
 int run(const std::function<int(const std::vector<std::string>&, const imp::Context&)>& command,
         const std::vector<std::string>& args, std::string& out)
 {
@@ -525,6 +593,54 @@ int run(const std::function<int(const std::vector<std::string>&, const imp::Cont
         out += e.str();
     }
     return code;
+}
+
+// --boards-to: the boards file, written only where it holds no posts already and only by an import
+TEST(ImportReoserv, BoardsToWritesTheBoardsFileAndNeverOverPosts)
+{
+    ReoservSource source;
+    source.account(1, "alice");
+    source.character(1, 1, "hero");
+    source.exec("INSERT INTO board_posts (board_id, character_id, subject, body) VALUES (2, 1, 'hello', 'world')");
+    source.exec("INSERT INTO board_posts (board_id, character_id, subject, body) VALUES (7, 1, 'staff', 'only')");
+    const fs::path target = source.dir() / "endless_db.sqlite";
+    std::string out;
+    ASSERT_EQ(run(verity::tools::Setup, {"--sqlite", target.string()}, out), imp::kExitDone) << out;
+    const fs::path folder = source.dir() / "new";
+    fs::create_directories(folder / "pub");
+    fs::create_directories(source.dir() / "config");
+    std::ofstream(source.dir() / "config" / "Config.toml") << "[board]\nmax_posts = 20\nadmin_board = 5\n";
+    std::ofstream(source.dir() / "config" / "Config.local.toml")
+        << "[chest]\nslots = 5\n[board] # staff\nadmin_board = 7\n";
+    const fs::path boards = folder / "pub" / "dbb001.ebf";
+    int backups = 0;
+    auto import = [&](std::vector<std::string> more) {
+        std::vector<std::string> args = {
+            "--from",       "sqlite:" + (source.dir() / "reoserv.db").string(),
+            "--to",         target.string(),
+            "--backup",     (source.dir() / ("backup-" + std::to_string(backups++) + ".sqlite")).string(),
+            "--source-dir", source.dir().string(),
+            "--boards-to",  boards.string()};
+        args.insert(args.end(), more.begin(), more.end());
+        return run(imp::ImportEoserv, args, out);
+    };
+    // a file with posts of its own stays as it is
+    std::ofstream(boards, std::ios::binary) << "EBF the base's own boards";
+    EXPECT_EQ(import({"--accept-loss"}), imp::kExitTargetNotReady) << out;
+    EXPECT_NE(out.find("holds boards already"), std::string::npos) << out;
+    // the original's empty boards are replaced; --check writes nothing
+    imp::Boards none;
+    std::ofstream(boards, std::ios::binary | std::ios::trunc) << imp::BoardsFileBytes(none);
+    EXPECT_EQ(import({"--check"}), imp::kExitLoss) << out;
+    EXPECT_TRUE(imp::IsEmptyBoardsFile(fixtureBytes(boards)));
+    ASSERT_EQ(import({"--accept-loss"}), imp::kExitDone) << out;
+    imp::Boards want;
+    want[1] = {{"hero", "hello", "world"}};
+    EXPECT_EQ(fixtureBytes(boards), imp::BoardsFileBytes(want)); // board 7, the admin board here, is not carried
+    EXPECT_FALSE(fs::exists(boards.string() + ".partial"));
+    // the same import again: --boards-to cannot write, so it says so
+    EXPECT_EQ(import({"--accept-loss"}), imp::kExitTargetNotReady) << out;
+    EXPECT_NE(out.find("--boards-to wrote nothing"), std::string::npos) << out;
 }
 
 TEST(ImportReoserv, TheCommandImportsAReoservDatabaseWithNoSalt)

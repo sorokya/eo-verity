@@ -31,7 +31,8 @@ void CreateImportTables(Connection& c)
     }
     if (!HasImportRunsTable(c)) {
         c.exec("CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64), "
-               "phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)");
+               "phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT, merge_accounts INT, "
+               "merge_characters INT, merge_guilds INT, merge_banlist INT)");
     }
 }
 
@@ -73,12 +74,21 @@ std::vector<ImportRun> ImportRuns(Connection& c)
     if (!HasImportRunsTable(c)) {
         return runs;
     }
-    const auto r =
-        c.query("SELECT run_id, source, fingerprint, phase, last_ident FROM endl_import_runs ORDER BY run_id");
+    const auto r = c.query("SELECT run_id, source, fingerprint, phase, last_ident, merge_accounts, merge_characters, "
+                           "merge_guilds, merge_banlist FROM endl_import_runs ORDER BY run_id");
     for (const auto& row : r->rows) {
         const std::string last = text(row[4]);
-        runs.push_back(ImportRun{std::stoll(text(row[0])), text(row[1]), text(row[2]), text(row[3]),
-                                 last.empty() ? 0 : std::stoll(last)});
+        ImportRun run{std::stoll(text(row[0])),
+                      text(row[1]),
+                      text(row[2]),
+                      text(row[3]),
+                      last.empty() ? 0 : std::stoll(last),
+                      std::nullopt};
+        if (row[5]) {
+            run.merge = MergeBase{std::stoll(*row[5]), std::stoll(text(row[6])), std::stoll(text(row[7])),
+                                  std::stoll(text(row[8]))};
+        }
+        runs.push_back(std::move(run));
     }
     return runs;
 }
@@ -106,6 +116,13 @@ void FinishImportRun(Connection& c, long long runId, long long finished)
 {
     c.exec("UPDATE endl_import_runs SET phase = 'done', last_ident = 0, finished = " + std::to_string(finished) +
            " WHERE run_id = " + std::to_string(runId));
+}
+
+void RecordMergeBase(Connection& c, long long runId, const MergeBase& base)
+{
+    c.exec("UPDATE endl_import_runs SET merge_accounts = " + std::to_string(base.accounts) + ", merge_characters = " +
+           std::to_string(base.characters) + ", merge_guilds = " + std::to_string(base.guilds) +
+           ", merge_banlist = " + std::to_string(base.banlist) + " WHERE run_id = " + std::to_string(runId));
 }
 
 long long RecordImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex,

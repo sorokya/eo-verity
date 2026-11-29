@@ -9,7 +9,8 @@ original drops, a long bank list, a gold stack past the original's limit, a leve
 character, a fourth character, each kind of ban. Every value comes from SEED, so two runs write the same bytes.
 
 For DIR it writes, per schema, NAME.sdb (SQLite, as EOSERV's sqlite driver keeps it) and NAME.sql (a mysqldump of it,
-`SET NAMES utf8mb4`), and salt.txt. Other tools import this module: build() and dump() take a path and a schema.
+`SET NAMES utf8mb4`), and salt.txt. Other tools import this module: build(), dump() and csv_folder() take a path and a
+schema.
 """
 
 from __future__ import annotations
@@ -183,6 +184,42 @@ def dump(path: Path, schema: str = "eoserv-0.7.0") -> Path:
         sdb.unlink(missing_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return path
+
+
+def _csv_field(value) -> str:
+    """RFC 4180, as Export-Csv -UseQuotes AsNeeded writes it; NULL is an empty field without quotes."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text == "" or any(c in text for c in ',"\r\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def csv_folder(folder: Path, schema: str = "etheos-0.7.1") -> Path:
+    """The same source as a folder of TABLE.csv files, as SQL Server's tools export etheos's tables (UTF-8 with the
+    byte order mark, CRLF, a header row; a table with no rows is an empty file, as Export-Csv leaves it)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.csv"):
+        old.unlink()
+    sdb = folder / "csv-source.sdb"
+    build(sdb, schema)
+    con = sqlite3.connect(str(sdb))
+    try:
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid")]
+        for table in tables:
+            cursor = con.execute(f"SELECT * FROM `{table}`")
+            rows = cursor.fetchall()
+            text = ""
+            if rows:
+                lines = [",".join(_csv_field(d[0]) for d in cursor.description)]
+                lines += [",".join(_csv_field(v) for v in row) for row in rows]
+                text = "\r\n".join(lines) + "\r\n"
+            (folder / f"{table}.csv").write_bytes(text.encode("utf-8-sig"))
+    finally:
+        con.close()
+        sdb.unlink(missing_ok=True)
+    return folder
 
 
 def main() -> int:

@@ -22,7 +22,7 @@
 //                                                         is checked, never changed)
 //   verity-dbtool setup --mysql --user NAME ...           a MariaDB database, every table, and a user with SELECT,
 //                                                         INSERT, UPDATE and DELETE only (tools/Setup.h)
-//   verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH ... --to <db.sqlite> | --config FILE
+//   verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH|csv:DIR ... --to <db.sqlite> | --config FILE
 //                                                         the source's accounts, characters, guilds and bans
 //                                                         (--check, --dry-run, --report json; exit codes 0-6)
 //   verity-dbtool verify-import --from ... --to ...      the source mapped again and compared with the target, field
