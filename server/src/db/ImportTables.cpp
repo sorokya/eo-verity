@@ -1,6 +1,7 @@
 #include "db/ImportTables.h"
 
 #include "db/PasswordStore.h"
+#include "resume/Resume.h"
 
 namespace verity::db {
 
@@ -44,6 +45,15 @@ bool HasImportPasswordsTable(Connection& c)
 bool HasImportRunsTable(Connection& c)
 {
     return hasTable(c, kImportRunsTable);
+}
+
+void ClearResumeTokens(Connection& c, std::optional<long long> ident)
+{
+    if (!hasTable(c, resume::kTokensTable)) {
+        return;
+    }
+    c.exec(std::string("DELETE FROM ") + resume::kTokensTable +
+           (ident ? " WHERE ident_account = " + std::to_string(*ident) : std::string()));
 }
 
 std::vector<ImportedPasswordRow> TakeImportedPasswords(Connection& c)

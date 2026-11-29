@@ -156,6 +156,8 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
             fs::remove(staging, ignored);
             StageConverted(staging.string(), context.sqliteSchema, rows);
         }
+        // every account the load writes may take an ident a resume token names (A-RESUME): none survives it
+        db::ClearResumeTokens(target);
         db::ImportRun run;
         if (pending) {
             run = *pending;
@@ -889,6 +891,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 target->exec(std::string("DELETE FROM ") + table);
             }
         }
+        db::ClearResumeTokens(*target); // the accounts it writes may take an ident a token names (A-RESUME)
         WriteConverted(*target, rows);
         const long long run = db::RecordImportRun(*target, report.sourceKind, report.fingerprint.substr(7), started,
                                                   static_cast<long long>(std::time(nullptr)));
@@ -1260,6 +1263,7 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
         if (db::HasImportPasswordsTable(*c)) {
             c->exec("DELETE FROM endl_import_passwords WHERE ident_account = " + ident);
         }
+        db::ClearResumeTokens(*c, std::stoll(ident)); // as the server does on a password change (A-RESUME)
         *context.out << "set-password: " << account << " has a new password\n";
         return kExitDone;
     } catch (const std::exception& e) {

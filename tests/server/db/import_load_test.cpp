@@ -446,10 +446,14 @@ TEST_F(ImportMariaDb, ReplaceBacksUpThenEmptiesTheTarget)
     ASSERT_EQ(import().code, imp::kExitDone);
     source_.account("carol");
     EXPECT_EQ(import().code, imp::kExitTargetNotReady); // another source now, and the target has rows
+    // a resume token of the old alice (ident 1) must not log in to the new account with that ident
+    asAdmin()->exec("INSERT INTO endl_resume_tokens (token_hash, ident_account, ident_character, issued, expires) "
+                    "VALUES ('aa', 1, 1, 1, NULL)");
     const Outcome r = import({"--replace"});
     ASSERT_EQ(r.code, imp::kExitDone) << r.out << r.err;
     auto c = asUser();
     EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_accounts")->rows[0][0].value_or(""), "3");
+    EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_resume_tokens")->rows[0][0].value_or(""), "0");
     std::ifstream backup(source_.dir() / "backup-2.sql");
     const std::string text((std::istreambuf_iterator<char>(backup)), std::istreambuf_iterator<char>());
     EXPECT_NE(text.find("INSERT INTO `endl_accounts`"), std::string::npos);

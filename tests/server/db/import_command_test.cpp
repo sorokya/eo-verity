@@ -3,6 +3,7 @@
 #include "db/Database.h"
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
+#include "resume/Resume.h"
 #include "security/Password.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
@@ -89,6 +90,12 @@ public:
         auto c = verity::db::MakeSqliteConnection(target_.string());
         c->open();
         return c->query(sql)->rows[0][0].value_or("NULL");
+    }
+    void exec(const std::string& sql) const
+    {
+        auto c = verity::db::MakeSqliteConnection(target_.string());
+        c->open();
+        c->exec(sql);
     }
 
 private:
@@ -651,6 +658,24 @@ TEST(ImportCommand, ARecentServerLogIsWarnedOf)
     const Outcome r = op.import({"--check"});
     EXPECT_EQ(r.code, imp::kExitDone);
     EXPECT_NE(r.all().find("stop the server before an import"), std::string::npos);
+}
+
+// A resume token is keyed by ident_account (A-RESUME): one an import leaves behind would log in to the imported
+// account that takes its ident, and one set-password leaves would outlive the password it was issued under.
+TEST(ImportCommand, AnImportAndSetPasswordLeaveNoResumeTokenBehind)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.exec(verity::resume::kTokensSchema);
+    const std::string tokens = std::string("INSERT INTO ") + verity::resume::kTokensTable +
+                               " (token_hash, ident_account, ident_character, issued, expires) VALUES ";
+    op.exec(tokens + "('aa', 1, 1, 1, NULL), ('bb', 7, 3, 1, NULL)");
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_resume_tokens"), "0");
+
+    op.exec(tokens + "('cc', 1, 1, 1, NULL), ('dd', 2, 2, 1, NULL)");
+    ASSERT_EQ(op.run(imp::SetPassword, {op.target().string(), "alice"}, "NewPass1\n").code, imp::kExitDone);
+    EXPECT_EQ(op.count("SELECT group_concat(token_hash) FROM endl_resume_tokens"), "dd"); // alice's (1) is gone
 }
 
 TEST(ImportCommand, SetPasswordNeverTakesThePasswordFromTheCommandLine)
