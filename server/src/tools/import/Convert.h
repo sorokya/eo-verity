@@ -32,6 +32,22 @@ std::string fromUtf8(const std::string& s, bool& unmappable);
 
 using Entries = std::vector<std::pair<long long, long long>>;
 
+// One quest of a character's progress as its source keeps it (EOSERV_IMPORT.md 6.3), for ConverterBase::quests.
+struct QuestProgress {
+    enum class Kind {
+        Active,   // being done, at stateName
+        Ended,    // ended (End): the original's history, where a quest never starts again
+        Restarts, // done for now but not ended (a daily reset): the original starts it again
+    };
+    long long questId = 0;
+    Kind kind = Kind::Active;
+    std::string stateName;                  // an active quest's source state, lower case; "" when it has none
+    std::string unnamed;                    // why an active quest has no state name (the issue's detail)
+    long long npcKills = 0;                 // the one NPC's kill count; -1 when it counts more than one NPC
+    long long playerKills = 0;              // its player kill count
+    std::vector<std::string> otherProgress; // progress the original has no counter for ("useditem/5=2", ...)
+};
+
 // DetectSchema for a database with REOSERV's tables (Reoserv.cpp): fills report.sourceKind and sourceSchema; false for
 // a legacy REOSERV database, one missing a table or column the import reads, or another --source than reoserv.
 bool DetectReoserv(const Source& source, const std::string& requestedKind, Report& report);
@@ -64,6 +80,15 @@ protected:
     void checkId(long long id, const char* pub, const std::string& key, const std::string& field);
     // The two 255-byte columns of a list; what does not fit is reported as blob_overflow.
     std::pair<std::string, std::string> blob(const Entries& entries, const std::string& key, const char* field);
+    // A character's quests into the original's questcache (active quests, "id:state:version:c1:...:c5:", then "EOF",
+    // one column) and questblob/questblob2 (ended quests, "id:", then "EOF", two columns), through world-map.json's
+    // translated quests: a state by its name in `states`, the KilledNpcs count in its `counters` slot.
+    struct QuestColumns {
+        std::string cache;
+        std::string history1;
+        std::string history2;
+    };
+    QuestColumns quests(const std::vector<QuestProgress>& progress, const std::string& key, const char* field);
     // hp_max, mp_max and sp_max replayed from the level (LevelBase), reported once for `written` characters.
     void reportBaseStats(std::size_t written);
     // The source's tables with rows that the conversion did not read.

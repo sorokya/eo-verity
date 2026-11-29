@@ -1,6 +1,7 @@
 #include "tools/import/Convert.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <ctime>
 #include <exception>
@@ -299,6 +300,116 @@ std::pair<std::string, std::string> ConverterBase::blob(const Entries& entries, 
               lost);
     }
     return columns;
+}
+
+namespace {
+
+// The original's quest counters per quest (Playerquest.h).
+constexpr std::size_t kQuestCounters = 5;
+// questcache is one 255-byte column (Players.cpp's save); questblob two.
+constexpr std::size_t kColumnBytes = 255;
+
+} // namespace
+
+ConverterBase::QuestColumns ConverterBase::quests(const std::vector<QuestProgress>& progress, const std::string& key,
+                                                  const char* field)
+{
+    std::vector<std::string> active;
+    std::vector<long long> ended;
+    for (const QuestProgress& p : progress) {
+        const std::string where = "quest " + std::to_string(p.questId);
+        const auto q = options_.world.questMap.find(p.questId);
+        if (q == options_.world.questMap.end()) {
+            issue("quest_progress_dropped", "characters", key, field,
+                  where + " was not translated" + (options_.world.given ? "" : " (no world-map.json given)"));
+            continue;
+        }
+        const WorldQuest& quest = q->second;
+        if (p.kind == QuestProgress::Kind::Restarts) {
+            continue;
+        }
+        if (p.kind == QuestProgress::Kind::Ended) {
+            if (std::find(ended.begin(), ended.end(), quest.id) == ended.end()) {
+                ended.push_back(quest.id);
+            }
+            continue;
+        }
+        if (p.stateName.empty()) {
+            issue("quest_progress_dropped", "characters", key, field, where + ": " + p.unnamed);
+            continue;
+        }
+        const auto index = quest.states.find(p.stateName);
+        if (index == quest.states.end()) {
+            issue("quest_progress_dropped", "characters", key, field,
+                  where + ": its state " + p.stateName + " is not in the translated quest");
+            continue;
+        }
+        std::array<long long, kQuestCounters> counters{};
+        counters.fill(0);
+        const auto slot = quest.counters.find(p.stateName);
+        if (slot != quest.counters.end() && slot->second >= 0 && slot->second < static_cast<int>(kQuestCounters) &&
+            p.npcKills >= 0) {
+            counters[static_cast<std::size_t>(slot->second)] = p.npcKills;
+        } else if (p.npcKills != 0) {
+            issue("quest_counter_reset", "characters", key, field,
+                  where + ": its NPC kill counts start at 0: the state " + p.stateName +
+                      " has no single KilledNpcs counter to hold them");
+        }
+        if (p.playerKills != 0) {
+            issue("quest_counter_reset", "characters", key, field,
+                  where + ": its player kill count " + std::to_string(p.playerKills) + " starts at 0");
+        }
+        if (!p.otherProgress.empty()) {
+            std::string list;
+            for (const std::string& other : p.otherProgress) {
+                list += (list.empty() ? "" : ", ") + other;
+            }
+            issue("quest_counter_reset", "characters", key, field,
+                  where + ": the original keeps no " + list + ": it starts at 0");
+        }
+        std::string entry =
+            std::to_string(quest.id) + ":" + std::to_string(index->second) + ":" + std::to_string(quest.version) + ":";
+        for (const long long c : counters) {
+            entry += std::to_string(c) + ":";
+        }
+        active.push_back(entry);
+    }
+    QuestColumns out;
+    Entries lost;
+    for (const std::string& entry : active) {
+        if (out.cache.size() + entry.size() + 3 > kColumnBytes) {
+            lost.emplace_back(std::stoll(entry.substr(0, entry.find(':'))), 0);
+            continue;
+        }
+        out.cache += entry;
+    }
+    out.cache += "EOF";
+    if (!lost.empty()) {
+        issue("blob_overflow", "characters", key, field,
+              std::to_string(active.size()) + " active quests; " + std::to_string(lost.size()) +
+                  " did not fit the original's 255-byte questcache column",
+              lost);
+    }
+    std::string history;
+    Entries lostEnded;
+    for (const long long questId : ended) {
+        const std::string entry = std::to_string(questId) + ":";
+        if (history.size() + entry.size() + 3 > 2 * kColumnBytes) {
+            lostEnded.emplace_back(questId, 0);
+            continue;
+        }
+        history += entry;
+    }
+    history += "EOF";
+    if (!lostEnded.empty()) {
+        issue("blob_overflow", "characters", key, field,
+              std::to_string(ended.size()) + " ended quests; " + std::to_string(lostEnded.size()) +
+                  " did not fit the original's two 255-byte questblob columns",
+              lostEnded);
+    }
+    out.history1 = history.substr(0, std::min(history.size(), kColumnBytes));
+    out.history2 = history.size() > kColumnBytes ? history.substr(kColumnBytes) : std::string();
+    return out;
 }
 
 void ConverterBase::reportBaseStats(std::size_t written)
