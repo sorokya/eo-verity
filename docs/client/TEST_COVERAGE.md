@@ -107,6 +107,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | Touch: mouse buttons | U/touch-timing "a tap lifted at 120 ms...", "a press lifted at 900 ms...", "...10 px..." |
 | Touch: tile under the finger | U/touch-timing "a tap: the pointer rests 130 ms...", "a long press: the pointer..." |
 | Touch: K's keys | U/touch-timing "an Alt shortcut...", "two Tabs go 408 ms apart..."; controls: gate |
+| Touch: a click draws its result | L/LegacyTest.cpp (c) "The mouse button hook runs right after..."; gate: mobile-shop.steps, k-mobile-shop.steps |
 | Touch: Sit reads Stand | U/controls-sit (the label follows verity-sit; a tap sends F11 only); gate: mobile-sit.steps, k-mobile-sit.steps |
 | Start with no click | gate: audio unlock needs a real user gesture (start.mjs) |
 | Start-up file check | gate: Emscripten FS of the loaded program (missing-file.mjs) |
