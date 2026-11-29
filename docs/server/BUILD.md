@@ -14,7 +14,7 @@
 
 ## Configure, build, test
 
-A server that players use is a release build. On Windows, run from a "x64 Native Tools" prompt (or let `check.py`
+A server that players use is a release build. On Windows, run from a "x64 Native Tools" prompt (or let `verity-check`
 load vcvars itself):
 
     cmake --preset windows-clang-release
@@ -91,7 +91,7 @@ More test runs, all optional:
   - a console `restart` with four players in the game: close code 4001, exit code 75, and each player resumes on a
     new server process at the saved position.
 
-  `check.py --root` runs it.
+  `verity-check --root` runs it.
 - **The packet fuzzer under AddressSanitizer** (SEMANTICS.md S-AV). In the deps image, `server/docker/fuzz.sh`
   builds the `linux-clang-asan` preset and runs `server/tools/fuzz_packets.py` against it: every family and action
   with boundary-length, break-byte, NUL and random data, from characters that are in the game (`--admin`: with
@@ -111,7 +111,7 @@ More test runs, all optional:
     The connection then gets nothing, not even pings, and ignores what it is sent, until the third ping round
     after it removes it: within a minute at 20 s a round, 62 to 99 s measured on a debug build. Other players are
     answered as usual meanwhile.
-  - `--short` is the gate's run: `check.py --root` runs it as its `fuzz` stage (`--no-fuzz` leaves it out), and with
+  - `--short` is the gate's run: `verity-check --root` runs it as its `fuzz` stage (`--no-fuzz` leaves it out), and with
     `--sanitizers` against the asan build, whose reports fail it. It fuzzes the families the 0.3 work touches, from
     both clients, with every 0.3 payload and 2 of the random ones per family and action, in about twelve minutes:
     most packets end their connection, and each costs a new login.
@@ -152,7 +152,7 @@ stopping at its settings before it opens a port. The last line is `test_quick: O
   layout the server's own loaders read, because the loaders need files (a missing one makes its loader try the next
   file number for ever) and the licensed game data must not be needed or copied.
 - Left out, because they open a socket or start a process: the `Listeners`, `Proxies` and `SocketFixture` suites and
-  `ConsoleDeathTest`. check.py's gate runs them on every preset.
+  `ConsoleDeathTest`. verity-check runs them on every preset.
 - A test that needs an input it does not have prints `SKIPPED: <what>: needs <input>`, one line per input (for
   example the MariaDB backend's tests: `needs VERITY_TEST_MYSQL=host:port`); a skip that only another build can run
   says `needs another build (...)`.
@@ -160,25 +160,37 @@ stopping at its settings before it opens a port. The last line is `test_quick: O
 docs/server/COVERAGE.md maps each ADAPTATIONS.md row and each server CHANGELOG item to its tests, in this suite and
 in the gate; a row is never covered by a live flow alone.
 
-The long gates stay the release gates: check.py below (every compiler, the sanitizers, the live flows with `--root`,
-the fuzzer, the lockstep replays).
+The long gates stay the release gates: verity-check below (every compiler, the sanitizers, the live flows with
+`--root`, the fuzzer, the lockstep replays).
 
 ## The check gate
 
-Every commit passes:
+The gate is `verity-check` (tools/check). It is built by a preset of its own, `windows-tools` (`linux-tools`,
+`macos-tools`), into `build/<preset>/`, a folder no step of the gate builds, so it never has to relink the program
+that is running it. Build it once, and again after a change under tools/:
 
-    python -I server/tools/check.py              # format, source ledger, all compilers of this OS, Debug and Release
-    python -I server/tools/check.py --quick      # format, source ledger, primary compiler only (Debug and Release)
-    python -I server/tools/check.py --sanitizers --tidy
+    cmake --preset windows-tools
+    cmake --build --preset windows-tools
+
+Then, from the repository's root, every commit passes:
+
+    build/windows-tools/tools/check/verity-check              # every compiler of this OS, Debug and Release
+    build/windows-tools/tools/check/verity-check --quick      # the primary compiler only (Debug and Release)
+    build/windows-tools/tools/check/verity-check --sanitizers --tidy
+
+Every program it starts runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere). On Windows it loads the
+Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) still run the
+Python flows under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py` (`python3` and
+`python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with them.
 
 The source ledger needs the 0.0.28 archive's `GameServer` folder: `--archive DIR`, `VERITY_ARCHIVE`, or
 `VERITY_GAME_DATA` naming a folder laid out as the 0.0.28 archive (its `GameServer`). Without one the step is
 skipped and says so (`== check: ledger SKIPPED: needs the 0.0.28 GameServer source ...`); every other step runs, and
 the last line is `check: OK (skipped: ledger)`, so a green run never hides a step that did not run. An archive that is
 named but has no `src/` stops the run, as does `--replays` without one. (Decision: a gate missing an outside input
-skips that step by name, never passes it silently and never crashes; server/tools/test_check.py tests it.)
+skips that step by name, never passes it silently and never crashes; tools/check/tests/check_test.cpp tests it.)
 
-Two other outside inputs. `VCPKG_ROOT` must name a vcpkg checkout: without it check.py stops at once ("check: set
+Two other outside inputs. `VCPKG_ROOT` must name a vcpkg checkout: without it verity-check stops at once ("set
 VCPKG_ROOT to a vcpkg checkout"), before the format step, since every later step builds. `--oracle DIR` (default:
 `oracle-out` next to the repository, outside the clone) holds the oracle captures; only the live stages read it
 (`--root`: the packet tests' trace-confirmed files, and `--replays`).

@@ -66,7 +66,7 @@ Details: [docs/client/ARCHITECTURE.md](docs/client/ARCHITECTURE.md).
 - **End to end** (`tests/e2e`): the real wasm client in headless Chrome against a real local server, walking the
   features in [docs/client/FEATURES.md](docs/client/FEATURES.md) with screenshots and packet logs. Duos cover what
   needs two players. Also: presentation at many screen sizes, loading on slow networks, reconnects, phones.
-- **Gates**: `client/tools/check.py` and `server/tools/check.py` run before every commit.
+- **Gates**: `client/tools/check.py` and `verity-check` (tools/check) run before every commit.
 
 ## Documents
 

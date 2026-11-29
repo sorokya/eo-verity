@@ -29,7 +29,7 @@ After every packet the server did not drop the connection for, the connection mu
 refresh in the game, the recover button before it. One that stays open but no longer answers would take the packets
 after it nowhere, so it is closed and the next packet goes on a new one; the packets that silenced a connection are
 counted at the end ("silenced after"). Before this check a run could send most of its packets into such a
-connection without knowing it. --short is the gate's run (check.py, "fuzz"): the
+connection without knowing it. --short is the gate's run (verity-check, "fuzz"): the
 families the 0.3 work touches, both versions, one pass, every 0.3 payload and SHORT_PER_ACTION of the random ones per
 family and action; without it (the longer run) every family and every payload, as before, with --rounds and --seed
 for more. --minutes bounds a run: a run that reaches it fails, so its families are not called fuzzed.
