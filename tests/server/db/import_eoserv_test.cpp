@@ -268,6 +268,25 @@ TEST(ImportEoserv, TheBaseHpTpAndSpAreTheOriginalsLevelUpsWithEverySecondRandomO
     EXPECT_EQ(imp::LevelBase(250).hp, imp::LevelBase(250).hp); // deterministic
 }
 
+TEST(ImportEoserv, TheReplayedBaseStatsAreReportedOnceAsAnEstimate)
+{
+    EoservSource source;
+    source.account("alice");
+    source.character("one", "alice", "level = 5");
+    source.character("two", "alice", "level = 40");
+    source.character("ghost", "nobody");
+    const Result r = convert(source);
+    const auto estimated = issues(r.report, "base_stats_estimated");
+    ASSERT_EQ(estimated.size(), 1U);
+    EXPECT_EQ(imp::SeverityOf("base_stats_estimated"), imp::Severity::Info);
+    EXPECT_NE(estimated[0].detail.find("of 2 character(s)"), std::string::npos) << estimated[0].detail;
+    EXPECT_NE(estimated[0].detail.find("hp 2 + r + level/10"), std::string::npos);
+
+    EoservSource none;
+    none.account("bob");
+    EXPECT_TRUE(issues(convert(none).report, "base_stats_estimated").empty()) << "no character, no estimate";
+}
+
 TEST(ImportEoserv, ClassZeroBecomesOneAndKarmaIsHeldToTheOriginalsRange)
 {
     EoservSource source;
@@ -691,11 +710,38 @@ TEST(ImportEoserv, TheReportSchemaListsEveryIssueCodeWithItsSeverity)
         ASSERT_NE(severities->find(code.text), nullptr) << code.text;
         EXPECT_EQ(severities->find(code.text)->text, imp::SeverityName(imp::SeverityOf(code.text))) << code.text;
     }
-    for (const char* code :
-         {"character_orphaned", "ban_hdid_not_carried", "inn_index_conflict", "value_clamped", "vendor_id_assigned"}) {
+    for (const char* code : {"character_orphaned", "ban_hdid_not_carried", "inn_index_conflict", "value_clamped",
+                             "vendor_id_assigned", "base_stats_estimated"}) {
         EXPECT_NE(severities->find(code), nullptr) << code;
     }
     EXPECT_THROW(imp::SeverityOf("no_such_code"), std::logic_error);
+}
+
+TEST(ImportEoserv, TheAcceptLossSchemaListsEveryLossCode)
+{
+    std::ifstream in(VERITY_ACCEPT_LOSS_SCHEMA, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const imp::JsonValue schema = imp::ParseJson(text);
+    ASSERT_EQ(schema.kind, imp::JsonValue::Kind::Object) << VERITY_ACCEPT_LOSS_SCHEMA;
+    const imp::JsonValue* node = &schema;
+    for (const char* step : {"properties", "accept", "items", "properties", "code", "enum"}) {
+        node = node->find(step);
+        ASSERT_NE(node, nullptr) << step;
+    }
+    const imp::JsonValue* codes = node;
+    std::size_t n = 0;
+    for (const auto& code : codes->items) {
+        EXPECT_EQ(imp::SeverityOf(code.text), imp::Severity::Loss) << code.text;
+        ++n;
+    }
+    std::ifstream reportIn(VERITY_IMPORT_REPORT_SCHEMA, std::ios::binary);
+    const std::string reportText{std::istreambuf_iterator<char>(reportIn), std::istreambuf_iterator<char>()};
+    std::size_t losses = 0;
+    const imp::JsonValue report = imp::ParseJson(reportText); // kept: the loop must not outlive it
+    for (const auto& [code, severity] : report.find("x-severity")->members) {
+        losses += severity.text == "loss" ? 1 : 0;
+    }
+    EXPECT_EQ(n, losses);
 }
 
 } // namespace

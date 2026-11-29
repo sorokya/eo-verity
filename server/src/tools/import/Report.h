@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,6 +44,20 @@ enum ExitCode : int {
     kExitResume = 6,
 };
 
+// An --accept-loss-file (docs/server/accept-loss.schema.json, shared with the world tool): the losses the operator
+// accepts, each a code and, optionally, the file, table, key and field of one instance.
+struct AcceptedLoss {
+    std::string code;
+    std::optional<std::string> file; // the world tool's issues name a file; the import's never do
+    std::optional<std::string> table;
+    std::optional<std::string> key;
+    std::optional<std::string> field;
+
+    bool covers(const Issue& issue) const;
+};
+// Reads and checks the file; throws std::invalid_argument naming what is wrong (a usage error, exit 2).
+std::vector<AcceptedLoss> ReadAcceptedLosses(const std::string& text, const std::string& tool);
+
 struct Report {
     std::string tool = "verity-dbtool import-eoserv";
     std::string version;
@@ -58,7 +73,9 @@ struct Report {
     std::map<std::string, Count> counts;
     std::map<std::string, std::size_t> passwords; // scheme -> accounts; "reset_required"
     std::vector<Issue> issues;
-    std::string note; // one line for the operator: why the run stopped, or what it did
+    std::string acceptedBy;       // --accept-loss-file: the file whose list covered every loss
+    std::vector<Issue> uncovered; // --accept-loss-file: the losses its list did not cover
+    std::string note;             // one line for the operator: why the run stopped, or what it did
     int exitCode = kExitDone;
 
     void add(Issue issue) { issues.push_back(std::move(issue)); }

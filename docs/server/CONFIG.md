@@ -215,7 +215,9 @@ from.
     [--world-map <world-map.json>]` (or `--from dump:<file.sql>`) fills that database from an EOSERV or etheos one.
     `--source-dir` is the source server's folder, read for `PasswordSalt` and `SeoseCompat` (or give the salt with
     `--salt-file`). `--check` reports and `--dry-run` converts into a scratch copy; neither writes the target.
-    Every run that would lose data stops with exit code 3 unless given `--accept-loss`; `--report json` prints the
+    Every run that would lose data stops with exit code 3 unless given `--accept-loss`, or `--accept-loss-file
+    <file.json>` listing the losses accepted (docs/server/accept-loss.schema.json; the run goes on only when the list
+    covers every loss, and otherwise names what it leaves out); `--report json` prints the
     report (docs/server/import-report.schema.json) and `--report-file` saves it. The import takes a backup first
     (`--backup`, else `backups/import-<time>.sqlite`) and writes in one transaction. **Stop the server first:** the
     original keeps no lock, so the import warns when the server's `logs/` changed in the last ten minutes, and

@@ -165,6 +165,7 @@
               "ban_expired_skipped",
               "ban_hdid_not_carried",
               "ban_timed_not_carried",
+              "base_stats_estimated",
               "blob_overflow",
               "character_orphaned",
               "config_not_carried",
@@ -189,6 +190,7 @@
               "quest_progress_dropped",
               "race_spawns_not_carried",
               "schema_unknown",
+              "source_missing",
               "source_unreadable",
               "speech_frequency_not_carried",
               "table_not_carried",
@@ -265,6 +267,38 @@
         }
       }
     },
+    "accepted_by": {
+      "type": "string",
+      "description": "--accept-loss-file: the file whose list covered every loss"
+    },
+    "uncovered": {
+      "description": "--accept-loss-file: the losses its list did not cover",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "note": {
       "type": "string"
     },
@@ -297,6 +331,7 @@
     "ban_expired_skipped": "info",
     "ban_hdid_not_carried": "loss",
     "ban_timed_not_carried": "loss",
+    "base_stats_estimated": "info",
     "blob_overflow": "loss",
     "character_orphaned": "loss",
     "config_not_carried": "loss",
@@ -321,6 +356,7 @@
     "quest_progress_dropped": "loss",
     "race_spawns_not_carried": "loss",
     "schema_unknown": "error",
+    "source_missing": "loss",
     "source_unreadable": "error",
     "speech_frequency_not_carried": "loss",
     "table_not_carried": "loss",

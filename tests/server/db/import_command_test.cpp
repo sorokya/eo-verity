@@ -226,6 +226,99 @@ TEST(ImportCommand, ATargetWithOtherRowsNeedsReplaceAndNeverWhileACharacterIsOnl
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_accounts"), "2");
 }
 
+// --accept-loss-file (docs/server/accept-loss.schema.json): an unattended run goes on when the operator's list
+// covers every loss, and stops with exit 3, naming what it does not cover, when it does not.
+TEST(ImportCommand, AnAcceptLossFileThatCoversEveryLossLetsTheImportGoOn)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().character("ghost", "nobody"); // character_orphaned
+    const fs::path every = op.dir() / "every.json";
+    std::ofstream(every) << R"({"format": 1, "tool": "verity-dbtool import-eoserv",
+                                "accept": [{"code": "character_orphaned"}]})";
+    const Outcome check = op.import({"--check", "--accept-loss-file", every.string()});
+    EXPECT_EQ(check.code, imp::kExitDone) << check.all();
+    const Outcome imported = op.import({"--accept-loss-file", every.string(), "--report", "json"});
+    ASSERT_EQ(imported.code, imp::kExitDone) << imported.all();
+    const imp::JsonValue report = imp::ParseJson(imported.out);
+    EXPECT_EQ(report.find("accepted_by")->text, every.string());
+    EXPECT_EQ(report.find("summary")->find("loss")->number, 1) << "the accepted loss stays in the report";
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_characters"), "1");
+}
+
+TEST(ImportCommand, AnAcceptLossFileCoversOneInstanceByItsFields)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().character("ghost", "nobody");
+    const fs::path one = op.dir() / "one.json";
+    std::ofstream(one) << R"({"format": 1, "accept": [
+        {"code": "character_orphaned", "table": "characters", "key": "name=ghost", "field": "account"}]})";
+    EXPECT_EQ(op.import({"--dry-run", "--accept-loss-file", one.string()}).code, imp::kExitDone);
+    const fs::path other = op.dir() / "other.json";
+    std::ofstream(other) << R"({"format": 1, "accept": [{"code": "character_orphaned", "key": "name=someone"}]})";
+    EXPECT_EQ(op.import({"--dry-run", "--accept-loss-file", other.string()}).code, imp::kExitLoss);
+    // the world tool's entries name a file: none of the import's issues has one
+    const fs::path file = op.dir() / "file.json";
+    std::ofstream(file) << R"({"format": 1, "accept": [{"code": "character_orphaned", "file": "pub/dat001.eif"}]})";
+    EXPECT_EQ(op.import({"--dry-run", "--accept-loss-file", file.string()}).code, imp::kExitLoss);
+}
+
+TEST(ImportCommand, AnUncoveredLossStopsEveryModeAndIsListedAfterTheFullConversion)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().character("ghost", "nobody");
+    op.source().character("veteran", "alice", "level = 300"); // level_clamped, not on the list
+    const fs::path partial = op.dir() / "partial.json";
+    std::ofstream(partial) << R"({"format": 1, "accept": [{"code": "character_orphaned"}]})";
+    const std::string before = bytesOf(op.target());
+    for (const char* mode : {"--check", "--dry-run", ""}) {
+        std::vector<std::string> args = {"--accept-loss-file", partial.string(), "--report", "json"};
+        if (*mode != '\0') {
+            args.emplace_back(mode);
+        }
+        const Outcome r = op.import(args);
+        EXPECT_EQ(r.code, imp::kExitLoss) << mode;
+        const imp::JsonValue report = imp::ParseJson(r.out);
+        const imp::JsonValue* uncovered = report.find("uncovered");
+        ASSERT_NE(uncovered, nullptr) << mode;
+        ASSERT_EQ(uncovered->items.size(), 1U) << mode;
+        EXPECT_EQ(uncovered->items[0].find("code")->text, "level_clamped");
+        EXPECT_EQ(uncovered->items[0].find("key")->text, "name=veteran");
+        EXPECT_EQ(report.find("accepted_by"), nullptr);
+        // the conversion ran to its end: every character was read, and a check or dry run converted the two it keeps
+        // (an import that stops writes none, and says so)
+        const imp::JsonValue* characters = report.find("counts")->find("characters");
+        EXPECT_EQ(characters->find("read")->number, 3) << mode;
+        EXPECT_EQ(characters->find("written")->number, *mode != '\0' ? 2 : 0) << mode;
+        EXPECT_NE(r.err.find("not accepted level_clamped"), std::string::npos) << mode;
+    }
+    EXPECT_EQ(bytesOf(op.target()), before);
+}
+
+TEST(ImportCommand, AnAcceptLossFileThatIsNotTheFormatIsExitTwo)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    int n = 0;
+    for (const char* text :
+         {R"({"format": 2, "accept": []})", R"({"format": 1})", R"({"format": 1, "accept": [], "extra": 1})",
+          R"({"format": 1, "accept": [{"code": "character_orphaned", "why": "x"}]})",
+          R"({"format": 1, "accept": [{"code": "defaulted"}]})",
+          R"({"format": 1, "accept": [{"code": "no_such_code"}]})",
+          R"({"format": 1, "tool": "verity-worldtool import", "accept": []})", "[1, 2]", "not json"}) {
+        const fs::path file = op.dir() / ("bad" + std::to_string(n++) + ".json");
+        std::ofstream(file) << text;
+        const Outcome r = op.import({"--check", "--accept-loss-file", file.string()});
+        EXPECT_EQ(r.code, imp::kExitUsage) << text << "\n" << r.all();
+    }
+    const fs::path good = op.dir() / "good.json";
+    std::ofstream(good) << R"({"format": 1, "accept": []})";
+    EXPECT_EQ(op.import({"--check", "--accept-loss", "--accept-loss-file", good.string()}).code, imp::kExitUsage);
+    EXPECT_EQ(op.import({"--check", "--accept-loss-file", (op.dir() / "missing.json").string()}).code, imp::kExitUsage);
+}
+
 TEST(ImportCommand, ARecentServerLogIsWarnedOf)
 {
     Operator op;

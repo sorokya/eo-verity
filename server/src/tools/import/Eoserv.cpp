@@ -500,6 +500,15 @@ private:
             out_.characters.push_back(std::move(row));
             ++count.written;
         }
+        // hp_max, mp_max and sp_max are not in EOSERV's table: they are replayed from the level (LevelBase), and the
+        // original drew one of each level's points with random(2), so they are an estimate.
+        if (count.written > 0) {
+            issue("base_stats_estimated", "characters", "", "level",
+                  "hp_max, mp_max and sp_max of " + std::to_string(count.written) +
+                      " character(s) are replayed from the level: from hp 10, tp 10, sp 20 at level 0, each level adds "
+                      "hp 2 + r + level/10, tp 2 + r and sp 1 + level/20, with r = 1 on even levels (the original drew "
+                      "r with random(2)), each at most 64000; a character's real values may differ by a few points");
+        }
     }
 
     void character(const Table& t, const Row& r, const std::string& key, TargetRow& row)

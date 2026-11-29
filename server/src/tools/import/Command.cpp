@@ -19,6 +19,7 @@
 #include <map>
 #include <optional>
 #include <ostream>
+#include <random>
 #include <sstream>
 
 namespace verity::import {
@@ -31,7 +32,8 @@ const char* const kUsage =
     "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
     "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos]\n"
     "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
-    "                                   [--report-file FILE] [--backup FILE] [--replace] [--accept-loss]\n";
+    "                                   [--report-file FILE] [--backup FILE] [--replace]\n"
+    "                                   [--accept-loss | --accept-loss-file FILE]\n";
 
 std::string readFile(const std::string& path)
 {
@@ -138,6 +140,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     bool json = false;
     bool replace = false;
     bool acceptLoss = false;
+    std::string acceptFile;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         auto value = [&](std::string& into) {
@@ -183,6 +186,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 replace = true;
             } else if (a == "--accept-loss") {
                 acceptLoss = true;
+            } else if (a == "--accept-loss-file") {
+                value(acceptFile);
             } else {
                 throw std::invalid_argument("unknown argument " + a);
             }
@@ -200,6 +205,17 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     if (from.empty()) {
         return usage("--from is needed");
+    }
+    if (acceptLoss && !acceptFile.empty()) {
+        return usage("--accept-loss and --accept-loss-file cannot both be given");
+    }
+    std::vector<AcceptedLoss> accepted;
+    if (!acceptFile.empty()) {
+        try {
+            accepted = ReadAcceptedLosses(readFile(acceptFile), report.tool);
+        } catch (const std::exception& e) {
+            return usage("--accept-loss-file " + acceptFile + ": " + e.what());
+        }
     }
     if (to.empty() == config.empty()) {
         return usage("give the target with --to or --config (one of them)");
@@ -364,16 +380,45 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         }
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
-    const bool losses = report.countOf(Severity::Loss) > 0;
+    bool losses = report.countOf(Severity::Loss) > 0;
+    if (losses && !acceptFile.empty()) {
+        // every loss must be on the operator's list; then the list stands for --accept-loss
+        for (const Issue& issue : report.issues) {
+            if (SeverityOf(issue.code) != Severity::Loss) {
+                continue;
+            }
+            bool covered = false;
+            for (const AcceptedLoss& a : accepted) {
+                covered = covered || a.covers(issue);
+            }
+            if (!covered) {
+                report.uncovered.push_back(issue);
+            }
+        }
+        if (report.uncovered.empty()) {
+            acceptLoss = true;
+            report.acceptedBy = acceptFile;
+        }
+    }
     if (report.mode == "check") {
-        report.note = losses ? "checked: losses found (a dry run lists them the same way); nothing written"
-                             : "checked: nothing written";
-        return finish(report, losses ? kExitLoss : kExitDone, json, reportFile, context);
+        const bool stop = losses && !acceptLoss;
+        report.note = !losses ? "checked: nothing written"
+                      : stop  ? "checked: losses found (a dry run lists them the same way); nothing written"
+                              : "checked: losses found, all accepted; nothing written";
+        if (stop && !acceptFile.empty()) {
+            report.note = "checked: " + std::to_string(report.uncovered.size()) + " loss(es) not in " + acceptFile +
+                          "; nothing written";
+        }
+        return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
     }
     if (report.mode == "dry-run") {
         // The whole conversion into a temporary database, then deleted: the rows must go in as the target takes them.
+        // Its name draws from std::random_device: std::rand() is unseeded, so two dry runs started in the same second
+        // (two operators, or the tests' processes) took the same file and the second failed.
+        std::random_device random;
         const fs::path temp =
-            fs::temp_directory_path() / ("verity-import-" + utcStamp() + "-" + std::to_string(std::rand()) + ".sqlite");
+            fs::temp_directory_path() /
+            ("verity-import-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
         try {
             db::CreateSqliteDatabase(temp.string(), context.sqliteSchema);
             {
@@ -395,13 +440,20 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         const bool stop = losses && !acceptLoss;
         report.note = stop ? "nothing written (dry run). To import with these losses: add --accept-loss"
                            : "nothing written (dry run)";
+        if (stop && !acceptFile.empty()) {
+            report.note = "nothing written (dry run): " + std::to_string(report.uncovered.size()) +
+                          " loss(es) not in " + acceptFile;
+        }
         return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
     }
     if (losses && !acceptLoss) {
         for (auto& [table, count] : report.counts) {
             count.written = 0;
         }
-        report.note = "losses found: nothing written. Read them (a --dry-run lists them), then add --accept-loss";
+        report.note = acceptFile.empty()
+                          ? "losses found: nothing written. Read them (a --dry-run lists them), then add --accept-loss"
+                          : "losses found: nothing written. " + std::to_string(report.uncovered.size()) +
+                                " of them are not in " + acceptFile;
         return finish(report, kExitLoss, json, reportFile, context);
     }
     // -- the import: a backup first, then one transaction

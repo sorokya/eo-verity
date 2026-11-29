@@ -19,12 +19,12 @@ Severity SeverityOf(const std::string& code)
         "arenas_not_carried",      "formulas_not_carried",  "race_spawns_not_carried",
         "level_tiers_not_carried", "ban_timed_not_carried", "speech_frequency_not_carried",
         "config_not_carried",      "table_not_carried",     "character_orphaned",
-        "ban_hdid_not_carried"};
+        "ban_hdid_not_carried",    "source_missing"};
     static const std::set<std::string> warnings = {
         "over_slot_limit", "name_too_long_for_client", "home_unknown",
         "item_unknown",    "password_reset_required",  "part_too_large_to_send"};
     static const std::set<std::string> infos = {"ban_expired_skipped", "quest_approximate", "defaulted",
-                                                "vendor_id_assigned"};
+                                                "vendor_id_assigned", "base_stats_estimated"};
     if (errors.count(code) != 0) {
         return Severity::Error;
     }
@@ -38,6 +38,84 @@ Severity SeverityOf(const std::string& code)
         return Severity::Info;
     }
     throw std::logic_error("an issue code EOSERV_IMPORT.md does not list: " + code);
+}
+
+bool AcceptedLoss::covers(const Issue& issue) const
+{
+    // the import's issues name no file (the world tool's do): an entry naming one covers none of them
+    return issue.code == code && (!file || file->empty()) && (!table || *table == issue.table) &&
+           (!key || *key == issue.key) && (!field || *field == issue.field);
+}
+
+std::vector<AcceptedLoss> ReadAcceptedLosses(const std::string& text, const std::string& tool)
+{
+    JsonValue file;
+    try {
+        file = ParseJson(text);
+    } catch (const JsonError& e) {
+        throw std::invalid_argument(std::string("not JSON: ") + e.what());
+    }
+    if (file.kind != JsonValue::Kind::Object) {
+        throw std::invalid_argument("not a JSON object");
+    }
+    for (const auto& [name, value] : file.members) {
+        if (name != "format" && name != "tool" && name != "accept") {
+            throw std::invalid_argument("unknown member \"" + name + "\"");
+        }
+    }
+    const JsonValue* format = file.find("format");
+    if (format == nullptr || format->kind != JsonValue::Kind::Number || format->number != 1) {
+        throw std::invalid_argument("\"format\" must be 1");
+    }
+    if (const JsonValue* named = file.find("tool"); named != nullptr) {
+        if (named->kind != JsonValue::Kind::String || named->text != tool) {
+            throw std::invalid_argument("it is for another tool (\"tool\" is not \"" + tool + "\")");
+        }
+    }
+    const JsonValue* accept = file.find("accept");
+    if (accept == nullptr || accept->kind != JsonValue::Kind::Array) {
+        throw std::invalid_argument("\"accept\" must be a list");
+    }
+    std::vector<AcceptedLoss> out;
+    for (const JsonValue& entry : accept->items) {
+        if (entry.kind != JsonValue::Kind::Object) {
+            throw std::invalid_argument("each \"accept\" entry must be an object");
+        }
+        AcceptedLoss loss;
+        for (const auto& [name, value] : entry.members) {
+            if (value.kind != JsonValue::Kind::String && value.kind != JsonValue::Kind::Number) {
+                throw std::invalid_argument("\"" + name + "\" must be text or a number");
+            }
+            const std::string given = value.kind == JsonValue::Kind::Number ? std::to_string(value.number) : value.text;
+            if (name == "code") {
+                loss.code = given;
+            } else if (name == "file") {
+                loss.file = given;
+            } else if (name == "table") {
+                loss.table = given;
+            } else if (name == "key") {
+                loss.key = given;
+            } else if (name == "field") {
+                loss.field = given;
+            } else {
+                throw std::invalid_argument("unknown member \"" + name + "\" in an \"accept\" entry");
+            }
+        }
+        if (loss.code.empty()) {
+            throw std::invalid_argument("an \"accept\" entry has no \"code\"");
+        }
+        bool isLoss = false;
+        try {
+            isLoss = SeverityOf(loss.code) == Severity::Loss;
+        } catch (const std::logic_error&) {
+            throw std::invalid_argument("\"" + loss.code + "\" is not an issue code");
+        }
+        if (!isLoss) {
+            throw std::invalid_argument("\"" + loss.code + "\" is not a loss: only losses are accepted");
+        }
+        out.push_back(std::move(loss));
+    }
+    return out;
 }
 
 const char* SeverityName(Severity severity)
@@ -130,6 +208,19 @@ std::string Report::json() const
     o << (first ? "],\n" : "\n  ],\n");
     o << "  \"summary\": { \"error\": " << countOf(Severity::Error) << ", \"loss\": " << countOf(Severity::Loss)
       << ", \"warning\": " << countOf(Severity::Warning) << ", \"info\": " << countOf(Severity::Info) << " },\n";
+    if (!acceptedBy.empty()) {
+        o << "  \"accepted_by\": " << JsonString(acceptedBy) << ",\n";
+    }
+    if (!uncovered.empty()) {
+        o << "  \"uncovered\": [";
+        for (std::size_t i = 0; i < uncovered.size(); ++i) {
+            const Issue& u = uncovered[i];
+            o << (i > 0 ? ",\n" : "\n") << "    { \"code\": " << JsonString(u.code)
+              << ", \"table\": " << JsonString(u.table) << ", \"key\": " << JsonString(u.key)
+              << ", \"field\": " << JsonString(u.field) << " }";
+        }
+        o << "\n  ],\n";
+    }
     o << "  \"note\": " << JsonString(note) << ",\n";
     o << "  \"result\": " << JsonString(result()) << ",\n";
     o << "  \"exit_code\": " << exitCode << "\n";
@@ -183,6 +274,13 @@ std::string Report::summary() const
             o << " " << code << " " << n;
         }
         o << "\n";
+    }
+    for (const Issue& u : uncovered) {
+        o << "not accepted " << u.code << " " << u.table << " " << u.key << (u.field.empty() ? "" : " " + u.field)
+          << "\n";
+    }
+    if (!acceptedBy.empty()) {
+        o << "accepted by " << acceptedBy << "\n";
     }
     if (!targetBackup.empty()) {
         o << "backup   " << targetBackup << "\n";
