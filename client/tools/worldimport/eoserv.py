@@ -330,8 +330,10 @@ class WorldImport:
             drops[npc] = [serverpubs.Drop(item, low, high, rate) for (item, low, high, _), rate in zip(rows, rates)]
             self.report.count("drops", written=1)
         if mode in (1, 2) and drops:
-            self.report.add("drop_odds_changed", f"DropRateMode {mode} rolls each drop on its own; the original rolls "
-                            "once and gives at most one drop, so the odds change for every npc with drops",
+            self.report.add("drop_odds_changed", f"DropRateMode {mode}: EOSERV rolled each drop separately, so a kill "
+                            "could drop several items; the original picks at most one drop per kill, so an npc's items "
+                            "now share one roll: each keeps its chance while they add up to 100% or less, and over "
+                            "100% each is scaled down in proportion",
                             file=self.config.where.get("DropRateMode"), key="DropRateMode")
         self.files["pub/" + serverpubs.DROPS] = serverpubs.write_drops(drops)
 
@@ -534,8 +536,10 @@ class WorldImport:
         with open(path, "rb") as handle:
             raw = handle.read().decode("latin-1").replace("\r\n", "\n")
         # EOSERV sends nine lines: the first as the welcome message, the next eight as news ([E] handlers/Welcome.cpp),
-        # each trimmed and padded to two characters. The original sends server.ini's joinmessage and news.ini's
-        # first eight lines, after dropping lines of one character or less and lines that start with # (Newscontrol).
+        # each trimmed and padded to two characters. The original sends server.ini's joinmessage in that first place
+        # (read in Settings.cpp LoadConfig: ReadIniString("joinmessage", ...); sent in Packets.cpp's Welcome enter-game
+        # reply before news_control's 8 lines), and news.ini's first eight lines, after dropping lines of one character
+        # or less and lines that start with # (Newscontrol).
         lines = raw.split("\n")
         if raw.endswith("\n"):
             lines.pop()

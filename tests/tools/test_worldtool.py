@@ -389,7 +389,12 @@ class DropTest(Folder):
         self.write("config/misc.ini", "DropRateMode = 1\n")
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(len(self.issues(report, "drop_odds_changed")), 1)
-        self.assertEqual(self.issues(report, "drop_odds_changed")[0]["key"], "DropRateMode")
+        changed = self.issues(report, "drop_odds_changed")[0]
+        self.assertEqual(changed["key"], "DropRateMode")
+        self.assertIn("EOSERV rolled each drop separately", changed["detail"])
+        self.assertIn("at most one drop per kill", changed["detail"])
+        drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
+        self.assertEqual([d.rate for d in drops[1]], [318, 63682])  # 0.5% and 100%: over 100%, scaled to one roll
 
 
 class HomeTest(Folder):
