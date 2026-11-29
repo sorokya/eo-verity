@@ -40,10 +40,10 @@ The Linux server links gcc's `libquadmath` dynamically (Boost's charconv, used b
 later, taken from the system (`libquadmath0` on Debian and Ubuntu), never shipped. The Docker image
 (`server/docker/Dockerfile`) is Ubuntu with that package added; the operator builds it, the project ships no image.
 
-## Shipped in the tools package (`eo-verity-VERSION-tools.zip`)
+## Shipped in the tools packages (`eo-verity-VERSION-tools-windows-x64.zip`, `-tools-linux-x64.tar.gz`)
 
 The tools package runs the asset step without Windows, so it carries the client's two faces ready drawn, in its
-`fonts/` folder: 56 `.eofont` files, made by `tools/release/fonts.py` and `client/tools/fontgen` (both in this
+`fonts/` folder: 56 `.eofont` files, made by `tools/release/Fonts.cpp` and `client/tools/fontgen` (both in this
 repository, MIT) from two freely licensed fonts. No Microsoft font ships. The asset step copies the faces, with the
 two license files, into the operator's `assets/verity/fonts/`, from where the operator's site serves them to players.
 
@@ -65,8 +65,8 @@ two license files, into the operator's `assets/verity/fonts/`, from where the op
   FontForge bitmap font; Wine 9.0 has no `sserife.sfd`), by `fonts/genttf.ff` (FontForge) and `tools/sfnt2fon`. The
   tools package ships that source in `fonts/source/`, so it travels with the faces wherever the package goes (the LGPL
   2.1, section 4): `ms_sans_serif.sfd`, `genttf.ff`, `sfnt2fon.c` and `sfnt2fon-Makefile.in`, Debian's
-  `debian-fstype.patch` to the .sfd, Wine's `Wine-LICENSE` and `Wine-AUTHORS`, our conversion (`verity-fonts.py`,
-  `verity-FontGen.cpp`: `tools/release/fonts.py` and `client/tools/fontgen/FontGen.cpp` here, MIT) and a
+  `debian-fstype.patch` to the .sfd, Wine's `Wine-LICENSE` and `Wine-AUTHORS`, our conversion (`verity-Fonts.cpp`,
+  `verity-FontGen.cpp`: `tools/release/Fonts.cpp` and `client/tools/fontgen/FontGen.cpp` here, MIT) and a
   `README.txt` saying how it builds. They come from Debian's `wine` 9.0~repack-4 source package, which also holds the
   rest of Wine's build (configure, `tools/makedep.c`, `include/`): `wine_9.0~repack.orig.tar.xz` (SHA-256
   `b956a23e00a5083f46c5c5ce0fbb3428460548a55ec1414cc20c6c21c7c8d0a7`) and `wine_9.0~repack-4.debian.tar.xz`

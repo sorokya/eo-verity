@@ -24,11 +24,11 @@ that comes from your own copy of the 0.0.28 client, prepared once into an `asset
 ## Set up
 
 1. **Game data.** Players' browsers download the 0.0.28 client's data from `assets/` beside `index.html`. Make that
-   folder from your copy of the client with the asset tools package (`eo-verity-<version>-tools.zip`, on Windows,
-   Linux or macOS with Python 3.10+; its QUICKSTART.md has the details):
+   folder from your copy of the client with the asset tools package for your system
+   (`eo-verity-<version>-tools-windows-x64.zip` or `-tools-linux-x64.tar.gz`; its QUICKSTART.md has the details):
 
    ```
-   python3 assets.py --from <0.0.28 client folder> --out site/assets --site-server eo.example.org:443
+   verity-assets --from <0.0.28 client folder> --out site/assets --site-server eo.example.org:443
    ```
 
 2. **Where the server is.** `--site-server` above writes your server's public host name and port into

@@ -121,18 +121,11 @@ std::string Tool(const std::string& name, const Environment& env)
     return Utf8(*found);
 }
 
-// The Python that runs the live flows (server/tools/*_flow.py and the rest, until they are ported): VERITY_PYTHON,
-// else the first of python and py (Windows) or python3 and python on PATH.
+// The Python that runs the live flows (server/tools/*_flow.py and the rest, until they are ported): FindPython's.
 std::string Python(const Environment& env)
 {
-    if (const std::string* chosen = Find(env, "VERITY_PYTHON")) {
-        return *chosen;
-    }
-    for (const char* name :
-         kWindows ? std::vector<const char*>{"python", "py"} : std::vector<const char*>{"python3", "python"}) {
-        if (const auto found = tools::FindProgram(name, env)) {
-            return Utf8(*found);
-        }
+    if (const auto found = tools::FindPython(env)) {
+        return Utf8(*found);
     }
     throw std::runtime_error("no Python on PATH for the live flows (set VERITY_PYTHON)");
 }

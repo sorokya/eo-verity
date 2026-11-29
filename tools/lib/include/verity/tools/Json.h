@@ -32,6 +32,11 @@ struct JsonValue {
     std::vector<JsonValue> items;
     std::vector<std::pair<std::string, JsonValue>> members; // in the order they were read or added
 
+    // Declared, and defaulted in Json.cpp: an implicit one makes a `{}` value ask whether std::pair<std::string,
+    // JsonValue> is default-constructible while that pair is still being defined, which clang 18 with libstdc++ 13
+    // (the Linux build image) refuses.
+    JsonValue();
+
     static JsonValue Null() { return {}; }
     static JsonValue Bool(bool b);
     static JsonValue Integer(std::int64_t n);

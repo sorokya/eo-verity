@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 # EO Verity's version: the VERSION file is its one source (the server's banner and --version, the page's
-# verity-version.json, the release packages: tools/release.py).
+# verity-version.json, the release packages: tools/release).
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" VERITY_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
@@ -58,6 +58,14 @@ if(VERITY_BUILD_TESTS)
     # The page's icons and web app manifest, and the programs' Windows icons (branding/README.md).
     add_test(NAME branding_assets COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/branding/check_branding.cmake")
+endif()
+
+# The bootstrap preset: verity-doctor and verity-test alone, on the standard library (tools/lib's core), so a fresh
+# clone builds them with nothing but CMake and a compiler and they then say what else it needs.
+option(VERITY_TOOLS_BOOTSTRAP "Build only verity-doctor and verity-test (the bootstrap preset)" OFF)
+if(VERITY_TOOLS_BOOTSTRAP)
+    add_subdirectory(tools)
+    return()
 endif()
 
 add_subdirectory(compat/core)

@@ -6,11 +6,15 @@ repository; where a step needs something that is not, this file says so.
 ## First steps
 
 ```
-python -I tools/doctor.py        # what tools/test.py needs: present, missing or the wrong version, how to get it
-python -I tools/test.py          # the developer suite: build once, every deterministic test, one summary
+cmake --preset bootstrap                 # verity-doctor and verity-test: needs only CMake and a C++ compiler
+cmake --build --preset bootstrap
+build/bootstrap/bin/verity-doctor       # what verity-test needs: present, missing or the wrong version, how to get it
+build/bootstrap/bin/verity-test         # the developer suite: build once, every deterministic test, one summary
 ```
 
-`tools/test.py` needs no game data and no browser. A first run builds the server and the client's test programs,
+Run them from the repository's root. The bootstrap build needs no vcpkg, Ninja or `PATH` setup (Visual Studio
+finds its own compiler), so it works on a fresh clone; rebuild it after a change under `tools/`. `verity-test`
+needs no game data and no browser. A first run builds the server and the client's test programs,
 then runs every test. On Windows the client's tests build natively, both game trees in one tree, test programs
 only (`build.py --client both --tests-only`). `--web` also builds them with Emscripten and runs them under node.
 They are the same tests, so nothing runs only on the web, and the client gate and the release run them anyway.
@@ -28,12 +32,12 @@ To split a run, use `--only server` or `--only client`, and pass the client's op
   SDL3 and doctest for the client (`client/cmake/SDL3.cmake`, `client/cmake/Testing.cmake`), emsdk's SDL3 port for
   the web build. After that no step uses the network.
 - **Windows: a short checkout path.** SDL3's object paths are long, and a checkout path of about 130 characters
-  fails the native build with "path too long". Keep the checkout path under 80 characters (`doctor.py` checks it).
+  fails the native build with "path too long". Keep the checkout path under 80 characters (`verity-doctor` checks it).
 - **The server half needs vcpkg** (`VCPKG_ROOT`) and `clang-cl` on `PATH` (the client's LLVM bin will do); without
   them it stops at once. Set both in your system or shell profile so every shell has them. `verity-check` loads
   the Visual Studio environment itself, so no "Native Tools" prompt is needed.
-- **`tools/test.py` checks the tools before it configures anything.** A missing one (such as `clang-cl` not on
-  `PATH`) stops the run with `doctor.py`'s exact fix. A build folder whose CMake cache names a compiler that no
+- **`verity-test` checks the tools before it configures anything.** A missing one (such as `clang-cl` not on
+  `PATH`) stops the run with `verity-doctor`'s exact fix. A build folder whose CMake cache names a compiler that no
   longer resolves also stops it; rerun with `--fresh` to remove that cache and configure from the start.
 - **Warnings are expected.** The client build prints many warnings, mostly from the original-derived trees and the
   stand-ins' headers (`-Wmismatched-tags` and the like). New code must not add any.
@@ -93,15 +97,15 @@ tools and tests.
 | `client/web/` | the page: loader, touch, controls, settings, presentation, service worker | ours |
 | `client/tools/` | `build.py`, `check.py`, `test_quick.py`, `assets.py`, `egfpatch.py`, `source_diff.py` | ours |
 | `presets/0.0.28/`, `presets/0.3.29k/` | drop-in server fragment and site files per client version | ours |
-| `tools/` | `doctor.py`, `test.py`, `release.py` and its files in `tools/release/` | ours |
+| `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
 | `tests/e2e/` | the browser harness: `client.mjs`, `mobile.mjs`, `tests/e2e/flows/*.steps`, `tests/e2e/unit/*.test.mjs` | ours |
-| `tests/release/`, `tests/tools/` | the package checks; the repository tools' tests | ours |
+| `tests/release/`, `tests/tools/` | the tools package's asset step run from its layout; the repository tools' Python tests | ours |
 | `docs/` | architecture, adaptations, semantics, quirks, config, schema, plans | ours |
 
 What changes together:
 
-- `compat/core/` is built into both the server and the client: a change there runs both halves of `tools/test.py`.
+- `compat/core/` is built into both the server and the client: a change there runs both halves of `verity-test`.
 - A server key lives in four places: its code, `server/config/verity.example.ini`, `docs/server/CONFIG.md`, and the
   preset fragments (`presets/*/verity.ini.fragment`). A site key goes in `presets/*/setup.ini` and
   `docs/client/SETUP_INI.md`.
@@ -115,13 +119,13 @@ What changes together:
 
 | what | command | needs |
 |---|---|---|
-| developer suite | `python -I tools/test.py` | tools only |
+| developer suite | `build/bootstrap/bin/verity-test` (the `bootstrap` preset builds it and `verity-doctor`) | tools only |
 | server build | `cmake --preset windows-clang` (or `linux-clang`, `-release` for operators), `cmake --build --preset ...`, `ctest --preset ...` | vcpkg (`VCPKG_ROOT`) |
 | server gate | `build/windows-tools/tools/check/verity-check --quick` (one compiler; built by the `windows-tools` preset, docs/server/BUILD.md "The check gate"), without `--quick` every compiler of the OS, `--sanitizers` adds ASan and UBSan, `--tidy` | tools; the ledger step needs the archived GameServer source |
 | server live stages | `verity-check --root <server folder>` (`--no-fuzz` leaves out the fuzzer's short run, about twelve minutes) | a server folder with the game's data |
 | client build | `python -I client/tools/build.py native|web [--client 0.3.29k] [--config Release] [--sanitize]` | LLVM, Visual Studio (native); emsdk (web) |
 | client gate | `python -I client/tools/check.py [--only a,b] [--skip a,b]` | tools; inventory, ledger and compat need outside inputs |
-| release | `python -I tools/release.py [--no-linux]`, then `--verify PACKAGE...` | Docker for the Linux package |
+| release | `build/windows-tools/tools/release/verity-release [--no-linux]` (built by the `windows-tools` preset), then `--verify PACKAGE...` | Docker for the Linux package |
 
 The first configure of a server preset builds the vcpkg dependencies, which takes a long time. After that a Debug
 build takes minutes. All builds and gates run their children at the lowest CPU priority.
@@ -208,9 +212,9 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
   - Run it with `node client.mjs <build> --server --steps-file flows/<name>.steps` from `tests/e2e/`.
   - The flows need game data: they are a release gate, not the developer suite.
 - **A release-package file.**
-  - Add it to its package's allow-list in `tools/release.py`, with `required_since` for the version it starts in (see
-    `PRESET_README`).
-  - Add a check to `tests/release/test_release.py`.
+  - Add it to its package's allow-list in `tools/release/Release.cpp`, with a `Since` entry for the version it
+    starts in (see `kPresetReadme`).
+  - Add a check to `tools/release/tests/release_test.cpp`.
 
 ## Testing norms
 
@@ -222,7 +226,7 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
 - Live test servers run at below-normal priority, never Idle. An Idle server on a busy machine answers seconds late
   and refuses steps the client already showed (docs/OPERATING.md, "Run").
 - Bind only loopback, on ports the OS assigns or a test has proved free. Each test leaves no files behind
-  (`tools/test.py` checks its temporary folder).
+  (`verity-test`'s client half checks its temporary folder).
 - The standard of proof: a test that fails on the old code and passes on the new.
 
 ## Traps this code has already hit
@@ -263,25 +267,25 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
 ## Hard rules
 
 - Never commit, ship or publish licensed data: the game's data files, the fonts the game names, the music bank, the
-  TDx library, or anything derived from them. `.gitignore` and the release deny-list (`tools/release.py`) back this
-  up, but they are not a licence check.
+  TDx library, or anything derived from them. `.gitignore` and the release deny-list (`tools/release/Release.cpp`)
+  back this up, but they are not a licence check.
 - No SQL text built from client input without `SqlText` (`server/vcl/verity_sql.h`) or bound parameters
   (`docs/server/SQL_AUDIT.md`).
 - Version: SemVer. `VERSION` is the one source. `vcpkg.json`'s `version-string` and the newest `## X.Y.Z` heading in
-  `CHANGELOG.md` must agree (`tests/release/test_release.py`, VersionTest). Changelog entries are written for
+  `CHANGELOG.md` must agree (`tools/release/tests/release_test.cpp`, ReleaseVersion). Changelog entries are written for
   operators. New entries go under `## Unreleased` at the top (add it if the newest heading is a version); the version
   commit renames it and bumps `VERSION` and `vcpkg.json` together. Never add to a released version's section.
 - Lines are at most 120 columns. New C++ passes `clang-format` (the gates' format stage). Python runs with `-I`.
 
 ## Done means
 
-1. `python -I tools/test.py` is green.
+1. `verity-test` is green.
 2. Every release gate the change touches has run with its inputs:
    - the server gate with its ledger for `server/src/game/`, and with `--root` for live behaviour;
    - the client gate's `ledger` and `inventory` for `client/game*/`;
    - `compat` for anything a 1.0.0 site or server sees;
    - the e2e flows for what a player sees;
-   - `tools/release.py --verify` for packaging.
+   - `verity-release --verify` for packaging.
 3. A changed original-derived line has its ledger hunk and its ADAPTATIONS row; a new setting has its CONFIG.md row
    and its example-ini line; an operator-visible change has its CHANGELOG line.
 4. The report gives the evidence: the commands run, their last lines, the test that failed before and passes now,

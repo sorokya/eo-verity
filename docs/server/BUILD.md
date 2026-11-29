@@ -134,7 +134,7 @@ top-level `CMakeLists.txt` forces the server off under Emscripten.
 
     python -I server/tools/test_quick.py         # one build, every deterministic test; exit 0 or 1
 
-The quick check a developer runs while working, from a fresh clone (`tools/test.py` calls it for the server half).
+The quick check a developer runs while working, from a fresh clone (`verity-test` calls it for the server half).
 It configures and builds the primary preset once (windows-clang, linux-clang elsewhere), runs ctest on it, then the
 Python tools' own tests (`server/tools/test_*.py`). About 50 s on a built tree; a first build adds the compile. It
 needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no archive, no network, no

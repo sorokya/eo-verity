@@ -505,7 +505,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
 
 ### 4.3 Repository files
 
-Root files, `docs/`, the release script (`tools/release.py`: a `presets/` folder in the tools package, and the second
+Root files, `docs/`, the release tool (`tools/release/`: a `presets/` folder in the tools package, and the second
 client in the web package), README and CHANGELOG.
 
 ### 4.4 Test plan
