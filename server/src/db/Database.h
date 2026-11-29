@@ -60,6 +60,9 @@ std::unique_ptr<Connection> MakeConnection(const Config& config);
 std::unique_ptr<Connection> MakeSqliteConnection(const std::string& path);
 // Creates a new SQLite database at `path` (fails if the file exists) and runs `schemaSql` in it.
 void CreateSqliteDatabase(const std::string& path, const std::string& schemaSql);
+// The same in an empty file the caller made (an owner-only one: tools::CreateOwnerOnlyFile), which keeps its access
+// rules; refuses a file that is not empty.
+void FillNewSqliteDatabase(const std::string& path, const std::string& schemaSql);
 #if defined(VERITY_WITH_MYSQL)
 std::unique_ptr<Connection> MakeMysqlConnection(const Config& config);
 #endif

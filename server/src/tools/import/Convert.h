@@ -14,8 +14,6 @@
 
 namespace verity::import::detail {
 
-std::string lower(std::string s);
-std::string trim(const std::string& s);
 // The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
 std::string nameKey(const std::string& s);
 long long toInt(const Value& v, long long otherwise = 0);
@@ -26,9 +24,6 @@ Value number(long long n);
 Value date(long long unixTime);
 // "YYYY-MM-DD[ HH:MM:SS]" (a SQL DATETIME, UTC) as Unix time; 0 when it is none.
 long long unixTimeOf(const std::string& datetime);
-// UTF-8 to Windows-1252; a character with no Windows-1252 form (or a broken sequence) becomes '?' and sets
-// `unmappable`.
-std::string fromUtf8(const std::string& s, bool& unmappable);
 
 using Entries = std::vector<std::pair<long long, long long>>;
 
@@ -66,8 +61,12 @@ protected:
                     const std::string& field);
     long long clamp(long long v, long long low, long long high, const std::string& table, const std::string& key,
                     const std::string& field, const char* code = "value_clamped");
+    // An issue whose key and detail are in the source's text encoding (its names as it has them): the report holds
+    // them as UTF-8 (EOSERV_IMPORT.md 8.5), the form an --accept-loss-file names them in too.
     void issue(const std::string& code, const std::string& table, const std::string& key, const std::string& field,
                const std::string& detail, Entries lost = {});
+    // Source text (UTF-8, or Windows-1252) as UTF-8.
+    std::string reportText(const std::string& sourceText) const;
     static Value get(const Table& t, const Row& r, const char* column)
     {
         return t.has(column) ? r[t.index(column)] : std::nullopt;

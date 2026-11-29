@@ -1,0 +1,44 @@
+// Text as the host tools read it: a file's bytes, ASCII case and blanks, and the client's code page, Windows-1252
+// (docs/server/EOSERV_IMPORT.md 3.1), against the UTF-8 newer servers keep.
+#pragma once
+
+#include <string>
+
+namespace verity::tools {
+
+// The bytes of the file at `path`; throws std::runtime_error("cannot read PATH") when it cannot be opened.
+std::string ReadFile(const std::string& path);
+
+// ASCII letters lowered; every other byte as it is.
+std::string Lower(std::string s);
+// Without the spaces, tabs, carriage returns and newlines at either end.
+std::string Trim(const std::string& s);
+
+// True when `bytes` has a byte above 0x7F and every such byte is part of a well-formed UTF-8 sequence: text that
+// reads as UTF-8 and could not be plain ASCII.
+bool ReadsAsUtf8(const std::string& bytes);
+
+// The Windows-1252 byte of the code point `code`, or -1 when it has none.
+int Cp1252Of(unsigned code);
+
+// UTF-8 to Windows-1252: a character with no Windows-1252 form, or a broken sequence, becomes '?' and sets
+// `unmappable`.
+std::string Utf8ToCp1252(const std::string& s, bool& unmappable);
+
+// True when every byte of `s` is part of well-formed UTF-8 (plain ASCII is).
+bool IsUtf8(const std::string& s);
+
+// Windows-1252 to UTF-8. The five bytes the code page leaves undefined (0x81 0x8D 0x8F 0x90 0x9D) become U+0081 ...,
+// as Windows' MultiByteToWideChar reads them, so no byte is lost.
+std::string Cp1252ToUtf8(const std::string& s);
+
+// `s` when it is UTF-8; otherwise `s` read as Windows-1252: text whose encoding is not known (a path from the command
+// line, a database's message) made safe for a UTF-8 document.
+std::string AsUtf8(const std::string& s);
+
+// Latin-1 (ISO 8859-1) to UTF-8, and back: a character above U+00FF, or a broken sequence, becomes '?' and sets
+// `unmappable`.
+std::string Latin1ToUtf8(const std::string& s);
+std::string Utf8ToLatin1(const std::string& s, bool& unmappable);
+
+} // namespace verity::tools

@@ -1,6 +1,7 @@
 #include "tools/import/Load.h"
 
 #include "db/PasswordStore.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -24,7 +25,8 @@ const std::vector<LoadTable>& LoadTables()
 
 void StageConverted(const std::string& path, const std::string& sqliteSchema, const Converted& rows)
 {
-    db::CreateSqliteDatabase(path, sqliteSchema);
+    tools::CreateOwnerOnlyFile(path); // accounts, password values, e-mail addresses: owner-only before any row
+    db::FillNewSqliteDatabase(path, sqliteSchema);
     auto staging = db::MakeSqliteConnection(path);
     staging->open();
     db::AddPasswordHashColumn(*staging);
@@ -136,6 +138,7 @@ void BackupMysql(db::Connection& target, const std::string& path)
         throw std::runtime_error(path + " exists already");
     }
     fs::create_directories(fs::absolute(path).parent_path());
+    tools::CreateOwnerOnlyFile(path); // the target's accounts: owner-only before any row
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
         throw std::runtime_error("cannot write " + path);

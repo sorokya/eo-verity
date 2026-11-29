@@ -8,8 +8,8 @@
 #include "tools/import/Boards.h"
 #include "tools/import/Command.h"
 #include "tools/import/Eoserv.h"
-#include "tools/import/Json.h"
 #include "tools/import/Source.h"
+#include "verity/tools/Json.h"
 
 #include <sqlite3.h>
 
@@ -492,6 +492,20 @@ TEST(ImportReoserv, OnlyAPermanentBanInForceIsCarried)
     EXPECT_EQ(r.report.counts.at("bans").skipped, 3U);
 }
 
+// REOSERV's text is UTF-8: an issue's key names the account as the source does, in UTF-8, not in the client's code
+// page the account is written in
+TEST(ImportReoserv, AnIssueNamesTheAccountInUtf8)
+{
+    ReoservSource source;
+    source.account(1, "j\xC3\xB6s\xC3\xA9");
+    source.exec("INSERT INTO bans (account_id, ip, duration, created_at) VALUES (1, '10.0.0.9', 60, "
+                "'2027-01-15 07:30:00')");
+    const Result r = convert(source);
+    ASSERT_EQ(issues(r.report, "ban_timed_not_carried").size(), 1U);
+    EXPECT_EQ(issues(r.report, "ban_timed_not_carried")[0].key, "account=j\xC3\xB6s\xC3\xA9 ip=10.0.0.9");
+    EXPECT_EQ(field(r.rows.accounts[0], "account"), "j\xF6s\xE9"); // written in Windows-1252
+}
+
 // -- quest progress (6.3)
 
 TEST(ImportReoserv, AnActiveQuestTakesItsTranslatedStateAndCounter)
@@ -655,7 +669,7 @@ TEST(ImportReoserv, TheCommandImportsAReoservDatabaseWithNoSalt)
         "--from",   "sqlite:" + (source.dir() / "reoserv.db").string(), "--to",     target.string(),
         "--backup", (source.dir() / "backup.sqlite").string(),          "--report", "json"};
     ASSERT_EQ(run(imp::ImportEoserv, args, out), imp::kExitDone) << out;
-    const imp::JsonValue report = imp::ParseJson(out.substr(0, out.rfind('}') + 1));
+    const verity::tools::JsonValue report = verity::tools::ParseJson(out.substr(0, out.rfind('}') + 1));
     EXPECT_EQ(report.find("source")->find("kind")->text, "reoserv");
     auto db = verity::db::MakeSqliteConnection(target.string());
     db->open();

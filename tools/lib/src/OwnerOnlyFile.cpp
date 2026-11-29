@@ -1,4 +1,4 @@
-#include "tools/OwnerOnlyFile.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -45,18 +45,9 @@ PSID sidOf(std::vector<unsigned char>& user)
     return reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid;
 }
 
-} // namespace
-
-void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool mustBeNew)
+// A new file at `where`, owner-only from its creation (CREATE_NEW: never one that is there), open for writing.
+HANDLE createOwnerOnly(const fs::path& where, const std::string& path)
 {
-    const fs::path where(path);
-    std::error_code ec;
-    if (fs::exists(where, ec)) {
-        if (mustBeNew) {
-            throw std::runtime_error(path + " exists already");
-        }
-        fs::remove(where);
-    }
     std::vector<unsigned char> user = currentUser();
     PSID sid = sidOf(user);
     // one entry: the current user, every right; protected, so the folder's inherited entries do not apply
@@ -75,8 +66,25 @@ void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool 
     HANDLE file =
         CreateFileW(where.wstring().c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-        throw std::runtime_error("cannot create " + path);
+        std::error_code ec;
+        throw std::runtime_error(fs::exists(where, ec) ? path + " exists already" : "cannot create " + path);
     }
+    return file;
+}
+
+} // namespace
+
+void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool mustBeNew)
+{
+    const fs::path where(path);
+    std::error_code ec;
+    if (fs::exists(where, ec)) {
+        if (mustBeNew) {
+            throw std::runtime_error(path + " exists already");
+        }
+        fs::remove(where);
+    }
+    HANDLE file = createOwnerOnly(where, path);
     std::size_t done = 0;
     bool ok = true;
     while (ok && done < bytes.size()) {
@@ -85,10 +93,16 @@ void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool 
         ok = WriteFile(file, bytes.data() + done, chunk, &wrote, nullptr) != 0;
         done += wrote;
     }
-    CloseHandle(file);
+    ok = CloseHandle(file) != 0 && ok;
     if (!ok) {
+        fs::remove(where, ec); // the file this call made: no part of it stays
         throw std::runtime_error("cannot write " + path);
     }
+}
+
+void CreateOwnerOnlyFile(const std::string& path)
+{
+    CloseHandle(createOwnerOnly(fs::path(path), path));
 }
 
 bool IsOwnerOnlyFile(const std::string& path)
@@ -124,17 +138,33 @@ bool IsOwnerOnlyFile(const std::string& path)
 
 #else
 
+namespace {
+
+// A new file at `path`, mode 0600 from its creation (O_EXCL: never one that is there), open for writing.
+int createOwnerOnly(const std::string& path)
+{
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    if (fd < 0) {
+        throw std::runtime_error(fs::exists(path) ? path + " exists already" : "cannot create " + path);
+    }
+    if (::fchmod(fd, S_IRUSR | S_IWUSR) != 0) { // the umask can only narrow it; set it exactly
+        ::close(fd);
+        ::unlink(path.c_str());
+        throw std::runtime_error("cannot make " + path + " owner-only");
+    }
+    return fd;
+}
+
+} // namespace
+
 void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool mustBeNew)
 {
     if (!mustBeNew) {
         std::error_code ignored;
         fs::remove(path, ignored);
     }
-    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR);
-    if (fd < 0) {
-        throw std::runtime_error(fs::exists(path) ? path + " exists already" : "cannot create " + path);
-    }
-    bool ok = ::fchmod(fd, S_IRUSR | S_IWUSR) == 0; // the umask can only narrow it; set it exactly
+    const int fd = createOwnerOnly(path);
+    bool ok = true;
     std::size_t done = 0;
     while (ok && done < bytes.size()) {
         const ssize_t wrote = ::write(fd, bytes.data() + done, bytes.size() - done);
@@ -143,7 +173,16 @@ void WriteOwnerOnlyFile(const std::string& path, const std::string& bytes, bool 
     }
     ok = (::close(fd) == 0) && ok;
     if (!ok) {
+        ::unlink(path.c_str()); // the file this call made: no part of it stays
         throw std::runtime_error("cannot write " + path);
+    }
+}
+
+void CreateOwnerOnlyFile(const std::string& path)
+{
+    if (::close(createOwnerOnly(path)) != 0) {
+        ::unlink(path.c_str());
+        throw std::runtime_error("cannot create " + path);
     }
 }
 

@@ -1,13 +1,16 @@
-#include "tools/import/Json.h"
+#include "verity/tools/Json.h"
+
+#include "verity/tools/Text.h"
 
 #include <cctype>
 #include <limits>
 
-namespace verity::import {
+namespace verity::tools {
 
-std::string JsonString(const std::string& text)
+std::string JsonString(const std::string& given)
 {
     static const char* const hex = "0123456789abcdef";
+    const std::string text = AsUtf8(given);
     std::string out = "\"";
     for (const char ch : text) {
         const auto u = static_cast<unsigned char>(ch);
@@ -302,4 +305,4 @@ JsonValue ParseJson(const std::string& text)
     return Parser(text).document();
 }
 
-} // namespace verity::import
+} // namespace verity::tools

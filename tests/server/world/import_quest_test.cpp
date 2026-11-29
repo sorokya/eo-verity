@@ -8,7 +8,7 @@
 #include "Players.h"
 #include "Questengine.h"
 #include "Queststate.h"
-#include "tools/import/Json.h"
+#include "verity/tools/Json.h"
 #include "world/Game.h"
 #include "world/World.h"
 #include <cctype>
@@ -24,7 +24,7 @@ namespace verity::test {
 namespace {
 
 namespace fs = std::filesystem;
-using import::JsonValue;
+using tools::JsonValue;
 
 const fs::path kQuests = VERITY_QUEST_FIXTURES;
 
@@ -54,7 +54,7 @@ struct Golden {
 
 std::vector<Golden> Goldens()
 {
-    const JsonValue doc = import::ParseJson(bytesOf(kQuests / "expected.json"));
+    const JsonValue doc = tools::ParseJson(bytesOf(kQuests / "expected.json"));
     std::vector<Golden> out;
     const JsonValue* quests = doc.find("quests");
     if (quests == nullptr) {

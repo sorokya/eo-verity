@@ -21,6 +21,11 @@ void CreateImportTables(Connection& c);
 bool HasImportPasswordsTable(Connection& c);
 bool HasImportRunsTable(Connection& c);
 
+// Deletes the resume tokens (endl_resume_tokens, A-RESUME) of every account, or of the account `ident`: a token is
+// keyed by ident_account, so one left behind would log in to whatever account has that ident next. Nothing when the
+// table is not there (the server makes it at start-up).
+void ClearResumeTokens(Connection& c, std::optional<long long> ident = std::nullopt);
+
 struct ImportedPasswordRow {
     long long ident = 0;
     std::string account;

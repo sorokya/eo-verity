@@ -9,6 +9,7 @@
 #include "tools/import/Eoserv.h"
 #include "tools/import/Load.h"
 #include "tools/import/Report.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include "eoserv_source.h"
 
@@ -22,6 +23,7 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,6 +100,14 @@ protected:
     fs::path staging_;
     fs::path target_;
 };
+
+// The staging file, and the dry run's and verify-import's scratch databases made the same way, hold accounts and
+// their password values: owner-only before the first row.
+TEST_F(Load, TheStagingFileIsOwnerOnly)
+{
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(staging_.string()));
+    EXPECT_THROW(imp::StageConverted(staging_.string(), kVeritySqliteSchema, rows_), std::runtime_error);
+}
 
 TEST_F(Load, LoadsEveryStagedRowAndMarksTheRunDone)
 {
@@ -341,6 +351,8 @@ TEST_F(ImportMariaDb, ImportsAsTheLeastPrivilegeUserAndASecondRunChangesNothing)
     EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_import_passwords")->rows[0][0].value_or(""), "2");
     EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "done");
     EXPECT_TRUE(fs::exists(source_.dir() / "backup-0.sql")); // the backup came before the first write
+    // the target's accounts and their password values: owner-only (0600; on Windows an owner-only DACL)
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile((source_.dir() / "backup-0.sql").string()));
     // the staging file is gone once the load is done
     for (const auto& entry : fs::directory_iterator(source_.dir())) {
         EXPECT_EQ(entry.path().string().find(".staging.sqlite"), std::string::npos) << entry.path();
@@ -434,10 +446,14 @@ TEST_F(ImportMariaDb, ReplaceBacksUpThenEmptiesTheTarget)
     ASSERT_EQ(import().code, imp::kExitDone);
     source_.account("carol");
     EXPECT_EQ(import().code, imp::kExitTargetNotReady); // another source now, and the target has rows
+    // a resume token of the old alice (ident 1) must not log in to the new account with that ident
+    asAdmin()->exec("INSERT INTO endl_resume_tokens (token_hash, ident_account, ident_character, issued, expires) "
+                    "VALUES ('aa', 1, 1, 1, NULL)");
     const Outcome r = import({"--replace"});
     ASSERT_EQ(r.code, imp::kExitDone) << r.out << r.err;
     auto c = asUser();
     EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_accounts")->rows[0][0].value_or(""), "3");
+    EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_resume_tokens")->rows[0][0].value_or(""), "0");
     std::ifstream backup(source_.dir() / "backup-2.sql");
     const std::string text((std::istreambuf_iterator<char>(backup)), std::istreambuf_iterator<char>());
     EXPECT_NE(text.find("INSERT INTO `endl_accounts`"), std::string::npos);

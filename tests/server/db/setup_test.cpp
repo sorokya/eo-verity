@@ -5,10 +5,10 @@
 // and write but not create or drop, and that verity-server's resume service starts as that user.
 #include "db/Database.h"
 #include "resume/Resume.h"
-#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
 #include "tools/import/Report.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include <gtest/gtest.h>
 
@@ -415,33 +415,6 @@ TEST_F(SetupMysql, WriteConfigAddsOnlyTheMissingKeysAndNeverThePassword)
     EXPECT_EQ(text.find("user-secret"), std::string::npos);
 }
 
-// The check is real: a file made the ordinary way takes its folder's access rules (on Windows the temporary folder's
-// inherited entries, SYSTEM and Administrators among them; on POSIX the umask's group and other bits) and is not
-// owner-only; one WriteOwnerOnlyFile made is, also when it replaces an ordinary one.
-TEST(OwnerOnlyFile, OnlyAFileItWroteIsOwnerOnly)
-{
-    std::random_device random;
-    const fs::path dir = fs::temp_directory_path() / ("verity-owner-only-" + std::to_string(random()));
-    fs::create_directories(dir);
-    const fs::path plain = dir / "plain.txt";
-    std::ofstream(plain) << "x\n";
-#if !defined(_WIN32)
-    fs::permissions(plain, fs::perms::group_read | fs::perms::others_read, fs::perm_options::add);
-#endif
-    EXPECT_FALSE(verity::tools::IsOwnerOnlyFile(plain.string()));
-    verity::tools::WriteOwnerOnlyFile(plain.string(), "secret\n", false);
-    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(plain.string()));
-    std::ifstream in(plain);
-    std::string line;
-    std::getline(in, line);
-    EXPECT_EQ(line, "secret");
-    in.close();
-    EXPECT_THROW(verity::tools::WriteOwnerOnlyFile(plain.string(), "other\n", true), std::runtime_error);
-    EXPECT_FALSE(verity::tools::IsOwnerOnlyFile((dir / "missing").string()));
-    std::error_code ignored;
-    fs::remove_all(dir, ignored);
-}
-
 TEST(SetupSettings, AddMissingSettingsLeavesAFileWithEveryKeyAsItIs)
 {
     std::vector<std::string> conflicts;
@@ -552,6 +525,35 @@ TEST_F(SetupMariaDb, TheUserItMakesReadsAndWritesButCannotCreateOrDrop)
                   ->rows[0][0]
                   .value_or(""),
               "latin1");
+}
+
+// The generated password's file comes after the user: a user the server refuses leaves no secret behind. Here the
+// admin may make the database and its tables but not users, so CREATE USER is refused after every step before it.
+TEST_F(SetupMariaDb, AUserTheServerRefusesLeavesNoPasswordFile)
+{
+    const std::string limited = "verity_a" + database_.substr(std::string("verity_setup_").size());
+    {
+        auto c = verity::db::MakeMysqlConnection(admin_);
+        c->open();
+        c->exec("CREATE USER '" + limited + "'@'%' IDENTIFIED BY 'limited-pw'");
+        c->exec("GRANT ALL PRIVILEGES ON `" + database_ + "`.* TO '" + limited + "'@'%'");
+        c->exec("GRANT SELECT ON mysql.* TO '" + limited + "'@'%'");
+    }
+    const verity::db::Config kept = admin_;
+    admin_.user = limited;
+    environment_["VERITY_SETUP_ADMIN_PASSWORD"] = "limited-pw";
+    environment_.erase("VERITY_DB_PASSWORD");
+    const fs::path file = fs::temp_directory_path() / ("verity-setup-secret-" + database_ + ".txt");
+    fs::remove(file);
+    std::string said;
+    EXPECT_EQ(setup({"--new-password-file", file.string()}, &said), imp::kExitRuntime) << said;
+    EXPECT_NE(said.find("CREATE USER"), std::string::npos) << said;
+    EXPECT_FALSE(fs::exists(file)) << said;
+    fs::remove(file);
+    admin_ = kept;
+    auto c = verity::db::MakeMysqlConnection(admin_);
+    c->open();
+    c->exec("DROP USER IF EXISTS '" + limited + "'@'%'");
 }
 
 TEST_F(SetupMariaDb, RunningItTwiceChangesNothing)

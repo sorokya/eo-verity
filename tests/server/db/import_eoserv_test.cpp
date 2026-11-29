@@ -6,9 +6,10 @@
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Eoserv.h"
-#include "tools/import/Json.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
+#include "verity/tools/Config.h"
+#include "verity/tools/Json.h"
 
 #include "eoserv_source.h"
 
@@ -864,9 +865,11 @@ TEST(ImportEoserv, TheSourcesSettingsAreReadAsEoservReadsThem)
                                          "INCLUDE_NOWARN = ./config.local.ini\n";
     std::ofstream(dir / "config" / "server.ini") << "# the default\nPasswordSalt = ChangeMe\nSeoseCompat = no\n";
     std::ofstream(dir / "config_local" / "server.ini") << "PasswordSalt = a\\tsalt  \n";
-    const auto config = imp::ReadEoservConfig(dir.string());
-    EXPECT_EQ(config.at("PasswordSalt"), "a\tsalt");
-    EXPECT_EQ(config.at("SeoseCompat"), "no");
+    const auto config = verity::tools::ReadEoservConfig(dir.string());
+    EXPECT_EQ(config.values().at("PasswordSalt"), "a\tsalt");
+    EXPECT_EQ(config.values().at("SeoseCompat"), "no");
+    EXPECT_EQ(config.files(), (std::vector<std::string>{"config.ini", "config/server.ini", "config_local/server.ini"}));
+    EXPECT_EQ(config.where("PasswordSalt"), "config_local/server.ini");
 }
 
 TEST(ImportEoserv, TheWorldMapOfFormatOneIsRead)
@@ -897,8 +900,8 @@ TEST(ImportEoserv, TheReportNamesNoPasswordOrSaltAndListsEveryIssue)
     EXPECT_EQ(json.find(verity::security::Sha256Hex("pepperaliceSecret#1")), std::string::npos);
     EXPECT_EQ(json.find("alice@example.com"), std::string::npos);
     EXPECT_NE(json.find("\"character_orphaned\""), std::string::npos);
-    EXPECT_NO_THROW(imp::ParseJson(json));
-    EXPECT_EQ(imp::ParseJson(json).find("exit_code")->number, 3);
+    EXPECT_NO_THROW(verity::tools::ParseJson(json));
+    EXPECT_EQ(verity::tools::ParseJson(json).find("exit_code")->number, 3);
 }
 
 TEST(ImportEoserv, TheFingerprintFollowsTheRowsAndTheOptions)
@@ -916,10 +919,10 @@ TEST(ImportEoserv, TheReportSchemaListsEveryIssueCodeWithItsSeverity)
 {
     std::ifstream in(VERITY_IMPORT_REPORT_SCHEMA, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    const imp::JsonValue schema = imp::ParseJson(text);
-    const imp::JsonValue* severities = schema.find("x-severity");
+    const verity::tools::JsonValue schema = verity::tools::ParseJson(text);
+    const verity::tools::JsonValue* severities = schema.find("x-severity");
     ASSERT_NE(severities, nullptr);
-    const imp::JsonValue* codes =
+    const verity::tools::JsonValue* codes =
         schema.find("properties")->find("issues")->find("items")->find("properties")->find("code")->find("enum");
     ASSERT_NE(codes, nullptr);
     EXPECT_EQ(codes->items.size(), severities->members.size());
@@ -938,14 +941,14 @@ TEST(ImportEoserv, TheAcceptLossSchemaListsEveryLossCode)
 {
     std::ifstream in(VERITY_ACCEPT_LOSS_SCHEMA, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    const imp::JsonValue schema = imp::ParseJson(text);
-    ASSERT_EQ(schema.kind, imp::JsonValue::Kind::Object) << VERITY_ACCEPT_LOSS_SCHEMA;
-    const imp::JsonValue* node = &schema;
+    const verity::tools::JsonValue schema = verity::tools::ParseJson(text);
+    ASSERT_EQ(schema.kind, verity::tools::JsonValue::Kind::Object) << VERITY_ACCEPT_LOSS_SCHEMA;
+    const verity::tools::JsonValue* node = &schema;
     for (const char* step : {"properties", "accept", "items", "properties", "code", "enum"}) {
         node = node->find(step);
         ASSERT_NE(node, nullptr) << step;
     }
-    const imp::JsonValue* codes = node;
+    const verity::tools::JsonValue* codes = node;
     std::size_t n = 0;
     for (const auto& code : codes->items) {
         EXPECT_EQ(imp::SeverityOf(code.text), imp::Severity::Loss) << code.text;
@@ -954,7 +957,7 @@ TEST(ImportEoserv, TheAcceptLossSchemaListsEveryLossCode)
     std::ifstream reportIn(VERITY_IMPORT_REPORT_SCHEMA, std::ios::binary);
     const std::string reportText{std::istreambuf_iterator<char>(reportIn), std::istreambuf_iterator<char>()};
     std::size_t losses = 0;
-    const imp::JsonValue report = imp::ParseJson(reportText); // kept: the loop must not outlive it
+    const verity::tools::JsonValue report = verity::tools::ParseJson(reportText); // kept: the loop must not outlive it
     for (const auto& [code, severity] : report.find("x-severity")->members) {
         losses += severity.text == "loss" ? 1 : 0;
     }
