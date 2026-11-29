@@ -168,15 +168,24 @@ def write_parts(pub: Pub, folder: str) -> list:
     return written
 
 
+def is_part(kind: Kind, name: str) -> bool:
+    """A part file of `kind` (<prefix>NNN.<kind>, any case)."""
+    lower = name.lower()
+    return (lower.startswith(kind.prefix) and lower.endswith("." + kind.name) and len(lower) == len(kind.prefix) + 7
+            and lower[len(kind.prefix):len(kind.prefix) + 3].isdigit())
+
+
+def part_files(kind: Kind, folder: str) -> list:
+    """Every part file of `kind` in `folder`, by name."""
+    if not os.path.isdir(folder):
+        return []
+    return [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if is_part(kind, name)]
+
+
 def remove_parts(kind: Kind, folder: str) -> None:
     """Removes every part of `kind` from `folder` (a base folder's own, before the import writes its parts)."""
-    if not os.path.isdir(folder):
-        return
-    for name in os.listdir(folder):
-        lower = name.lower()
-        if (lower.startswith(kind.prefix) and lower.endswith("." + kind.name) and len(lower) == len(kind.prefix) + 7
-                and lower[len(kind.prefix):len(kind.prefix) + 3].isdigit()):
-            os.remove(os.path.join(folder, name))
+    for path in part_files(kind, folder):
+        os.remove(path)
 
 
 def check_parts(folder: str) -> list:

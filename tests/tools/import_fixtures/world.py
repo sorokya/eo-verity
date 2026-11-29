@@ -3,7 +3,8 @@ an EOSERV (or etheos) server's world, written by the tests. Nothing here comes f
 record is made up, laid out as the original's loaders and EOSERV's eodata.cpp read it, like the server tests' authored
 world (tests/server/world/WorldData.h).
 
-  python -I tests/tools/import_fixtures/world.py OUT   writes OUT/base (the GameServer folder) and OUT/eoserv
+  python -I tests/tools/import_fixtures/world.py OUT   writes OUT/base (the GameServer folder), OUT/eoserv and
+                                                       OUT/reoserv
 """
 
 import os
@@ -207,12 +208,105 @@ def make_eoserv(folder: str, kind: str = "eoserv") -> None:
         write_text(os.path.join(data, "speech.ini"), "8.frequency = 60s\n8.chance = 90%\n8.speech.1 = Beh\n")
 
 
+# The REOSERV world: the same client pubs as single files, the server pubs in the original's byte layout (eolib's)
+# with their records in REOSERV's order (any order: it finds them by behaviour id), maps named as REOSERV loads them,
+# UTF-8 text, and its Config.toml and RON files.
+REOSERV_TOML = """# made up for the tests, in REOSERV's Config.toml layout
+[server]
+host = "0.0.0.0"
+port = "8077"
+max_connections = 300
+max_players = 120
+generate_pub = false
+min_version = "0.0.28"
+max_version = "0.3.29"
+
+[database]
+driver = "sqlite"
+password = "not-for-the-report"
+
+[sln]
+enabled = false
+server_name = "Café Reo"
+
+[new_character]
+spawn_map = 2
+spawn_x = 6
+spawn_y = 7
+spawn_direction = 0
+home = "Wanderer"
+
+[jail]
+map = 2
+x = 1
+y = 2
+
+[world]
+drop_distance = 2
+exp_multiplier = 1
+
+[combat]
+weapon_ranges = [
+  { weapon = 297, range = 5, arrows = true },
+]
+"""
+REOSERV_NEWS = "Welcome to Reo ★\r\nFirst news, café\r\nSecond news\r\n"
+
+
+def reoserv_server_pubs() -> dict:
+    """The five server pubs, in REOSERV's order: shops and inns not by vendor id, the default inn with id 0."""
+    from worldimport import serverpubs as sp  # noqa: PLC0415
+
+    return {
+        sp.SHOPS: sp.write_shops([sp.Shop(5, b"Smithy", trades=[sp.Trade(7, 1000, 500, 200)]),
+                                  sp.Shop(3, b"Potion Shop", trades=[sp.Trade(2, 100, 50, 10)],
+                                          crafts=[sp.Craft(4, [(2, 5), (3, 1), (0, 0), (0, 0)])])]),
+        sp.MASTERS: sp.write_masters([sp.Master(2, b"Anundo", skills=[sp.Skill(3, 5, 2, 2000, [0, 0, 0, 0],
+                                                                                [12, 4, 0, 0, 0, 0])])]),
+        sp.INNS: sp.write_inns([sp.Inn(3, b"Aeven", (2, 5, 6), (2, 7, 7), questions=[b"Q1", b"Q2", b"Q3"],
+                                       answers=[b"A1", b"A2", b"A3"]),
+                                sp.Inn(0, b"Wanderer", (1, 3, 4), (1, 3, 4), 1, (2, 5, 6)),
+                                sp.Inn(0, b"Camp", (2, 1, 1), (2, 1, 1))]),
+        sp.DROPS: sp.write_drops({1: [sp.Drop(1, 1, 10, 32000), sp.Drop(2, 3, 4, 320)],
+                                  8: [sp.Drop(5, 1, 1, 6400)]}),
+        sp.TALK: sp.write_talk([sp.Talk(8, 90, [b"Beh", b"Behhh"])]),
+    }
+
+
+def make_reoserv(folder: str) -> None:
+    os.makedirs(os.path.join(folder, "config"), exist_ok=True)
+    with open(os.path.join(folder, "config", "Config.toml"), "wb") as handle:
+        handle.write(REOSERV_TOML.encode("utf-8"))
+    for name in ("Arenas.ron", "Formulas.ron", "GlobalDrops.ron", "Commands.ron"):
+        write_text(os.path.join(folder, "config", name), "(\n)\n")
+    write_text(os.path.join(folder, "config", "lang", "en.ron"), "(\n)\n")
+    data = os.path.join(folder, "data")
+    pub = os.path.join(data, "pub")
+    items = [record("eif", f"Item {i}".encode(), {0: (i % 300, 2)}) for i in range(1, ITEMS + 1)]
+    write_pub(pub, "dat001.eif", "eif", items)
+    write_pub(pub, "dtn001.enf", "enf", [npc(name, t, v) for name, t, v in NPCS])
+    write_pub(pub, "dsl001.esf", "esf", [record("esf", f"Spell {i}".encode(), {0: (i, 2)}, f"shout {i}".encode())
+                                         for i in range(1, 6)])
+    write_pub(pub, "dat001.ecf", "ecf", [record("ecf", f"Class {i}".encode()) for i in range(1, 4)])
+    for name, payload in reoserv_server_pubs().items():
+        with open(os.path.join(pub, name), "wb") as handle:
+            handle.write(payload)
+    os.makedirs(os.path.join(data, "maps"), exist_ok=True)
+    for name in ("00001.emf", "00002.emf", "5.emf"):
+        with open(os.path.join(data, "maps", name), "wb") as handle:
+            handle.write(emf(8, 8, [(1, 1, 1)]))
+    with open(os.path.join(data, "news.txt"), "wb") as handle:
+        handle.write(REOSERV_NEWS.encode("utf-8"))
+    write_text(os.path.join(data, "quests", "00001.eqf"), "Main\n{\n\tquestname \"Fetch\"\n\tversion 1\n}\n")
+
+
 def main(argv) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     make_base(os.path.join(argv[1], "base"))
     make_eoserv(os.path.join(argv[1], "eoserv"))
+    make_reoserv(os.path.join(argv[1], "reoserv"))
     return 0
 
 

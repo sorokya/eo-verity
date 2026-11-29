@@ -1,7 +1,8 @@
 """verity-worldtool (client/tools/verity_worldtool.py; docs/server/EOSERV_IMPORT.md 8.3, 10.2): the pub re-split, the
-INI files as EOSERV reads them, each converted server pub as the original's loader reads it, the report's issues and
-exit codes, and verify. Every fixture is written by tests/tools/import_fixtures/world.py; nothing comes from the
-licensed game data."""
+INI files as EOSERV reads them, etheos's speech.ini, REOSERV's world, each converted server pub as the original's
+loader reads it, the report's issues and exit codes, verify, and the client overlay a site is built with
+(assets.py --overlay, verify --site). Every fixture is written by tests/tools/import_fixtures/world.py; nothing comes
+from the licensed game data."""
 
 import contextlib
 import io
@@ -13,12 +14,14 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "client", "tools"))
 sys.path.insert(0, os.path.join(HERE, "import_fixtures"))
 
+import assets  # noqa: E402
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
 from worldimport import eo, pubs, serverpubs  # noqa: E402
@@ -261,9 +264,11 @@ class ImportTest(Folder):
         self.source()
         code, _, _ = run_tool("import", "--source", "eoserv")
         self.assertEqual(code, 2)
-        code, _, _ = run_tool("import", "--source", "reoserv", "--from", self.src, "--base", self.base, "--to",
+        code, _, _ = run_tool("import", "--source", "seose", "--from", self.src, "--base", self.base, "--to",
                               self.to)
         self.assertEqual(code, 2)
+        code, report, _ = self.run_import(kind="reoserv")  # an EOSERV folder given as REOSERV: no Config.toml
+        self.assertEqual(code, 5)
         code, _, _ = run_tool("import", "--source", "eoserv", "--from", self.src, "--base", self.tmp, "--to", self.to)
         self.assertEqual(code, 2)  # --base is no GameServer folder
         empty = os.path.join(self.tmp, "nothing")
@@ -527,6 +532,301 @@ class MutationTest(Folder):
                 shutil.rmtree(self.to)
             try:
                 code, report, err = self.run_import("--accept-loss")
+            except Exception as error:  # noqa: BLE001
+                self.fail(f"run {run} ({how} {rel}) crashed: {error!r}")
+            self.assertIn(code, (0, 1, 3, 5), f"run {run} ({how} {rel})")
+            if code != 0:
+                self.assertFalse(os.path.exists(self.to), f"run {run} ({how} {rel}): exit {code}, then {err}")
+            else:
+                self.assertEqual(verity_worldtool.verify_folder(self.to), [], f"run {run} ({how} {rel})")
+
+
+class SpeechTest(Folder):
+    """etheos's speech.ini as pub/ttd001.etf (EOSERV_IMPORT.md 5)."""
+
+    def talk(self):
+        return serverpubs.read_talk(self.read("pub/ttd001.etf"))
+
+    def test_chance_phrases_and_frequency(self):
+        self.source("etheos")
+        self.write("data/speech.ini", "8.frequency = 60s\n8.chance = 90%\n8.speech.1 = Beh\n8.speech.2 = Behhh\n"
+                                      "8.speech.4 = never read: 3 is missing\n2.chance = 0.255\n2.speech.1 = Potions!\n"
+                                      "1.chance = 150%\n1.speech.1 = Squeak\n5.frequency = 2m\n5.chance = 10%\n"
+                                      "40.chance = 50%\n40.speech.1 = no such npc\n")
+        code, report, _ = self.run_import("--accept-loss", kind="etheos")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.talk(), [serverpubs.Talk(1, 100, [b"Squeak"]), serverpubs.Talk(2, 26, [b"Potions!"]),
+                                       serverpubs.Talk(8, 90, [b"Beh", b"Behhh"])])
+        lost = self.issues(report, "speech_frequency_not_carried")[0]["lost"]
+        self.assertEqual(lost, ["5.frequency = 2m", "8.frequency = 60s"])
+        self.assertIn(("speech chance", 150, 100),
+                      {(i["field"], i["value"], i["used"]) for i in self.issues(report, "value_clamped")})
+        self.assertTrue(any(i.get("key") == "40" for i in self.issues(report, "defaulted")))
+        self.assertEqual(report["counts"]["speech"], {"read": 5, "written": 3, "skipped": 2})
+
+    def test_eoserv_has_no_talk(self):
+        self.source()
+        self.assertEqual(self.run_import("--accept-loss")[0], 0)
+        self.assertEqual(self.read("pub/ttd001.etf"), b"ETF")
+
+
+def epf(magic: bytes, count: int, body: bytes) -> bytes:
+    """A serv_*.epf file as REOSERV's load_pub reads one: the magic, two shorts, the count, a char, the records."""
+    return magic + eo.encode(1, 2) + eo.encode(1, 2) + eo.encode(count, 2) + eo.encode(0, 1) + body
+
+
+def text(data: bytes) -> bytes:
+    return eo.encode(len(data), 1) + data
+
+
+class ReoservTest(Folder):
+    """REOSERV's world (EOSERV_IMPORT.md 5 and 7.2): Config.toml, the server pubs laid out again by vendor id, drops
+    converted to the original's single roll, UTF-8 text, the RON files reported."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src)
+
+    def reo(self, *extra):
+        return self.run_import("--accept-loss", *extra, kind="reoserv")
+
+    def pub_path(self, name):
+        return os.path.join(self.src, "data", "pub", name)
+
+    def test_world_map_matches_the_golden_file(self):
+        code, report, _ = self.reo()
+        self.assertEqual(code, 0)
+        with open(os.path.join(GOLDEN, "world-map-reoserv.json"), encoding="utf-8") as handle:
+            golden = json.load(handle)
+        self.assertEqual(json.loads(self.read("import/world-map.json")), golden)
+        self.assertEqual(golden["homes"], {"Aeven": 2, "Wanderer": 0, "Camp": 3})
+        self.assertEqual(run_tool("verify", "--server", self.to)[0], 0)
+
+    def test_server_pubs_by_vendor_id(self):
+        code, report, _ = self.reo()
+        shops = serverpubs.read_shops(self.read("pub/dts001.esf"))
+        self.assertEqual([(s.vendor, s.name) for s in shops], [(1, b""), (2, b""), (3, b"Potion Shop"), (4, b""),
+                                                               (5, b"Smithy")])
+        self.assertEqual(shops[4].trades[0].max_amount, 100)  # 200 at once: the original bans over 100
+        clamped = self.issues(report, "value_clamped")[0]
+        self.assertEqual((clamped["field"], clamped["value"], clamped["used"]), ("max amount", 200, 100))
+        masters = serverpubs.read_masters(self.read("pub/dsm001.emf"))
+        self.assertEqual(masters[1].name, b"Anundo")
+        inns = serverpubs.read_inns(self.read("pub/din001.eid"))
+        self.assertEqual([(i.name, i.vendor) for i in inns], [(b"Wanderer", 0), (b"", 2), (b"Aeven", 3), (b"Camp", 0)])
+        self.assertEqual((inns[0].alternate_level, inns[0].alternate), (1, (2, 5, 6)))  # REOSERV: level > 0
+        self.assertEqual(inns[1].spawn, (1, 3, 4))
+        self.assertEqual(serverpubs.read_talk(self.read("pub/ttd001.etf")),
+                         [serverpubs.Talk(8, 90, [b"Beh", b"Behhh"])])
+
+    def test_drops_keep_reoservs_odds(self):
+        # REOSERV rolls 320 first (rarest), then 32000 only if that missed: 32000 x (1 - 320/64000) = 31840.
+        code, report, _ = self.reo()
+        drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
+        self.assertEqual([(d.item, d.rate) for d in drops[1]], [(2, 320), (1, 31840)])
+        self.assertEqual([(d.item, d.rate) for d in drops[8]], [(5, 6400)])
+        self.assertEqual(self.issues(report, "drop_odds_changed"), [])
+
+    def test_maps_news_and_config(self):
+        code, report, _ = self.reo()
+        self.assertEqual(sorted(os.listdir(os.path.join(self.to, "maps"))), ["00001.emf", "00002.emf", "00005.emf"])
+        self.assertEqual(self.read("config/news.ini"), b"First news, caf\xe9\r\nSecond news\r\n")  # Windows-1252
+        proposed = self.read("import/server.ini.proposed").decode("latin-1")
+        for line in ("joinmessage=Welcome to Reo ?", "servername=Caf\xe9 Reo", "port=8077", "maxplayers=120",
+                     "maxmaps=5", "startmap=2", "startx=6", "starty=7", "jailmap=2", "jaily=2"):
+            self.assertIn(line + "\r\n", proposed)
+        self.assertEqual(self.issues(report, "text_unmappable")[0]["file"], "data/news.txt")
+        lost = {i["file"]: i["lost"] for i in self.issues(report, "config_not_carried")}
+        self.assertEqual(lost["config"], ["config/Commands.ron", "config/GlobalDrops.ron", "config/lang/"])
+        self.assertIn("combat.weapon_ranges", lost["config/Config.toml"])
+        self.assertFalse(any(k.startswith("database.") for k in lost["config/Config.toml"]))
+        self.assertEqual(len(self.issues(report, "arenas_not_carried")), 1)
+        self.assertEqual(len(self.issues(report, "formulas_not_carried")), 1)
+        self.assertNotIn("not-for-the-report", json.dumps(report))
+        self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00001.eqf")))
+
+    def test_the_older_epf_files_come_first(self):
+        shop = (eo.encode(4, 2) + text(b"Epf shop") + eo.encode(300, 2) + eo.encode(5, 2) + eo.encode(0, 1)
+                + eo.encode(1, 2) + eo.encode(0, 1) + eo.encode(9, 2) + eo.encode(10, 3) + eo.encode(5, 3)
+                + eo.encode(50, 1))
+        inn = (eo.encode(3, 2) + text(b"Epf inn") + eo.encode(25, 3) + eo.encode(1, 2) + eo.encode(2, 1)
+               + eo.encode(2, 1) + eo.encode(3, 2) + eo.encode(4, 1) + eo.encode(4, 1) + eo.encode(0, 2)
+               + eo.encode(0, 2) + eo.encode(0, 1) + eo.encode(0, 1) + eo.encode(1, 1) + text(b"Q?") + text(b"A"))
+        drop = eo.encode(8, 2) + eo.encode(1, 2) + eo.encode(5, 2) + eo.encode(1, 3) + eo.encode(2, 3) + eo.encode(
+            5000, 2)
+        for name, data in (("serv_shops.epf", epf(b"ESF", 1, shop)), ("serv_inns.epf", epf(b"EID", 1, inn)),
+                           ("serv_drops.epf", epf(b"EDF", 1, drop))):
+            with open(self.pub_path(name), "wb") as handle:
+                handle.write(data)
+        code, report, _ = self.reo()
+        self.assertEqual(code, 0)
+        shops = serverpubs.read_shops(self.read("pub/dts001.esf"))
+        self.assertEqual((len(shops), shops[3].name, shops[3].min_level), (4, b"Epf shop", 252))
+        inns = serverpubs.read_inns(self.read("pub/din001.eid"))
+        self.assertEqual((inns[2].name, inns[2].spawn, inns[2].sleep), (b"Epf inn", (3, 4, 4), (1, 2, 2)))
+        self.assertEqual(inns[2].questions[0], b"Q?")
+        self.assertIn("Epf inn: 25", [x for i in self.issues(report, "config_not_carried") for x in i.get("lost", [])])
+        drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
+        self.assertEqual(drops[8][0].rate, 32000)  # 5000 in 10,000
+        self.assertTrue(any(i["field"] == "min level" and i["value"] == 300
+                            for i in self.issues(report, "value_clamped")))
+
+    def test_inn_conflicts(self):
+        sp = serverpubs
+        with open(self.pub_path(sp.INNS), "wb") as handle:
+            handle.write(sp.write_inns([sp.Inn(0, b"Wanderer", (1, 3, 4), (1, 3, 4)), sp.Inn(3, b"A", (2, 2, 2)),
+                                        sp.Inn(3, b"B", (3, 3, 3)), sp.Inn(1, b"C", (4, 4, 4))]))
+        code, report, _ = self.reo()
+        self.assertEqual([i["key"] for i in self.issues(report, "inn_index_conflict")], ["B", "C"])
+        homes = json.loads(self.read("import/world-map.json"))["homes"]
+        self.assertEqual(homes, {"Wanderer": 0, "A": 2, "B": 3, "C": 4})
+
+    def test_a_default_home_with_no_inn(self):
+        with open(self.pub_path(serverpubs.INNS), "wb") as handle:
+            handle.write(serverpubs.write_inns([serverpubs.Inn(3, b"Aeven", (2, 5, 6), (2, 7, 7))]))
+        code, report, _ = self.reo()
+        self.assertTrue(any(i.get("key") == "new_character.home" for i in self.issues(report, "defaulted")))
+        inns = serverpubs.read_inns(self.read("pub/din001.eid"))
+        self.assertEqual(inns[0].spawn, (2, 6, 7))  # new_character's spawn point
+
+    def test_sources_it_cannot_read(self):
+        os.remove(os.path.join(self.src, "config", "Config.toml"))
+        self.assertEqual(self.reo()[0], 5)
+        world.make_reoserv(self.src)
+        os.remove(self.pub_path("dat001.eif"))
+        code, report, _ = self.reo()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.issues(report, "source_unreadable")[0]["file"], "data/pub/dat001.eif")
+        self.assertFalse(os.path.exists(self.to))
+        world.make_reoserv(self.src)
+        with open(self.pub_path(serverpubs.SHOPS), "wb") as handle:
+            handle.write(b"XYZ not a shop file")
+        code, report, _ = self.reo()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.issues(report, "source_unreadable")[0]["file"], "data/pub/dts001.esf")
+
+
+class OverlayTest(Folder):
+    """client-overlay/ and assets.py --overlay (EOSERV_IMPORT.md 4.3): a site built with the overlay carries the
+    server's client pubs and maps byte for byte, which verify --site checks."""
+
+    def client_data(self):
+        client = os.path.join(self.tmp, "client")
+        for folder in assets.DATA_FOLDERS:
+            os.makedirs(os.path.join(client, folder), exist_ok=True)
+        world.write_pub(os.path.join(client, "pub"), "dat001.eif", "eif", [world.record("eif", b"old")] * 2700,
+                        per_file=900)  # three parts: the site keeps none of them
+        with open(os.path.join(client, "pub", "dtn001.enf"), "wb") as handle:
+            handle.write(world.header("enf", 0))
+        with open(os.path.join(client, "maps", "00009.emf"), "wb") as handle:
+            handle.write(world.emf(3, 3))
+        world.write_text(os.path.join(client, "config", "setup.ini"), "[CONNECTION]\r\nHost=eo.example.org\r\n")
+        return client
+
+    def build_site(self, client, overlay):
+        """assets.py's whole run into a site folder, with the overlay (no music download: the bank is not made)."""
+        site = os.path.join(self.tmp, "site")
+        fonts = os.path.join(self.tmp, "fonts")
+        os.makedirs(fonts, exist_ok=True)
+        with open(os.path.join(fonts, "Arial-7.eofont"), "wb") as handle:
+            handle.write(b"EOFN a")
+        saved = (assets.ASSETS, assets.FONT_FOLDER, assets.STARTUP_LIST, assets.soundfont.ASSETS,
+                 assets.soundfont.OUT)
+        argv = ["assets.py", "--from", client, "--out", site, "--fonts", fonts, "--overlay", overlay]
+        try:
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(assets.soundfont, "make_bank"), \
+                    mock.patch.object(assets, "lower_own_priority"), contextlib.redirect_stdout(io.StringIO()):
+                assets.main()
+        finally:
+            (assets.ASSETS, assets.FONT_FOLDER, assets.STARTUP_LIST, assets.soundfont.ASSETS,
+             assets.soundfont.OUT) = saved
+        return site
+
+    def test_the_overlay_is_the_servers_files(self):
+        self.source()
+        self.assertEqual(self.run_import("--accept-loss")[0], 0)
+        overlay = os.path.join(self.to, "client-overlay")
+        self.assertEqual(sorted(os.listdir(os.path.join(overlay, "pub"))),
+                         ["dat001.ecf", "dat001.eif", "dat002.eif", "dsl001.esf", "dtn001.enf"])
+        self.assertEqual(sorted(os.listdir(os.path.join(overlay, "maps"))), ["00001.emf", "00002.emf"])
+        self.assertEqual(self.read("client-overlay/pub/dat002.eif"), self.read("pub/dat002.eif"))
+        with open(os.path.join(overlay, "maps", "00002.emf"), "ab") as handle:
+            handle.write(b"x")
+        code, out, _ = run_tool("verify", "--server", self.to)
+        self.assertEqual(code, 1)
+        self.assertIn("client-overlay: maps/00002.emf: the site's copy differs", out)
+
+    def test_a_site_built_with_the_overlay_equals_the_servers_world(self):
+        for kind, make in (("eoserv", lambda: self.source()), ("reoserv", lambda: world.make_reoserv(self.src))):
+            with self.subTest(source=kind):
+                for folder in (self.src, self.to, os.path.join(self.tmp, "site")):
+                    shutil.rmtree(folder, ignore_errors=True)
+                make()
+                self.assertEqual(self.run_import("--accept-loss", kind=kind)[0], 0)
+                site = self.build_site(self.client_data(), os.path.join(self.to, "client-overlay"))
+                code, out, _ = run_tool("verify", "--server", self.to, "--site", site)
+                self.assertEqual(code, 0, out)
+                self.assertIn("verify: 0 problem(s)", out)
+                self.assertFalse(os.path.exists(os.path.join(site, "pub", "dat003.eif")))
+                self.assertFalse(os.path.exists(os.path.join(site, "maps", "00009.emf")))
+                with open(os.path.join(site, "verity", "manifest.json"), encoding="utf-8") as handle:
+                    manifest = handle.read()
+                self.assertNotIn("dat003.eif", manifest)
+                self.assertTrue(os.path.isfile(os.path.join(site, "verity", "map-index.json")))
+
+    def test_verify_site_names_each_difference(self):
+        self.source()
+        self.assertEqual(self.run_import("--accept-loss")[0], 0)
+        site = os.path.join(self.tmp, "site")
+        shutil.copytree(os.path.join(self.to, "client-overlay"), site)
+        os.remove(os.path.join(site, "maps", "00001.emf"))
+        with open(os.path.join(site, "pub", "dat001.eif"), "r+b") as handle:
+            handle.seek(12)
+            handle.write(b"Z")
+        with open(os.path.join(site, "pub", "dat003.eif"), "wb") as handle:
+            handle.write(b"EIF")
+        code, out, _ = run_tool("verify", "--server", self.to, "--site", site)
+        self.assertEqual(code, 1)
+        self.assertIn("site: maps/00001.emf: the site does not have it", out)
+        self.assertIn("site: pub/dat001.eif: the site's copy differs", out)
+        self.assertIn("site: pub/dat003.eif: on the site but not on the server", out)
+        self.assertEqual(run_tool("verify", "--server", self.to, "--site", os.path.join(self.tmp, "nowhere"))[0], 2)
+
+
+class ReoservMutationTest(Folder):
+    """The seeded corruption run (10.4) over REOSERV's files: Config.toml, the server pubs, the news, the maps."""
+
+    def test_corrupted_sources(self):
+        rng = random.Random(1302)
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src)
+        pristine = os.path.join(self.tmp, "pristine")
+        shutil.copytree(self.src, pristine)
+        targets = ["config/Config.toml", "data/pub/dts001.esf", "data/pub/dsm001.emf", "data/pub/din001.eid",
+                   "data/pub/dtd001.edf", "data/pub/ttd001.etf", "data/pub/dtn001.enf", "data/news.txt",
+                   "data/maps/5.emf"]
+        for run in range(40):
+            shutil.rmtree(self.src)
+            shutil.copytree(pristine, self.src)
+            rel = rng.choice(targets)
+            path = os.path.join(self.src, rel)
+            with open(path, "rb") as handle:
+                data = bytearray(handle.read())
+            how = rng.choice(("truncate", "flip", "garbage"))
+            if how == "truncate" and data:
+                data = data[:rng.randrange(len(data))]
+            elif how == "flip" and data:
+                for _ in range(rng.randint(1, 8)):
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+            else:
+                data += bytes(rng.randrange(256) for _ in range(rng.randint(1, 64)))
+            with open(path, "wb") as handle:
+                handle.write(data)
+            if os.path.exists(self.to):
+                shutil.rmtree(self.to)
+            try:
+                code, report, err = self.run_import("--accept-loss", kind="reoserv")
             except Exception as error:  # noqa: BLE001
                 self.fail(f"run {run} ({how} {rel}) crashed: {error!r}")
             self.assertIn(code, (0, 1, 3, 5), f"run {run} ({how} {rel})")

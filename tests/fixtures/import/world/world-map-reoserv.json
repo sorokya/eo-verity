@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "source": "reoserv",
+  "default_home": 0,
+  "homes": {
+    "Aeven": 2,
+    "Wanderer": 0,
+    "Camp": 3
+  },
+  "quests": {},
+  "pub_counts": {
+    "eif": 1000,
+    "enf": 8,
+    "esf": 5,
+    "ecf": 3
+  }
+}

@@ -2,19 +2,22 @@
 """verity-worldtool: moves an EOSERV or etheos world (pubs, maps, shops, skills, drops, homes, news) into a new
 0.0.28 GameServer folder, and checks a server folder as the original reads it.
 
-  python3 verity_worldtool.py import --source eoserv|etheos --from SOURCE_DIR --base GAMESERVER_DIR --to NEW_DIR
-                                     [--quests skip] [--write-config] [--check | --dry-run]
+  python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
+                                     --to NEW_DIR [--quests skip] [--write-config] [--check | --dry-run]
                                      [--report json] [--report-file FILE] [--accept-loss]
-  python3 verity_worldtool.py verify --server DIR
+  python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 
 import reads the source server's folder (its config.ini and the files it names) and never writes into it. --to must
 not exist, or be empty: it becomes a copy of --base (the operator's own 0.0.28 GameServer folder) with the converted
-world laid over it, plus import/world-map.json (for verity-dbtool import-eoserv) and import/server.ini.proposed.
+world laid over it, plus import/world-map.json (for verity-dbtool import-eoserv), import/server.ini.proposed and
+client-overlay/ (the client pubs and maps again, for the site: assets.py --overlay NEW_DIR/client-overlay).
 --check reads and converts, and writes nothing. --dry-run also writes the result to a temporary folder, runs verify
 on it, and deletes it. Losses (what the original has no place for) stop the run with exit 3 unless --accept-loss.
 
 verify checks a server folder: the client pubs' parts as a mixed server's start-up does, and each server pub as the
-original's loader reads it.
+original's loader reads it. With --site it also compares the site's assets folder (pub/ and maps/) with the server's
+client pubs and maps, byte for byte: a part or map the site lacks or has different is one every new browser would
+download from the game server.
 
 Exit codes (docs/server/EOSERV_IMPORT.md 8.6): 0 done, 1 a runtime failure (or verify found a problem), 2 wrong
 arguments, 3 losses without --accept-loss, 4 --to is not empty, 5 the source is not one this tool reads.
@@ -30,7 +33,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's folder off the path
 
 from worldimport import pubs, serverpubs  # noqa: E402
-from worldimport.eoserv import SourceError, WorldImport  # noqa: E402
+from worldimport.eoserv import OVERLAY, SourceError, WorldImport, overlay_files  # noqa: E402
+from worldimport.reoserv import ReoservImport  # noqa: E402
 from worldimport.report import (EXIT_ARGUMENTS, EXIT_OK, EXIT_RUNTIME, EXIT_SOURCE, EXIT_TARGET,  # noqa: E402
                                 Report, dumps, write_private)
 
@@ -59,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = Parser(prog="verity_worldtool.py", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
     imp = commands.add_parser("import", help="convert a source world into a new GameServer folder")
-    imp.add_argument("--source", required=True, choices=("eoserv", "etheos"))
+    imp.add_argument("--source", required=True, choices=("eoserv", "etheos", "reoserv"))
     imp.add_argument("--from", dest="source_dir", required=True, metavar="SOURCE_DIR")
     imp.add_argument("--base", required=True, metavar="GAMESERVER_DIR")
     imp.add_argument("--to", required=True, metavar="NEW_DIR")
@@ -75,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp.add_argument("--accept-loss", action="store_true")
     ver = commands.add_parser("verify", help="check a server folder as the original reads it")
     ver.add_argument("--server", required=True, metavar="DIR")
+    ver.add_argument("--site", metavar="ASSETS_DIR", help="the site's assets folder, compared with the server's")
     return parser
 
 
@@ -99,7 +104,8 @@ def run_import(args) -> int:
         print(f"verity-worldtool: --to {args.to} is not empty; the tool never writes into an existing folder",
               file=sys.stderr)
         return EXIT_TARGET
-    world = WorldImport(args.source, args.source_dir, args.base, report, args.quests, args.write_config)
+    kind = ReoservImport if args.source == "reoserv" else WorldImport
+    world = kind(args.source, args.source_dir, args.base, report, args.quests, args.write_config)
     try:
         world.convert()
     except SourceError as error:
@@ -124,6 +130,8 @@ def run_import(args) -> int:
                 if not args.write_config:
                     report.notes.append("config   the proposed server.ini keys are in import/server.ini.proposed "
                                         "(--write-config writes them)")
+                report.notes.append(f"site     assets.py --overlay {os.path.join(args.to, OVERLAY)} puts the world's "
+                                    "client pubs and maps on the site")
         except OSError as error:
             print(f"verity-worldtool: {error}", file=sys.stderr)
             code = EXIT_RUNTIME
@@ -174,6 +182,43 @@ def verify_folder(folder: str) -> list:
             with open(os.path.join(maps, name), "rb") as handle:
                 if handle.read(3) != b"EMF":
                     problems.append(f"maps/{name}: does not start EMF")
+    overlay = os.path.join(folder, OVERLAY)
+    if os.path.isdir(overlay):
+        problems += [f"{OVERLAY}: {problem}" for problem in compare_site(folder, overlay)]
+    return problems
+
+
+def _site_files(site: str) -> dict:
+    """The site's client pub parts and maps, by the same names overlay_files gives (pub/..., maps/...), any case."""
+    found = {}
+    pub = os.path.join(site, "pub")
+    for kind in pubs.KINDS.values():
+        for path in pubs.part_files(kind, pub):
+            found["pub/" + os.path.basename(path).lower()] = path
+    maps = os.path.join(site, "maps")
+    for name in sorted(os.listdir(maps)) if os.path.isdir(maps) else []:
+        if name.lower().endswith(".emf"):
+            found["maps/" + name.lower()] = os.path.join(maps, name)
+    return found
+
+
+def compare_site(server: str, site: str) -> list:
+    """Where the site's pub/ and maps/ differ from the server's client pubs and maps (EOSERV_IMPORT.md 4.3): every
+    server file must be on the site with the same bytes, and the site must have no part or map the server lacks."""
+    problems = []
+    wanted = {rel.lower(): path for rel, path in overlay_files(server).items()}
+    have = _site_files(site)
+    for rel in sorted(wanted):
+        if rel not in have:
+            problems.append(f"{rel}: the site does not have it; every new browser downloads it from the game server")
+            continue
+        with open(wanted[rel], "rb") as mine, open(have[rel], "rb") as theirs:
+            if mine.read() != theirs.read():
+                problems.append(f"{rel}: the site's copy differs from the server's; every new browser downloads it "
+                                "from the game server")
+    for rel in sorted(set(have) - set(wanted)):
+        problems.append(f"{rel}: on the site but not on the server (the client reads it, the server has no such "
+                        "file)")
     return problems
 
 
@@ -182,6 +227,11 @@ def run_verify(args) -> int:
         print(f"verity-worldtool: --server {args.server} is not a folder", file=sys.stderr)
         return EXIT_ARGUMENTS
     problems = verify_folder(args.server)
+    if args.site:
+        if not os.path.isdir(args.site):
+            print(f"verity-worldtool: --site {args.site} is not a folder", file=sys.stderr)
+            return EXIT_ARGUMENTS
+        problems += [f"site: {problem}" for problem in compare_site(args.server, args.site)]
     for problem in problems:
         print(problem)
     print(f"verify: {len(problems)} problem(s) in {args.server}")

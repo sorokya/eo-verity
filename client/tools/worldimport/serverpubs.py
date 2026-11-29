@@ -9,7 +9,9 @@
 Each file is three magic letters and the records, no count. The original finds a shop, a skill master and an inn by
 its record's position, the NPC's vendor (behaviour) id - 1 (Shopvalues.cpp GetBuyPrice, Learnvalues.cpp GetSkill,
 Packets.cpp's inn handler), so the writer is given the records in index order. The readers here follow the loaders
-step for step, their loop conditions included, so `verify` sees what the original would load.
+step for step, their loop conditions included, so `verify` sees what the original would load. With `eolib=True`
+they read as eo-protocol's server pub structs do (REOSERV's own files: [P] xml/pub/server/protocol.xml, the same byte
+layout): records while any bytes are left, none from an empty body.
 """
 
 from dataclasses import dataclass, field
@@ -184,13 +186,13 @@ def _body(data: bytes, magic: bytes):
     return _Reader(data[3:])
 
 
-def read_shops(data: bytes):
+def read_shops(data: bytes, eolib: bool = False):
     """LoadShops; None when the file does not start ESF (the original loads no shop)."""
     r = _body(data, b"ESF")
     if r is None:
         return None
     shops = []
-    while True:
+    while r.data or not eolib:
         vendor = r.num(1, 2)
         n = r.num(3, 1)
         shop = Shop(vendor, r.sub(4, n), r.num(n + 4, 1), r.num(n + 5, 1), r.num(n + 6, 1))
@@ -205,18 +207,18 @@ def read_shops(data: bytes):
                                                    (r.num(9, 2), r.num(11, 1)), (r.num(12, 2), r.num(14, 1))]))
             r.delete(14)
         shops.append(shop)
-        if len(r.data) <= 9:
+        if len(r.data) <= 9 and not eolib:
             break
     return shops
 
 
-def read_masters(data: bytes):
+def read_masters(data: bytes, eolib: bool = False):
     """LoadSkillMasters; None when the file does not start EMF."""
     r = _body(data, b"EMF")
     if r is None:
         return None
     masters = []
-    while True:
+    while r.data or not eolib:
         vendor = r.num(1, 2)
         n = r.num(3, 1)
         master = Master(vendor, r.sub(4, n), r.num(n + 4, 1), r.num(n + 5, 1), r.num(n + 6, 1))
@@ -228,18 +230,18 @@ def read_masters(data: bytes):
                                        [r.num(17 + 2 * i, 2) for i in range(6)]))
             r.delete(28)
         masters.append(master)
-        if len(r.data) <= 9:
+        if len(r.data) <= 9 and not eolib:
             break
     return masters
 
 
-def read_inns(data: bytes):
+def read_inns(data: bytes, eolib: bool = False):
     """LoadInns; None when the file does not start EID."""
     r = _body(data, b"EID")
     if r is None:
         return None
     inns = []
-    while True:
+    while r.data or not eolib:
         vendor = r.num(1, 2)
         n = r.num(3, 1)
         inn = Inn(vendor, r.sub(4, n), (r.num(n + 4, 2), r.num(n + 6, 1), r.num(n + 7, 1)),
@@ -254,36 +256,36 @@ def read_inns(data: bytes):
             n += a + 1
         r.delete(n + 16)
         inns.append(inn)
-        if len(r.data) <= 15:
+        if len(r.data) <= 15 and not eolib:
             break
     return inns
 
 
-def read_drops(data: bytes):
+def read_drops(data: bytes, eolib: bool = False):
     """LoadDrops: npc id -> [Drop] (an npc's later records add to its list); None when the file does not start EDF."""
     r = _body(data, b"EDF")
     if r is None:
         return None
     drops = {}
-    while True:
+    while r.data or not eolib:
         npc = r.num(1, 2)
         count = r.num(3, 2)
         r.delete(4)
         for _ in range(count):
             drops.setdefault(npc, []).append(Drop(r.num(1, 2), r.num(3, 3), r.num(6, 3), r.num(9, 2)))
             r.delete(10)
-        if len(r.data) <= 3:
+        if len(r.data) <= 3 and not eolib:
             break
     return drops
 
 
-def read_talk(data: bytes):
+def read_talk(data: bytes, eolib: bool = False):
     """LoadTalk; None when the file does not start ETF."""
     r = _body(data, b"ETF")
     if r is None:
         return None
     talk = []
-    while True:
+    while r.data or not eolib:
         npc = r.num(1, 2)
         rate = r.num(3, 1)
         count = r.num(4, 1)
@@ -294,6 +296,6 @@ def read_talk(data: bytes):
             messages.append(r.sub(2, length))
             r.delete(length + 1)
         talk.append(Talk(npc, rate, messages))
-        if len(r.data) <= 3:
+        if len(r.data) <= 3 and not eolib:
             break
     return talk

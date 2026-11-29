@@ -248,6 +248,20 @@ Each step's source-build form follows it.
 | `0.3.29` | the 0.3.29K client | a 0.0.28 client or an older 0.3 one is told to get 0.3.29; any other gets "Incompatible server protocol" |
 | `0.0.28, 0.3.29` | both at once: each connection's version is read from its first packet, and it gets that client's behaviour | an older 0.3 client is told to get 0.3.29; any other goes through the original's version check |
 
+**An imported world on the site.** The server sends a client any pub part or map it lacks or has different, so a
+world the site does not carry is downloaded by every new browser from the game server. The world import writes the
+new folder's client pubs and maps again under `client-overlay/`; build the site's assets with it laid over the
+client's data, then check the two match byte for byte:
+
+```
+python3 assets.py --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay [--site-server HOST:PORT]
+python3 verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
+```
+
+A pub kind the overlay has keeps only the overlay's parts on the site, and `maps/` keeps only the overlay's maps.
+Without `--map-index`, the map index is made from the overlay's maps. Run both again whenever the server's pubs or maps
+change.
+
 **A mixed server's pub files.** One world folder serves both clients, so its `pub/` files must be ones the 0.0.28
 client reads: every part but the last holds 900 records (250 for classes), as the 0.0.28 Pub Studio saves them. The
 0.3 Pub Studio writes parts of any size, which the 0.0.28 client misreads. A mixed server checks this at start-up and
@@ -299,9 +313,9 @@ The tools package is the asset step for operators: `client/tools/assets.py` with
 `startup-assets.json` and a `fonts/` folder (from 1.1.0 also `egfpatch.py` and `startup-assets-0.3.29k.json`, for
 the 0.3.29K client), run with Python alone on any OS (`--out` names the site's `assets/`, `--site-server HOST:PORT`
 its server). From 1.3.0 it also holds the world tool, `verity_worldtool.py` with its `worldimport/` folder, which
-moves an EOSERV or etheos world into a new 0.0.28 GameServer folder and checks a server folder as the original reads
-it (`python3 verity_worldtool.py verify --server DIR`); docs/server/EOSERV_IMPORT.md is its design. Its fonts are the
-client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
+moves an EOSERV, etheos or REOSERV world into a new 0.0.28 GameServer folder and checks a server folder as the
+original reads it (`python3 verity_worldtool.py verify --server DIR`); docs/server/EOSERV_IMPORT.md is its design.
+Its fonts are the client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
 MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through the same GDI path, Liberation set
 in Arial's cells), with their licences; no original font ships. From the repository, without `--fonts`, `assets.py`
 still draws the machine's own MS Sans Serif and Arial. `tools/release/font_compare.py` measures the difference

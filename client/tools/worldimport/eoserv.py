@@ -13,9 +13,10 @@ What the original needs and how it is made:
   pub/dsm001.emf      skills.ini
   pub/dtd001.edf      drops.ini; odds as DropRateMode 3 gives them: one roll, at most one drop, in proportion
   pub/din001.eid      home.ini; the default inn is record 0; an inn's record is its innkeeper's vendor id - 1
-  pub/ttd001.etf      empty: EOSERV has no npc talk (etheos's speech.ini is step B2)
+  pub/ttd001.etf      etheos's speech.ini: each NPC's chance and phrases (empty for EOSERV, which has no npc talk)
   config/news.ini     news.txt's news lines (its first line is the welcome message: joinmessage)
   import/world-map.json, import/server.ini.proposed   for the database import, and the operator
+  client-overlay/     the client pubs and maps again, byte for byte, for the site (assets.py --overlay)
 Quests are step B3: here every source quest is copied to quests-source/ and reported as not carried.
 """
 
@@ -116,9 +117,15 @@ class WorldImport:
         self.convert_pubs()
         self.convert_maps()
         self.convert_news()
+        self.convert_speech()
         self.convert_quests()
         self.report_not_carried()
         self.propose_config()
+        self.finish()
+
+    def finish(self) -> None:
+        """world-map.json, the proposed server.ini and the source's fingerprint, once the world is converted."""
+        r = self.report
         self.world_map = {
             "format": 1,
             "source": self.kind,
@@ -145,6 +152,11 @@ class WorldImport:
         config = read_file(self.source, os.path.relpath(path, self.source))
         self.used.update(os.path.join(self.source, f) for f in config.files)
         return config
+
+    def read_text(self, path: str) -> str:
+        """A text file of the source, one character a byte: EOSERV's files are the bytes the original takes."""
+        with open(path, "rb") as handle:
+            return handle.read().decode("latin-1")
 
     @staticmethod
     def real_count(pub: pubs.Pub) -> int:
@@ -347,24 +359,7 @@ class WorldImport:
         # convert_drops reports that once for the whole file, not per drop.
         scale = DROP_TOTAL / (total if total > 100.001 else 100.0)
         quotas = [c * scale for c in chances]
-        rates = [max(int(q), 1) if q > 0 else 0 for q in quotas]
-        target = max(min(DROP_TOTAL, round(sum(quotas))), sum(1 for q in quotas if q > 0))
-        # Largest remainder: the shares the floors left over go to the largest fractions first; a sum over the
-        # target (from the minimum of 1) comes off the rates that rounding raised most, never below 1.
-        up = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (-(quotas[i] - rates[i]), i))
-        down = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (rates[i] - quotas[i], i),
-                      reverse=True)
-        while sum(rates) < target and up:
-            for i in up:
-                if sum(rates) >= target:
-                    break
-                rates[i] += 1
-        while sum(rates) > target and any(rates[i] > 1 for i in down):
-            for i in down:
-                if sum(rates) <= target:
-                    break
-                if rates[i] > 1:
-                    rates[i] -= 1
+        rates = share_out(quotas)
         for i, (q, rate) in enumerate(zip(quotas, rates)):
             if mode not in (1, 2) and q > 0 and abs(rate - q) / q > 0.01:
                 self.report.add("drop_odds_changed", f"drop {i + 1}: {chances[i]}% becomes {rate} in 64,000 "
@@ -533,8 +528,7 @@ class WorldImport:
                             file=self._rel(path))
             return
         self.used.add(path)
-        with open(path, "rb") as handle:
-            raw = handle.read().decode("latin-1").replace("\r\n", "\n")
+        raw = self.read_text(path).replace("\r\n", "\n")
         # EOSERV sends nine lines: the first as the welcome message, the next eight as news ([E] handlers/Welcome.cpp),
         # each trimmed and padded to two characters. The original sends server.ini's joinmessage in that first place
         # (read in Settings.cpp LoadConfig: ReadIniString("joinmessage", ...); sent in Packets.cpp's Welcome enter-game
@@ -556,6 +550,49 @@ class WorldImport:
             news.append(line)
         self.files["config/news.ini"] = ("\r\n".join(news) + "\r\n").encode("latin-1") if news else b""
         self.report.count("news", read=len(lines), written=len(news) + (1 if lines else 0))
+
+    def convert_speech(self) -> None:
+        """etheos's speech.ini as pub/ttd001.etf. etheos tries every `frequency` seconds and speaks when
+        rand(0, 1) <= chance ([T] src/npc.cpp, npc_data.cpp); the original's talk timing is fixed and it speaks when
+        rate > random(100), so rate = the chance in whole percent [code: Npcvalues.cpp RollTalk]. The phrases are
+        id.speech.1, .2 ... up to the first missing one, as etheos reads them."""
+        if self.kind != "etheos":
+            return
+        config = self._ini("SpeechFile")
+        if config is None:
+            return
+        file = config.files[0]
+        talk = []
+        frequencies = []
+        npc_count = len(self.pubs["enf"].records)
+        for npc in sorted(self.keyed_entries(config)):
+            self.report.count("speech", read=1)
+            if f"{npc}.frequency" in config.values:
+                frequencies.append(f"{npc}.frequency = {config.values[f'{npc}.frequency']}")
+            phrases = []
+            while f"{npc}.speech.{len(phrases) + 1}" in config.values:
+                n = len(phrases) + 1
+                phrases.append(self.text(config.values[f"{npc}.speech.{n}"], "phrase", file, f"{npc}.speech.{n}"))
+            if not phrases:
+                self.report.count("speech", skipped=1)
+                continue
+            if npc < 1 or npc > npc_count:
+                self.report.add("defaulted", f"NPC {npc} is not in the ENF; etheos has no such NPC to speak either",
+                                file=file, key=str(npc))
+                self.report.count("speech", skipped=1)
+                continue
+            chance = to_float(config.get(f"{npc}.chance", "0"))
+            rate = self.clamp(int(round(chance * 100)), 1, "speech chance", file, f"{npc}.chance", high=100)
+            if len(phrases) > eo.MAX[1]:
+                self.report.add("value_clamped", f"{len(phrases)} phrases; the original holds {eo.MAX[1]}", file=file,
+                                key=f"{npc}.speech", field="phrases", value=len(phrases), used=eo.MAX[1])
+                phrases = phrases[:eo.MAX[1]]
+            talk.append(serverpubs.Talk(npc, rate, phrases))
+            self.report.count("speech", written=1)
+        if frequencies:
+            self.report.add("speech_frequency_not_carried", f"{len(frequencies)} NPC speech frequency setting(s): the "
+                            "original's talk timing is fixed", file=file, lost=frequencies)
+        self.files["pub/" + serverpubs.TALK] = serverpubs.write_talk(talk)
 
     def convert_quests(self) -> None:
         folder = self._path("QuestDir")
@@ -601,8 +638,8 @@ class WorldImport:
                              jaily=str(to_int(c.get("JailY", DEFAULTS["JailY"]))))
 
     def proposed_text(self) -> str:
-        lines = ["# server.ini keys the EOSERV settings give (verity-worldtool import). --write-config writes them",
-                 "# into config/server.ini; without it, copy the ones you want."]
+        lines = ["# server.ini keys the source server's settings give (verity-worldtool import). --write-config",
+                 "# writes them into config/server.ini; without it, copy the ones you want."]
         lines += [f"{key}={value}" for key, value in self.proposed.items()]
         return "\r\n".join(lines) + "\r\n"
 
@@ -629,7 +666,7 @@ class WorldImport:
             for name in os.listdir(maps):
                 if name.lower().endswith(".emf"):
                     os.remove(os.path.join(maps, name))
-        self.files["pub/" + serverpubs.TALK] = serverpubs.write_talk([])
+        self.files.setdefault("pub/" + serverpubs.TALK, serverpubs.write_talk([]))
         for rel, data in self.files.items():
             path = os.path.join(to, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -641,6 +678,56 @@ class WorldImport:
             shutil.copyfile(source, path)
         if self.write_config:
             write_server_ini(os.path.join(to, "config", "server.ini"), self.proposed)
+        write_overlay(to)
+
+
+OVERLAY = "client-overlay"
+
+
+def overlay_files(server: str) -> dict:
+    """What a site must carry for the server folder `server`: every client pub part and every map, as
+    {"pub/dat001.eif": path, "maps/00001.emf": path} (EOSERV_IMPORT.md 4.3)."""
+    files = {}
+    pub = os.path.join(server, "pub")
+    for kind in pubs.KINDS.values():
+        for part in pubs.part_files(kind, pub):
+            files["pub/" + os.path.basename(part)] = part
+    maps = os.path.join(server, "maps")
+    for name in sorted(os.listdir(maps)) if os.path.isdir(maps) else []:
+        if name.lower().endswith(".emf"):
+            files["maps/" + name] = os.path.join(maps, name)
+    return files
+
+
+def write_overlay(to: str) -> None:
+    """client-overlay/pub/ and client-overlay/maps/: the new folder's client pubs and maps again, byte for byte, which
+    assets.py --overlay lays over the client's data, so a browser finds the server's world on the site."""
+    for rel, path in overlay_files(to).items():
+        target = os.path.join(to, OVERLAY, *rel.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(path, target)
+
+
+def share_out(quotas: list) -> list:
+    """Whole rates in 64,000 for exact shares `quotas`: they sum to the rounded total (at most 64,000), and every
+    non-zero share gets at least 1. Largest remainder: what the floors leave over goes to the largest fractions first;
+    a sum over the total (from the minimum of 1) comes off the rates that rounding raised most, never below 1."""
+    rates = [max(int(q), 1) if q > 0 else 0 for q in quotas]
+    target = max(min(DROP_TOTAL, round(sum(quotas))), sum(1 for q in quotas if q > 0))
+    up = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (-(quotas[i] - rates[i]), i))
+    down = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (rates[i] - quotas[i], i), reverse=True)
+    while sum(rates) < target and up:
+        for i in up:
+            if sum(rates) >= target:
+                break
+            rates[i] += 1
+    while sum(rates) > target and any(rates[i] > 1 for i in down):
+        for i in down:
+            if sum(rates) <= target:
+                break
+            if rates[i] > 1:
+                rates[i] -= 1
+    return rates
 
 
 def write_server_ini(path: str, values: dict) -> None:

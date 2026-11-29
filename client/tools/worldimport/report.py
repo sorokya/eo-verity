@@ -22,7 +22,8 @@ for _code in ("blob_overflow", "text_truncated", "text_unmappable", "field_dropp
               "quest_progress_dropped", "quest_counter_reset", "drop_odds_changed", "inn_index_conflict",
               "value_clamped", "quest_not_carried", "arenas_not_carried", "formulas_not_carried",
               "race_spawns_not_carried", "level_tiers_not_carried", "ban_timed_not_carried",
-              "speech_frequency_not_carried", "config_not_carried", "table_not_carried"):
+              "speech_frequency_not_carried", "config_not_carried", "table_not_carried", "character_orphaned",
+              "ban_hdid_not_carried"):
     SEVERITY[_code] = "loss"
 for _code in ("over_slot_limit", "name_too_long_for_client", "home_unknown", "item_unknown", "password_reset_required",
               "part_too_large_to_send"):
