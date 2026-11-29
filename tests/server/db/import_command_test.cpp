@@ -139,6 +139,19 @@ TEST(ImportCommand, SetupMakesADatabaseReadyForAnImportAndChangesNoneThatIsThere
     EXPECT_EQ(op.run(verity::tools::Setup, {}).code, imp::kExitUsage);
 }
 
+// The database setup and init make holds the accounts and their password values: owner-only from its creation
+// (0600; on Windows an owner-only DACL), as the import's backups are
+TEST(ImportCommand, TheDatabaseSetupAndInitMakeIsOwnerOnly)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(op.target().string()));
+    const fs::path init = op.dir() / "init.sqlite";
+    verity::db::CreateSqliteDatabase(init.string(), kVeritySqliteSchema); // verity-dbtool init and import
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(init.string()));
+    EXPECT_THROW(verity::db::CreateSqliteDatabase(init.string(), kVeritySqliteSchema), std::exception);
+}
+
 TEST(ImportCommand, AnUnusableCommandLineIsExitTwo)
 {
     Operator op;

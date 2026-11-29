@@ -182,7 +182,7 @@ from.
 | key | default | meaning |
 |---|---|---|
 | `backend` | `sqlite` | `sqlite` or `mysql`. `mariadb` is accepted as another name for `mysql`. |
-| `sqlite_path` | `./data/endless_db.sqlite` | The SQLite file. Create it with `verity-dbtool init <file>`. |
+| `sqlite_path` | `./data/endless_db.sqlite` | The SQLite file. Create it with `verity-dbtool init <file>`. It holds the accounts and their password values, so `init`, `import` and `setup --sqlite` create it owner-only: mode 0600 on Linux and macOS, and on Windows a file only the user who made it can open. Run the server as that user. A server that runs as another user needs that user to have access: on Linux `sudo chown verity: data/endless_db.sqlite` (with `verity` as the server's user; it also needs write access to `data/` for SQLite's journal), on Windows `icacls data\endless_db.sqlite /grant "<user>:(M)"`. |
 | `mysql_host` | `127.0.0.1` | The MariaDB/MySQL server. |
 | `mysql_port` | `3306` | |
 | `mysql_database` | `endless_db` | Create its tables with `server/sql/schema.mysql.sql`. |

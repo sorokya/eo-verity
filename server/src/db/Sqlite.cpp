@@ -8,6 +8,7 @@
 #include "db/Database.h"
 #include "db/MysqlCrypt.h"
 #include "db/MysqlDialect.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include <sqlite3.h>
 
@@ -449,11 +450,24 @@ void CreateSqliteDatabase(const std::string& path, const std::string& schemaSql)
             throw Error(path + " exists already");
         }
     }
-    if (sqlite3_open_v2(path.c_str(), &db, flags, nullptr) != SQLITE_OK) {
-        sqlite3_close(db);
-        throw Error("cannot create " + path);
+    // The accounts and their password values go in it: owner-only from the start (CONFIG.md, [database]). SQLite
+    // keeps an existing file's access rules, and gives its journal the database's own on POSIX.
+    try {
+        tools::CreateOwnerOnlyFile(path);
+    } catch (const std::exception& e) {
+        throw Error("cannot create " + path + ": " + e.what());
     }
-    applySchema(db, schemaSql);
+    try {
+        if (sqlite3_open_v2(path.c_str(), &db, flags, nullptr) != SQLITE_OK) {
+            sqlite3_close(db);
+            throw Error("cannot create " + path);
+        }
+        applySchema(db, schemaSql);
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        throw;
+    }
 }
 
 void FillNewSqliteDatabase(const std::string& path, const std::string& schemaSql)
