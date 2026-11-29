@@ -134,7 +134,7 @@ VERITY_SERVER_DIR=/path/to/server docker compose up -d     # builds verity-serve
 ### From a release
 
 The release's `eo-verity-VERSION-server-linux-x64.tar.gz` holds the same `verity-server` and `verity-dbtool` a source
-build makes (tools/release.py builds them with `Dockerfile`'s stage `release-bin`), and the Compose files beside them:
+build makes (verity-release builds them with `Dockerfile`'s stage `release-bin`), and the Compose files beside them:
 
 ```
 eo-verity-VERSION-server-linux-x64/
