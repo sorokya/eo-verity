@@ -410,7 +410,7 @@ std::vector<Result> Checks(const Probe& p)
                        browser.empty() ? "none at the standard paths and VERITY_BROWSER is not set" : browser,
                        "install Google Chrome or Microsoft Edge, or set VERITY_BROWSER to its executable"});
     results.push_back(Tool(p, "Docker (the Linux package)", {"release"}, "docker", {20},
-                           "Docker Desktop or Docker Engine; without it: tools/release.py --no-linux", false, true));
+                           "Docker Desktop or Docker Engine; without it: verity-release --no-linux", false, true));
     return results;
 }
 

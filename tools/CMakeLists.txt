@@ -22,10 +22,12 @@ add_subdirectory(inventory)
 add_subdirectory(ledger)
 add_subdirectory(check)
 add_subdirectory(coverage)
+add_subdirectory(release)
 
 if(VERITY_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
     include(GoogleTest)
+    find_package(LibLZMA REQUIRED)
     add_executable(devtools_tests
         schema/tests/schema_test.cpp
         inventory/tests/inventory_test.cpp
@@ -33,12 +35,18 @@ if(VERITY_BUILD_TESTS)
         check/tests/check_test.cpp
         coverage/tests/coverage_test.cpp
         doctor/tests/doctor_test.cpp
-        test/tests/suite_test.cpp)
+        test/tests/suite_test.cpp
+        release/tests/archive_test.cpp
+        release/tests/fonts_test.cpp
+        release/tests/release_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
+    # liblzma: the archive tests make an xz to read
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check
-        verity_replay_coverage verity_suite GTest::gtest GTest::gtest_main)
-    # the suite's tests run CMake's command mode as their halves
-    target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}")
+        verity_replay_coverage verity_suite verity_release LibLZMA::LibLZMA GTest::gtest GTest::gtest_main)
+    # the suite's tests run CMake's command mode as their halves; the release's read the repository (its presets,
+    # VERSION, CHANGELOG.md and the cached free fonts)
+    target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}"
+        VERITY_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
     verity_strict_warnings(devtools_tests)
     verity_semantics(devtools_tests)
     gtest_discover_tests(devtools_tests DISCOVERY_TIMEOUT 60)

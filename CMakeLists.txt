@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 # EO Verity's version: the VERSION file is its one source (the server's banner and --version, the page's
-# verity-version.json, the release packages: tools/release.py).
+# verity-version.json, the release packages: tools/release).
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" VERITY_VERSION LIMIT_COUNT 1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 

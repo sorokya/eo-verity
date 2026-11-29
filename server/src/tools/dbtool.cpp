@@ -399,7 +399,7 @@ namespace {
 
 // Every command ends with "exit N" (verity/tools/ToolMain.h): on stdout, or on stderr after the summary when
 // import-eoserv --report json keeps stdout for the JSON report (its exit_code). A usage error ends with it too. Only
-// --version is left alone: it prints the version and nothing else, which tools/release.py reads.
+// --version is left alone: it prints the version and nothing else, which verity-release reads.
 verity::tools::ExitLine exitLineOf(const std::vector<std::string>& args)
 {
     using verity::tools::ExitLine;

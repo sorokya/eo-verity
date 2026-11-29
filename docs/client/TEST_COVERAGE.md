@@ -124,7 +124,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | Site settings file | U/site-settings, the first six cases, "the fixes: each true or false..." and "no choice kept: the shipped Modern..." |
 | Fixes from the page (`Module.verityFixes`) | gate: read by Fixes.cpp's EM_JS in the loaded page; the setting itself: as A030-A034 |
 | Browser can't run it | gate: `canRunGame` is inside verity-loader.js's start-up (unsupported.mjs) |
-| Release fonts | T/test_assets.py (`--fonts`, `--out`); tests/release/test_release.py |
+| Release fonts | T/test_assets.py (`--fonts`, `--out`); tools/release/tests/release_test.cpp, fonts_test.cpp |
 
 ## CHANGELOG.md, client
 
@@ -132,7 +132,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | --- | --- |
 | Unreleased: K's opt-in fixes | as A030-A034; the `fixes` section: U/site-settings "the fixes: each true or false..." |
 | Unreleased: others' TP | as A035 |
-| Unreleased: `presets/0.3.29k-extended` | tests/release/test_release.py `test_the_extended_preset_is_the_base_one_with_every_fix_on_from_1_2_0` |
+| Unreleased: `presets/0.3.29k-extended` | tools/release/tests/release_test.cpp `TheExtendedPresetIsTheBaseOneWithEveryFixOnFrom120` |
 | 1.1.0 K in the browser, `client.version` | U/persist-mount "each client's program and assets folder..." |
 | 1.1.0 K's window menu | U/site-settings "0.3.29K's window menu: a corner button..."; G/MenuTest03.cpp |
 | 1.1.0 K's setup.ini keys, reads a 0.0.28 file | G/ConfigTest03.cpp (k), all three cases |

@@ -288,10 +288,10 @@ print it (`--version`, and the server at start-up), and the page's `verity-versi
 each version, for operators, is in [CHANGELOG.md](../CHANGELOG.md).
 
 ```
-python -I tools/release.py            # into out/release/
+build/windows-tools/tools/release/verity-release   # from the repository's root, into out/release/
 ```
 
-builds and packs what an operator downloads:
+(the `windows-tools` preset builds it) builds and packs what an operator downloads:
 
 - `eo-verity-VERSION-server-windows-x64.zip`;
 - `eo-verity-VERSION-server-linux-x64.tar.gz` (built in Docker, `server/docker/Dockerfile` stage `release-bin`;
@@ -305,8 +305,8 @@ files at the repository's root; from 1.3.0 the server and tools packages also ho
 `MIGRATING_FROM_EOSERV.md`. A package holds only the files on its allow-list and nothing on the deny-list (game data,
 fonts, sound banks, the TDx library, databases, keys, debug files, and any font face but the ones the run drew from the
 free fonts); either stops the packing. Each carries `MANIFEST.txt` (every file's SHA-256), and the archives are
-reproducible. `--verify PACKAGE...` checks finished packages; `tests/release/` (in the client gate's tools stage)
-unpacks packages into a scratch folder and checks them. `AGENTS.md`, `CLAUDE.md`, `verity-doctor` and `verity-test`
+reproducible. `--verify PACKAGE...` checks finished packages; its tests (`tools/release/tests`, in the server gate)
+pack stand-in packages, unpack them again and check them. `AGENTS.md`, `CLAUDE.md`, `verity-doctor` and `verity-test`
 (tools/doctor, tools/test) are for working on the repository, so no package holds them (the allow-lists leave them out
 on purpose).
 
@@ -320,8 +320,9 @@ and checks a server folder as the original reads it (`python3 verity_worldtool.p
 docs/server/EOSERV_IMPORT.md is its design. [docs/MIGRATING_FROM_EOSERV.md](MIGRATING_FROM_EOSERV.md) walks
 through a whole move from EOSERV, etheos or REOSERV, step by step.
 `--source reoserv` needs Python 3.11 or later, for REOSERV's Config.toml (tomllib); the rest runs on 3.10.
-Its fonts are the client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
-MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through the same GDI path, Liberation set
-in Arial's cells), with their licences; no original font ships. From the repository, without `--fonts`, `assets.py`
-still draws the machine's own MS Sans Serif and Arial. `tools/release/font_compare.py` measures the difference
+Its fonts are the client's two faces drawn from freely licensed fonts (`verity-release fonts`,
+`tools/release/Fonts.cpp`: Wine's MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through
+the same GDI path, Liberation set in Arial's cells), with their licences; no original font ships. From the
+repository, without `--fonts`, `assets.py` still draws the machine's own MS Sans Serif and Arial.
+`verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]` measures the difference
 ([docs/client/ADAPTATIONS.md](client/ADAPTATIONS.md), "The release's fonts").

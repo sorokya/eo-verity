@@ -97,10 +97,10 @@ tools and tests.
 | `client/web/` | the page: loader, touch, controls, settings, presentation, service worker | ours |
 | `client/tools/` | `build.py`, `check.py`, `test_quick.py`, `assets.py`, `egfpatch.py`, `source_diff.py` | ours |
 | `presets/0.0.28/`, `presets/0.3.29k/` | drop-in server fragment and site files per client version | ours |
-| `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/` and the rest), `release.py` and its files in `tools/release/` | ours |
+| `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
 | `tests/e2e/` | the browser harness: `client.mjs`, `mobile.mjs`, `tests/e2e/flows/*.steps`, `tests/e2e/unit/*.test.mjs` | ours |
-| `tests/release/`, `tests/tools/` | the package checks; the repository tools' tests | ours |
+| `tests/release/`, `tests/tools/` | the tools package's asset step run from its layout; the repository tools' Python tests | ours |
 | `docs/` | architecture, adaptations, semantics, quirks, config, schema, plans | ours |
 
 What changes together:
@@ -125,7 +125,7 @@ What changes together:
 | server live stages | `verity-check --root <server folder>` (`--no-fuzz` leaves out the fuzzer's short run, about twelve minutes) | a server folder with the game's data |
 | client build | `python -I client/tools/build.py native|web [--client 0.3.29k] [--config Release] [--sanitize]` | LLVM, Visual Studio (native); emsdk (web) |
 | client gate | `python -I client/tools/check.py [--only a,b] [--skip a,b]` | tools; inventory, ledger and compat need outside inputs |
-| release | `python -I tools/release.py [--no-linux]`, then `--verify PACKAGE...` | Docker for the Linux package |
+| release | `build/windows-tools/tools/release/verity-release [--no-linux]` (built by the `windows-tools` preset), then `--verify PACKAGE...` | Docker for the Linux package |
 
 The first configure of a server preset builds the vcpkg dependencies, which takes a long time. After that a Debug
 build takes minutes. All builds and gates run their children at the lowest CPU priority.
@@ -212,9 +212,9 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
   - Run it with `node client.mjs <build> --server --steps-file flows/<name>.steps` from `tests/e2e/`.
   - The flows need game data: they are a release gate, not the developer suite.
 - **A release-package file.**
-  - Add it to its package's allow-list in `tools/release.py`, with `required_since` for the version it starts in (see
-    `PRESET_README`).
-  - Add a check to `tests/release/test_release.py`.
+  - Add it to its package's allow-list in `tools/release/Release.cpp`, with a `Since` entry for the version it
+    starts in (see `kPresetReadme`).
+  - Add a check to `tools/release/tests/release_test.cpp`.
 
 ## Testing norms
 
@@ -267,12 +267,12 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
 ## Hard rules
 
 - Never commit, ship or publish licensed data: the game's data files, the fonts the game names, the music bank, the
-  TDx library, or anything derived from them. `.gitignore` and the release deny-list (`tools/release.py`) back this
-  up, but they are not a licence check.
+  TDx library, or anything derived from them. `.gitignore` and the release deny-list (`tools/release/Release.cpp`)
+  back this up, but they are not a licence check.
 - No SQL text built from client input without `SqlText` (`server/vcl/verity_sql.h`) or bound parameters
   (`docs/server/SQL_AUDIT.md`).
 - Version: SemVer. `VERSION` is the one source. `vcpkg.json`'s `version-string` and the newest `## X.Y.Z` heading in
-  `CHANGELOG.md` must agree (`tests/release/test_release.py`, VersionTest). Changelog entries are written for
+  `CHANGELOG.md` must agree (`tools/release/tests/release_test.cpp`, ReleaseVersion). Changelog entries are written for
   operators. New entries go under `## Unreleased` at the top (add it if the newest heading is a version); the version
   commit renames it and bumps `VERSION` and `vcpkg.json` together. Never add to a released version's section.
 - Lines are at most 120 columns. New C++ passes `clang-format` (the gates' format stage). Python runs with `-I`.
@@ -285,7 +285,7 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
    - the client gate's `ledger` and `inventory` for `client/game*/`;
    - `compat` for anything a 1.0.0 site or server sees;
    - the e2e flows for what a player sees;
-   - `tools/release.py --verify` for packaging.
+   - `verity-release --verify` for packaging.
 3. A changed original-derived line has its ledger hunk and its ADAPTATIONS row; a new setting has its CONFIG.md row
    and its example-ini line; an operator-visible change has its CHANGELOG line.
 4. The report gives the evidence: the commands run, their last lines, the test that failed before and passes now,
