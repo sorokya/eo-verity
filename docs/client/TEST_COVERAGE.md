@@ -107,6 +107,8 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | Touch: mouse buttons | U/touch-timing "a tap lifted at 120 ms...", "a press lifted at 900 ms...", "...10 px..." |
 | Touch: tile under the finger | U/touch-timing "a tap: the pointer rests 130 ms...", "a long press: the pointer..." |
 | Touch: K's keys | U/touch-timing "an Alt shortcut...", "two Tabs go 408 ms apart..."; controls: gate |
+| Touch: a click draws its result | L/LegacyTest.cpp (c) "The mouse button hook runs right after..."; gate: mobile-shop.steps, k-mobile-shop.steps |
+| Touch: Sit reads Stand | U/controls-sit (the label follows verity-sit; a tap sends F11 only); gate: mobile-sit.steps, k-mobile-sit.steps |
 | Start with no click | gate: audio unlock needs a real user gesture (start.mjs) |
 | Start-up file check | gate: Emscripten FS of the loaded program (missing-file.mjs) |
 | Ctrl+V | gate: the browser clipboard |
@@ -154,7 +156,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 
 ## Open gaps
 
-- `verity-controls.js` (the pad, Attack, Sit, emotes, the F-key and More pages) and `verity-present.js` have no unit
-  test; only the e2e flows cover them.
+- `verity-controls.js` (the pad, Attack, emotes, the F-key and More pages; of the Sit control only its label has a unit
+  test, controls-sit) and `verity-present.js` have no unit test; only the e2e flows cover them.
 - `verity-sw.js` has no test of any kind.
 - `canRunGame` cannot be loaded apart from verity-loader.js's start-up without editing that file.

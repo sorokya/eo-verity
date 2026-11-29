@@ -707,6 +707,54 @@ TEST_CASE("Key changes that arrive in time keep their own times")
     }
 }
 
+namespace {
+// What the mouse button hook saw; the hooks stay for the whole run, so it writes here only while a test points it at
+// its own list.
+std::vector<std::string>* mouse_button_log = nullptr;
+} // namespace
+
+TEST_CASE("The mouse button hook runs right after each press and release reaches the form, never for a move")
+{
+    HostScope scope;
+    static const bool installed = [] {
+        verity::legacy::AddMouseButtonHook([] {
+            if (mouse_button_log)
+                mouse_button_log->push_back("hook");
+        });
+        return true;
+    }();
+    (void)installed;
+    std::vector<std::string> log;
+    mouse_button_log = &log;
+    Forms::TApplication application;
+    auto* form = new Forms::TForm(nullptr);
+    form->OnMouseDown = [&](System::TObject*, Controls::TMouseButton, Classes::TShiftState, int x, int y) {
+        log.push_back("down " + std::to_string(x) + "," + std::to_string(y));
+    };
+    form->OnMouseUp = [&](System::TObject*, Controls::TMouseButton, Classes::TShiftState, int, int) {
+        log.push_back("up");
+        application.Terminate();
+    };
+    form->OnMouseMove = [&](System::TObject*, Classes::TShiftState, int, int) { log.push_back("move"); };
+    application.FormLoaded(form);
+    verity::host::Event move;
+    move.type = verity::host::EventType::kMouseMove;
+    move.x = 150;
+    move.y = 81;
+    move.time_ms = 10;
+    verity::host::Event down = move;
+    down.type = verity::host::EventType::kMouseDown;
+    down.time_ms = 140;
+    verity::host::Event up = down;
+    up.type = verity::host::EventType::kMouseUp;
+    up.time_ms = 190;
+    scope.host.pending = {move, down, up};
+    scope.host.now = 200;
+    application.Run();
+    mouse_button_log = nullptr;
+    CHECK(log == std::vector<std::string>{"move", "down 150,81", "hook", "up", "hook"});
+}
+
 TEST_CASE("OnDisconnect sees the socket already inactive, so Active = false there does not disconnect again")
 {
     // Client::HandleDisconnect ends with client->Active = false; in Delphi 5 TCustomSocket.Event cleared FActive

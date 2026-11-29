@@ -3,10 +3,12 @@
 //
 // - Left: a movement pad. The finger's side of its centre holds that arrow key down, one at a time, as the arrow keys
 //   walk in the original; sliding to another side lets the first go before the next goes down.
-// - Right: Attack (Ctrl, held while touched; the largest button), Sit (F11), Chat (the keyboard on the chat line,
-//   verity-touch.js), Refresh (F12), and two pages in the same place: Spells (F1 to F8 on a tap; held 500 ms, Shift
-//   with it, the original's way to the second row of the spell bar) and Emotes (the number pad keys; Drunk has no key
-//   in the original and none here).
+// - Right: Attack (Ctrl, held while touched; the largest button), Sit (F11, which the original toggles; it reads Stand
+//   while the own character sits, on the floor or on a chair, as the game holds it: the program's verity-sit event,
+//   client/web_hooks/SitState.cpp, which follows the server's replies, not the tap), Chat (the keyboard on the chat
+//   line, verity-touch.js), Refresh (F12), and two pages in the same place: Spells (F1 to F8 on a tap; held 500 ms,
+//   Shift with it, the original's way to the second row of the spell bar) and Emotes (the number pad keys; Drunk has
+//   no key in the original and none here).
 // - 0.3.29K (the site's client.version): the F keys are its hotkey bar (F1 to F8, held for Shift: the second row,
 //   Sys_keyboard.cpp, as the spell bar's in 0.0.28), so the page is named Hotkeys; and a More page holds the keys
 //   0.3.29K added that no tap on the game reaches: Map (Tab toggles the minimap), Esc (closes the open popup), and its
@@ -204,7 +206,7 @@
   const spellsButton = onTap(button('main', 'spells', 'Spells'), () => show('spells'));
   onTap(button('main', 'emotes', 'Emote'), () => show('emotes'));
   onTap(button('main', 'chat', 'Chat'), () => keys.chat());
-  onTap(button('main', 'sit', 'Sit'), () => keys.press('F11'));
+  const sitButton = onTap(button('main', 'sit', 'Sit'), () => keys.press('F11'));
   onHold(button('main', 'attack', 'Attack', { big: true }), 'Control');
   onTap(button('main', 'refresh', 'Refresh'), () => keys.press('F12'));
 
@@ -289,6 +291,16 @@
     fitLabels();
   }
   addEventListener('verity-layout', layout);
+
+  // The Sit control reads Stand while the own character sits, on the floor or on a chair, as the game holds it (the
+  // program's verity-sit event, client/web_hooks/SitState.cpp: set by the server's replies, never by the tap). It
+  // sends F11 either way, which the original toggles.
+  addEventListener('verity-sit', (event) => {
+    const label = event.detail?.sitting ? 'Stand' : 'Sit';
+    if (sitButton.textContent === label) return;
+    sitButton.textContent = label;
+    layout();
+  });
 
   // The page put away mid-touch (another app, the system, a locked screen): every held control lets go, so the next
   // touch starts afresh (verity-touch.js lets go of the keys themselves).

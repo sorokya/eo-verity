@@ -297,6 +297,7 @@ void DeliverEvent(TApplication& application, TForm& form, const verity::host::Ev
         auto& handler = event.type == EventType::kMouseDown ? form.OnMouseDown : form.OnMouseUp;
         if (handler)
             handler(&form, button, shift, event.x, event.y);
+        verity::legacy::RunMouseButtonHooks();
         break;
     }
     case EventType::kMouseMove:
