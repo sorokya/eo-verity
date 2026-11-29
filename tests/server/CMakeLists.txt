@@ -98,6 +98,7 @@ if(TARGET verity_vcl)
     # listener, port, game data or other process. The developer suite's core (docs/server/BUILD.md).
     add_executable(world_tests world/World.cpp world/WorldData.cpp world/Protocol.cpp world/Flows.cpp world/Game.cpp
         world/account_test.cpp world/db_error_test.cpp world/game_test.cpp world/v03_game_test.cpp world/v03_create_test.cpp world/v03_player_test.cpp world/v03_items_test.cpp world/v03_screen_test.cpp world/v03_shop_test.cpp world/v03_lookup_test.cpp world/quirks_test.cpp world/v03_tp_test.cpp world/activity_test.cpp
+        world/import_login_test.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/MainFormLoader.cpp ${PROJECT_SOURCE_DIR}/server/src/app/TestHooks.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/ZeroedHeap.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)

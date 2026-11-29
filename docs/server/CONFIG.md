@@ -259,6 +259,13 @@ The password that is hashed is the one the original compared: `Db_SanitizeString
 `' % [ * ] ( , ) & { # } " : ; = / \` and the bytes 0xC8 and 0xFF, at create, login and change alike. Passwords therefore
 stay case-insensitive under argon2id, exactly as in 0.0.28.
 
+**Imported accounts.** An account from `verity-dbtool import-eoserv` has no password of the original's and no
+hash yet; its EOSERV value waits in `endl_import_passwords` (SCHEMA.md). Under argon2id the server reads that table
+at start-up and checks the account's first login against it, with the password as the player typed it (EOSERV's
+passwords are case-sensitive and keep every character). That login stores the hash of the sanitised form above,
+and from then on the account logs in like any other. Under legacy the carried passwords are not used: run imported
+databases under argon2id.
+
 Hashing runs on the game loop, like every other part of a login. One hash at the defaults takes tens of milliseconds;
 raise `memory_kib` and `iterations` only as far as your logins per second allow.
 
