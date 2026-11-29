@@ -13,6 +13,13 @@
    token for the window. The database is exported then: the dump leaves endl_resume_tokens out, imports, verifies and
    exports to the same dump. The same dump with the token rows added, as 1.0.0's export and mysqldump write them,
    imports too: the table is made and holds the rows, verify finds them, and an export leaves them out again.
+5. The import from EOSERV (EOSERV_IMPORT.md 8, ADAPTATIONS.md A-IMPORTPW), with the synthetic source of
+   tests/tools/import_fixtures/db.py: setup makes the target; every exit code of import-eoserv but 1 and 6 (D2's
+   resume); --check, --dry-run and a lossy import without --accept-loss leave the target's bytes as they were and make
+   no backup; the import writes its backup first and a second run changes nothing. Then a server under argon2id: the
+   carried password logs in as typed ("Secret#1") and its lower-case form does not; that login stores the hash, the
+   next start-up deletes the carried row, and the lower-case form logs in. set-password refuses a password given as an
+   argument and takes one from stdin.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
 ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
@@ -21,6 +28,7 @@ ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sqlite3
 import subprocess
@@ -31,6 +39,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
 from account_flow import create, start  # noqa: E402
 import resume_flow  # noqa: E402
+from account_flow import LOGIN_LOGGED_IN, login  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
+import db as import_source  # noqa: E402
 
 failures: list[str] = []
 
@@ -163,6 +175,114 @@ def resume_tokens(a, data: Path) -> None:
             path.unlink(missing_ok=True)
 
 
+def import_eoserv(a, data: Path) -> None:
+    source = data / "dbtool_flow_eoserv.sdb"
+    salt = data / "dbtool_flow_salt.txt"
+    target = data / "dbtool_flow_imported.sqlite"
+    backup = data / "dbtool_flow_import_backup.sqlite"
+    report = data / "dbtool_flow_import_report.json"
+    empty = data / "dbtool_flow_not_eoserv.sdb"
+    made = [source, salt, target, backup, report, empty, data / "dbtool_flow_missing.sqlite"]
+    for path in made:
+        path.unlink(missing_ok=True)
+    try:
+        import_source.build(source)
+        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        common = ["--from", f"sqlite:{source}", "--salt-file", str(salt), "--backup", str(backup)]
+
+        def run(*args: str) -> subprocess.CompletedProcess:
+            return dbtool(a, "import-eoserv", *common, *args)
+
+        tool = dbtool(a, "setup", "--sqlite", str(target))
+        check(tool.returncode == 0 and "password_hash" in columns(target),
+              f"import: setup makes the target (exit {tool.returncode})")
+        before = target.read_bytes()
+        for args, want, label in [
+            (["--to", str(target), "--check"], 3, "--check finds the fixture's losses"),
+            (["--to", str(target), "--dry-run"], 3, "--dry-run finds them too"),
+            (["--to", str(target)], 3, "an import with losses and no --accept-loss"),
+            (["--to", str(target), "--dry-run", "--accept-loss"], 0, "a dry run that accepts them"),
+        ]:
+            tool = run(*args)
+            check(tool.returncode == want, f"import: {label}: exit {tool.returncode} (want {want})")
+        check(target.read_bytes() == before and not backup.exists(),
+              "import: none of them changed the target's bytes or made a backup")
+        tool = run("--to", str(target), "--check", "--dry-run")
+        check(tool.returncode == 2, f"import: --check with --dry-run is a usage error: exit {tool.returncode}")
+        tool = run("--to", str(data / "dbtool_flow_missing.sqlite"))
+        check(tool.returncode == 4 and "verity-dbtool setup" in tool.stdout,
+              f"import: a missing target is exit 4 and names setup (exit {tool.returncode})")
+        sqlite3.connect(str(empty)).close()
+        tool = dbtool(a, "import-eoserv", "--from", f"sqlite:{empty}", "--salt-file", str(salt), "--to", str(target))
+        check(tool.returncode == 5, f"import: a database that is not EOSERV's is exit 5 (exit {tool.returncode})")
+
+        tool = run("--to", str(target), "--accept-loss", "--report", "json", "--report-file", str(report))
+        result = json.loads(tool.stdout) if tool.returncode == 0 else {}
+        check(tool.returncode == 0 and result.get("result") == "ok" and report.exists(),
+              f"import: the import with --accept-loss writes and reports (exit {tool.returncode}: "
+              f"{(tool.stderr.strip().splitlines() or [''])[-1]})")
+        con = sqlite3.connect(str(backup))
+        try:
+            backed = con.execute("SELECT COUNT(*) FROM endl_accounts").fetchone()[0]
+        finally:
+            con.close()
+        check(backed == 0, f"import: the backup is the target as it was before the write ({backed} accounts)")
+        text = report.read_text(encoding="utf-8") if report.exists() else ""
+        check(import_source.SALT not in text and "@example.invalid" not in text and "$argon2id$" not in text,
+              "import: the report names no salt, e-mail address or hash")
+        after = target.read_bytes()
+        backup.unlink()
+        tool = run("--to", str(target), "--accept-loss")
+        check(tool.returncode == 0 and "nothing to do" in tool.stdout and target.read_bytes() == after
+              and not backup.exists(), f"import: a second run changes nothing (exit {tool.returncode})")
+
+        def carried() -> int:
+            con = sqlite3.connect(str(target))
+            try:
+                return con.execute("SELECT COUNT(*) FROM endl_import_passwords").fetchone()[0]
+            finally:
+                con.close()
+
+        passwords = carried()
+        server, tcp, _ = start(a, target.name, "argon2id")
+        try:
+            s = eo.Session.tcp("127.0.0.1", tcp)
+            s.init()
+            lower = login(s, b"alice", b"secret1")
+            typed = login(s, b"alice", b"Secret#1")
+            s.close()
+        finally:
+            server.stop()
+        check(lower["code"] == eo.LOGIN_WRONG_PASSWORD and typed["code"] == eo.LOGIN_OK,
+              f"import: the carried password logs in as typed, not in the original's form ({lower}, {typed})")
+        hashed = accounts(target)[0][-1] or b""
+        check(hashed.startswith(b"$argon2id$"), "import: that login stored the account's hash")
+        server, tcp, _ = start(a, target.name, "argon2id")
+        try:
+            s = eo.Session.tcp("127.0.0.1", tcp)
+            s.init()
+            again = login(s, b"alice", b"secret1", until_gone=True)
+            s.close()
+        finally:
+            server.stop()
+        check(carried() == passwords - 1, f"import: the next start-up deleted the carried row ({carried()} left of "
+                                          f"{passwords})")
+        check(again["code"] in (eo.LOGIN_OK, LOGIN_LOGGED_IN),
+              f"import: from then on the original's form logs in ({again})")
+
+        tool = subprocess.run([str(a.dbtool), "set-password", str(target), "bob", "newpass1"], input="newpass1\n",
+                              capture_output=True, text=True)
+        check(tool.returncode == 2 and "never an argument" in tool.stderr,
+              f"set-password: a password given as an argument is refused (exit {tool.returncode})")
+        tool = subprocess.run([str(a.dbtool), "set-password", str(target), "bob"], input="NewPass1\n",
+                              capture_output=True, text=True)
+        check(tool.returncode == 0 and carried() == passwords - 2,
+              f"set-password: the password from stdin is set and the carried one dropped (exit {tool.returncode})")
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", required=True, type=Path)
@@ -202,6 +322,7 @@ def main() -> int:
         check(b"password_hash" not in old_dump.read_bytes(), "a 1.0.0 database's dump has no password_hash")
         round_trip(a, "a 1.0.0 dump", old, old_dump, old_in, False, old_dump)
         resume_tokens(a, data)
+        import_eoserv(a, data)
     finally:
         for path in made:
             path.unlink(missing_ok=True)
