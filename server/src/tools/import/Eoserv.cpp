@@ -1,5 +1,6 @@
 #include "tools/import/Eoserv.h"
 
+#include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
@@ -24,6 +25,7 @@ namespace {
 
 using detail::ConverterBase;
 using detail::date;
+using detail::kNameWidth;
 using detail::nameKey;
 using detail::number;
 using detail::QuestProgress;
@@ -68,12 +70,23 @@ private:
             return;
         }
         long long ident = 0;
+        TakenNames takenTags;
+        TakenNames takenNames;
         for (const Row* sourceRow : ordered(*t, {"created", "tag"})) {
             const Row& r = *sourceRow;
             ++count.read;
             const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
             std::string name = clientText(get(*t, r, "name"), "guilds", key, "name");
+            const auto tagTaken = nameTaken(takenTags, tag, 3);
+            const auto nameTakenWhy = tagTaken ? std::nullopt : nameTaken(takenNames, name, 24);
+            if (tagTaken || nameTakenWhy) {
+                issue("duplicate_name", "guilds", key, tagTaken ? "tag" : "name", tagTaken ? *tagTaken : *nameTakenWhy);
+                ++count.skipped;
+                continue;
+            }
+            takeName(takenTags, tag, 3, tag);
+            takeName(takenNames, name, 24, toText(get(*t, r, "name")));
             guildNames_[nameKey(tag)] = fit(name, 24, "guilds", key, "name");
             TargetRow row;
             row.emplace_back("ident", number(++ident));
@@ -82,8 +95,8 @@ private:
             row.emplace_back("description",
                              text(fit(clientText(get(*t, r, "description"), "guilds", key, "description"), 240,
                                       "guilds", key, "description")));
-            row.emplace_back("money", number(clamp(toInt(get(*t, r, "bank")), 0, 2147483647, "guilds", key, "bank")));
-            row.emplace_back("signup", date(toInt(get(*t, r, "created"))));
+            row.emplace_back("money", number(clamp(intOf(*t, r, "bank"), 0, 2147483647, "guilds", key, "bank")));
+            row.emplace_back("signup", date(intOf(*t, r, "created")));
             // EOSERV src/guild.cpp: "r1,r2,...,r9," (the ranks after the founder's)
             std::vector<std::string> ranks;
             std::istringstream parts(clientText(get(*t, r, "ranks"), "guilds", key, "ranks"));
@@ -110,7 +123,7 @@ private:
         if (t == nullptr) {
             return;
         }
-        std::map<std::string, std::string> seen; // key -> the first name with it
+        TakenNames seen;
         long long ident = 0;
         for (const Row* sourceRow : ordered(*t, {"created", "username"})) {
             const Row& r = *sourceRow;
@@ -120,20 +133,19 @@ private:
             const std::string account =
                 OriginalSanitize(clientText(get(*t, r, "username"), "accounts", key, "username"));
             const std::string k = nameKey(account);
-            if (account.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "accounts", key, "username",
-                      account.empty() ? "the name is empty once the original's rule is applied"
-                                      : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, account, kNameWidth)) {
+                issue("duplicate_name", "accounts", key, "username", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = username;
+            takeName(seen, account, kNameWidth, username);
             ++ident;
             accountIdent_[k] = ident;
-            accountCreated_[ident] = toInt(get(*t, r, "created"));
+            accountCreated_[ident] = intOf(*t, r, "created");
             TargetRow row;
             row.emplace_back("ident", number(ident));
-            row.emplace_back("account", text(fit(account, 16, "accounts", key, "username")));
+            const std::string stored = fit(account, kNameWidth, "accounts", key, "username");
+            row.emplace_back("account", text(stored));
             row.emplace_back("password", text(""));
             row.emplace_back("realname",
                              text(fit(OriginalSanitize(clientText(get(*t, r, "fullname"), "accounts", key, "fullname")),
@@ -145,8 +157,8 @@ private:
                              text(fit(OriginalSanitize(clientText(get(*t, r, "email"), "accounts", key, "email")), 64,
                                       "accounts", key, "email")));
             row.emplace_back("type", text(""));
-            row.emplace_back("signup", date(toInt(get(*t, r, "created"))));
-            row.emplace_back("lastvisit", date(toInt(get(*t, r, "lastused"))));
+            row.emplace_back("signup", date(intOf(*t, r, "created")));
+            row.emplace_back("lastvisit", date(intOf(*t, r, "lastused")));
             row.emplace_back("serial_c",
                              text(fit(OriginalSanitize(clientText(get(*t, r, "computer"), "accounts", key, "computer")),
                                       32, "accounts", key, "computer")));
@@ -161,19 +173,25 @@ private:
             row.emplace_back("banned", number(0));
             out_.accounts.push_back(std::move(row));
             ++count.written;
-            password(ident, account, key, *t, r);
+            password(ident, stored, clientText(get(*t, r, "username"), "accounts", key, "username"), key, *t, r);
         }
     }
 
-    void password(long long ident, const std::string& account, const std::string& key, const Table& t, const Row& r)
+    // `account` is the name the account is stored under, which a player logs in with; `hashed` the name the source
+    // server hashed the password over, as the client sent it (EOSERV World::LoginCheck, etheos SaltPassword).
+    void password(long long ident, const std::string& account, const std::string& hashed, const std::string& key,
+                  const Table& t, const Row& r)
     {
         const std::string stored = tools::Trim(toText(get(t, r, "password")));
-        const long long version = t.has("password_version") ? toInt(get(t, r, "password_version"), 1) : 1;
+        const long long version = t.has("password_version") ? intOf(t, r, "password_version", 1) : 1;
         // etheos HashFunc: 1 is SHA-256 (EOSERV's only kind), 2 is bcrypt.
         constexpr long long kSha256 = 1;
         constexpr long long kBcrypt = 2;
         std::string why;
-        if (options_.seoseCompat) {
+        if (tools::Lower(account) != tools::Lower(hashed)) {
+            why = "the account is stored as " + reportText(account) +
+                  ", not as the source server hashed its password over, so the carried value can never match";
+        } else if (options_.seoseCompat) {
             why = "the password was stored in the Seose-compatible form (SeoseCompat = yes), which 1.3.0 does not "
                   "carry";
         } else if (version == kSha256) {
@@ -186,9 +204,15 @@ private:
             } else if (!security::BcryptCarries(options_.salt, account)) {
                 why = "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted "
                       "any password for this account";
+            } else if (const std::string cost = security::CarriedCostTooHigh(stored); !cost.empty()) {
+                why = "the stored value asks too much of a login: " + cost;
             }
         } else {
             why = "etheos password_version " + std::to_string(version) + " is not a kind etheos makes";
+        }
+        if (why.empty() && options_.salt.size() > db::kImportPasswordColumnBytes) {
+            why = "PasswordSalt is " + std::to_string(options_.salt.size()) + " bytes, more than the " +
+                  std::to_string(db::kImportPasswordColumnBytes) + " endl_import_passwords.salt holds";
         }
         if (!why.empty()) {
             issue("password_reset_required", "accounts", key, "password",
@@ -206,7 +230,16 @@ private:
             p.stored = stored;
         } else {
             p.scheme = security::kSchemeEoservSha256;
-            p.stored = options_.wrapPasswords ? security::WrapEoservSha256(stored, options_.policy) : std::string();
+            switch (options_.passwordValues) {
+            case PasswordValues::Wrapped:
+                p.stored = security::WrapEoservSha256(stored, options_.policy);
+                break;
+            case PasswordValues::Placeholder:
+                p.stored = security::EoservSha256Placeholder(options_.policy);
+                break;
+            case PasswordValues::Counted:
+                break;
+            }
         }
         ++report_.passwords[p.scheme];
         out_.passwords.push_back(std::move(p));
@@ -224,16 +257,16 @@ private:
         for (const Row* sourceRow : ordered(*t, {"username", "ip", "hdid", "expires"})) {
             const Row& r = *sourceRow;
             ++count.read;
-            const Value ipValue = get(*t, r, "ip");
+            const long long ip = intOf(*t, r, "ip");
             const Value hdidValue = get(*t, r, "hdid");
             const std::string username = tools::Trim(toText(get(*t, r, "username")));
             const std::string setter = tools::Trim(toText(get(*t, r, "setter")));
-            const long long expires = toInt(get(*t, r, "expires"));
-            const bool hasIp = ipValue && !ipValue->empty() && toInt(ipValue) != 0;
-            const bool hasHdid = hdidValue && !hdidValue->empty() && toInt(hdidValue) != 0;
+            const long long expires = intOf(*t, r, "expires");
+            const bool hasIp = ip != 0;
+            const bool hasHdid = intOf(*t, r, "hdid") != 0;
             std::string key = username.empty() ? std::string() : "username=" + username;
             if (hasIp) {
-                key += std::string(key.empty() ? "" : " ") + "ip=" + dotted(toInt(ipValue));
+                key += std::string(key.empty() ? "" : " ") + "ip=" + dotted(ip);
             }
             if (hasHdid) {
                 key += std::string(key.empty() ? "" : " ") + "hdid=" + tools::Trim(*hdidValue);
@@ -263,7 +296,7 @@ private:
                 row.emplace_back("bandate", date(options_.now));
                 row.emplace_back("permanent", number(1));
                 row.emplace_back("executor", text(fit(OriginalSanitize(setter), 16, "bans", key, "setter")));
-                row.emplace_back("ipaddress", text(dotted(toInt(ipValue))));
+                row.emplace_back("ipaddress", text(dotted(ip)));
                 row.emplace_back("serial_h",
                                  text(hasHdid ? fit(tools::Trim(*hdidValue), 32, "bans", key, "hdid") : ""));
                 row.emplace_back("reason", text(""));
@@ -316,7 +349,7 @@ private:
         if (t == nullptr) {
             return;
         }
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         std::map<long long, int> perAccount;
         long long ident = 0;
         for (const Row* sourceRow : ordered(*t, {"created", "name"})) {
@@ -325,7 +358,6 @@ private:
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;
             const std::string name = OriginalSanitize(clientText(get(*t, r, "name"), "characters", key, "name"));
-            const std::string k = nameKey(name);
             const Value accountValue = get(*t, r, "account");
             const auto owner =
                 accountValue ? accountIdent_.find(nameKey(OriginalSanitize(*accountValue))) : accountIdent_.end();
@@ -335,27 +367,14 @@ private:
                 ++count.skipped;
                 continue;
             }
-            if (name.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "characters", key, "name",
-                      name.empty() ? "the name is empty once the original's rule is applied"
-                                   : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
-                ++count.skipped;
+            if (!takeCharacterName(seen, perAccount, owner->second, name, sourceName, key, "account", count)) {
                 continue;
-            }
-            seen[k] = sourceName;
-            if (name.size() > 12) {
-                issue("name_too_long_for_client", "characters", key, "name",
-                      std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
-            }
-            if (++perAccount[owner->second] == 4) {
-                issue("over_slot_limit", "characters", key, "account",
-                      "the account's fourth character or later: the original lists the three highest");
             }
             TargetRow row;
             row.emplace_back("ident", number(++ident));
             row.emplace_back("ident_account", number(owner->second));
             character(*t, r, key, row);
-            row.emplace_back("name", text(fit(name, 16, "characters", key, "name")));
+            row.emplace_back("name", text(fit(name, kNameWidth, "characters", key, "name")));
             row.emplace_back("signup", date(accountCreated_[owner->second]));
             row.emplace_back("online", number(0));
             out_.characters.push_back(std::move(row));
@@ -364,11 +383,16 @@ private:
         reportBaseStats(count.written);
     }
 
+    // EOSERV's and etheos's names of the columns REOSERV keeps alike
+    static constexpr CharacterColumns kColumns{"admin",      "exp",         "hairstyle",
+                                               "haircolor",  "goldbank",    "bankmax",
+                                               "statpoints", "skillpoints", {"str", "wis", "int", "agi", "con", "cha"}};
+
     void character(const Table& t, const Row& r, const std::string& key, TargetRow& row)
     {
         const char* table = "characters";
         auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
-        auto intOf = [&](const char* column) { return toInt(get(t, r, column)); };
+        auto intOf = [&](const char* column) { return this->intOf(t, r, column); };
         // guild (1.3, 1.4)
         const std::string tag = tools::Trim(toText(get(t, r, "guild")));
         std::string guildName;
@@ -393,50 +417,14 @@ private:
         }
         put("ident_guild", text(guildTag));
         put("ident_rank", number(rank));
-        long long cls = intOf("class");
-        if (cls == 0) {
-            cls = 1;
-            issue("defaulted", table, key, "class", "class 0 (none) becomes 1, the class the original creates with");
-        }
-        put("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
-        put("privilege", number(clamp(intOf("admin"), 0, 4, table, key, "admin")));
+        putClassAndPrivilege(t, r, key, kColumns, row);
         put("citizenship", number(home(t, r, key)));
         put("partner",
             text(fit(OriginalSanitize(tools::Trim(toText(get(t, r, "partner")))), 16, table, key, "partner")));
         put("title", text(fit(clientText(get(t, r, "title"), table, key, "title"), 16, table, key, "title")));
         put("guild", text(guildName));
         put("rank", text(rankName));
-        put("experience", number(clamp(intOf("exp"), 0, 2147483647, table, key, "exp")));
-        const long long level = clamp(intOf("level"), 0, 250, table, key, "level", "level_clamped");
-        put("level", number(level));
-        put("gender", number(clamp(intOf("gender"), 0, 1, table, key, "gender")));
-        put("hairmodal", number(intOf("hairstyle")));
-        put("haircolor", number(intOf("haircolor")));
-        put("skincolor", number(intOf("race")));
-        put("nav_map", number(intOf("map")));
-        put("nav_x", number(intOf("x")));
-        put("nav_y", number(intOf("y")));
-        put("nav_direction", number(clamp(intOf("direction"), 0, 3, table, key, "direction")));
-        const BaseStats base = LevelBase(static_cast<int>(level));
-        put("hp_max", number(base.hp));
-        put("hp_now", number(clamp(intOf("hp"), 0, 64000, table, key, "hp")));
-        put("mp_max", number(base.tp));
-        put("mp_now", number(clamp(intOf("tp"), 0, 64000, table, key, "tp")));
-        put("sp_max", number(base.sp));
-        put("clientusge", number(clamp(intOf("usage"), 0, 2147483647, table, key, "usage")));
-        put("money_bank", number(clamp(intOf("goldbank"), 0, 2147483647, table, key, "goldbank")));
-        put("locker_bank", number(clamp(intOf("bankmax"), 0, 127, table, key, "bankmax")));
-        // EOSERV karma 0 to 2000 (1000 neutral); the original keeps -1000 to 1000 and sends karma + 1000
-        put("alignment_good", number(clamp(intOf("karma") - 1000, -1000, 1000, table, key, "karma")));
-        put("alignment_evil", number(0));
-        put("stat_points", number(clamp(intOf("statpoints"), 0, 64000, table, key, "statpoints")));
-        put("skill_points", number(clamp(intOf("skillpoints"), 0, 64000, table, key, "skillpoints")));
-        put("stat_strenght", number(clamp(intOf("str"), 0, 64000, table, key, "str")));
-        put("stat_wisdom", number(clamp(intOf("wis"), 0, 64000, table, key, "wis")));
-        put("stat_intelligence", number(clamp(intOf("int"), 0, 64000, table, key, "int")));
-        put("stat_agility", number(clamp(intOf("agi"), 0, 64000, table, key, "agi")));
-        put("stat_constitution", number(clamp(intOf("con"), 0, 64000, table, key, "con")));
-        put("stat_charisma", number(clamp(intOf("cha"), 0, 64000, table, key, "cha")));
+        putLevelAndStats(t, r, key, kColumns, row);
         paperdoll(t, r, key, row);
         const auto [inv1, inv2] = blob(list(t, r, key, "inventory", true, "eif"), key, "inventory");
         put("invblob", text(inv1));
@@ -454,12 +442,7 @@ private:
         put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
         // what the original has no place for (13)
-        if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
-            issue("field_dropped", table, key, "fiance", "the original has no fiance");
-        }
-        if (intOf("hidden") != 0) {
-            issue("field_dropped", table, key, "hidden", "the original has no hidden flag");
-        }
+        reportFianceAndHidden(t, r, key);
         if (intOf("nointeract") != 0) {
             issue("field_dropped", table, key, "nointeract", "the original has no no-interact flag");
         }
@@ -671,15 +654,15 @@ WorldQuest readQuest(const std::string& path, const std::string& where, const Js
 
 WorldMap ReadWorldMap(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::string text;
+    try {
+        text = tools::ReadFile(path);
+    } catch (const std::runtime_error&) {
         throw SourceError("cannot read the world map " + path);
     }
-    std::ostringstream s;
-    s << in.rdbuf();
     JsonValue doc;
     try {
-        doc = ParseJson(s.str());
+        doc = ParseJson(text);
     } catch (const JsonError& e) {
         throw SourceError(path + ": " + e.what());
     }
@@ -788,6 +771,18 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
 
 Converted Convert(const Source& source, const Options& options, Report& report)
 {
+    // a source whose accounts table is there but empty (a dump made with --no-data, an export that lost its rows)
+    // imports nothing: a loss the operator accepts, never a quiet success
+    if (const Table* accounts = source.table("accounts");
+        accounts != nullptr && !accounts->columns.empty() && accounts->rows.empty()) {
+        report.add(Issue{"source_empty",
+                         "accounts",
+                         "",
+                         "",
+                         "the source's accounts table has no rows: the import would write none (a dump made with "
+                         "--no-data, or of another database?)",
+                         {}});
+    }
     if (report.sourceKind == "reoserv") {
         return ConvertReoserv(source, options, report);
     }

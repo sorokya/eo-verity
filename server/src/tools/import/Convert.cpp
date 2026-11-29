@@ -6,6 +6,8 @@
 #include <cctype>
 #include <ctime>
 #include <exception>
+#include <limits>
+#include <stdexcept>
 
 namespace verity::import::detail {
 
@@ -136,6 +138,122 @@ std::string ConverterBase::fit(const std::string& s, std::size_t width, const st
     return s.substr(0, width);
 }
 
+long long ConverterBase::intOf(const Table& t, const Row& r, const char* column, long long otherwise)
+{
+    const Value v = get(t, r, column);
+    const std::string s = v ? tools::Trim(*v) : std::string();
+    if (s.empty()) {
+        return otherwise;
+    }
+    long long n = otherwise;
+    bool whole = false;
+    try {
+        std::size_t used = 0;
+        n = std::stoll(s, &used);
+        whole = used == s.size();
+    } catch (const std::out_of_range&) {
+        n = s[0] == '-' ? std::numeric_limits<long long>::min() : std::numeric_limits<long long>::max();
+    } catch (const std::invalid_argument&) {
+        n = otherwise;
+    }
+    if (!whole && notWhole_.emplace(&t, &r, column).second) {
+        std::string table;
+        for (const auto& [name, candidate] : source_.tables) {
+            if (&candidate == &t) {
+                table = name;
+            }
+        }
+        const bool inRows = !t.rows.empty() && &r >= t.rows.data() && &r < t.rows.data() + t.rows.size();
+        const std::string key = inRows ? "row=" + std::to_string(&r - t.rows.data() + 1) : std::string();
+        issue("value_clamped", table, key, column,
+              "the value " + *v + " is not a whole number: read as " + std::to_string(n));
+    }
+    return n;
+}
+
+bool ConverterBase::takeCharacterName(TakenNames& taken, std::map<long long, int>& perAccount, long long account,
+                                      const std::string& name, const std::string& sourceName, const std::string& key,
+                                      const char* accountField, Count& count)
+{
+    if (const auto clash = nameTaken(taken, name, kNameWidth)) {
+        issue("duplicate_name", "characters", key, "name", *clash);
+        ++count.skipped;
+        return false;
+    }
+    takeName(taken, name, kNameWidth, sourceName);
+    if (name.size() > 12) {
+        issue("name_too_long_for_client", "characters", key, "name",
+              std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
+    }
+    if (++perAccount[account] == 4) {
+        issue("over_slot_limit", "characters", key, accountField,
+              "the account's fourth character or later: the original lists the three highest");
+    }
+    return true;
+}
+
+void ConverterBase::putClassAndPrivilege(const Table& t, const Row& r, const std::string& key,
+                                         const CharacterColumns& columns, TargetRow& row)
+{
+    const char* table = "characters";
+    long long cls = intOf(t, r, "class");
+    if (cls == 0) {
+        cls = 1;
+        issue("defaulted", table, key, "class", "class 0 (none) becomes 1, the class the original creates with");
+    }
+    row.emplace_back("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
+    row.emplace_back("privilege", number(clamp(intOf(t, r, columns.admin), 0, 4, table, key, columns.admin)));
+}
+
+void ConverterBase::putLevelAndStats(const Table& t, const Row& r, const std::string& key,
+                                     const CharacterColumns& columns, TargetRow& row)
+{
+    const char* table = "characters";
+    auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
+    auto in = [&](const char* source, long long low, long long high) {
+        return number(clamp(intOf(t, r, source), low, high, table, key, source));
+    };
+    put("experience", in(columns.experience, 0, 2147483647));
+    const long long level = clamp(intOf(t, r, "level"), 0, 250, table, key, "level", "level_clamped");
+    put("level", number(level));
+    put("gender", in("gender", 0, 1));
+    put("hairmodal", number(intOf(t, r, columns.hairStyle)));
+    put("haircolor", number(intOf(t, r, columns.hairColor)));
+    put("skincolor", number(intOf(t, r, "race")));
+    put("nav_map", number(intOf(t, r, "map")));
+    put("nav_x", number(intOf(t, r, "x")));
+    put("nav_y", number(intOf(t, r, "y")));
+    put("nav_direction", in("direction", 0, 3));
+    const BaseStats base = LevelBase(static_cast<int>(level));
+    put("hp_max", number(base.hp));
+    put("hp_now", in("hp", 0, 64000));
+    put("mp_max", number(base.tp));
+    put("mp_now", in("tp", 0, 64000));
+    put("sp_max", number(base.sp));
+    put("clientusge", in("usage", 0, 2147483647));
+    put("money_bank", in(columns.goldBank, 0, 2147483647));
+    put("locker_bank", in(columns.bankLevel, 0, 127));
+    put("alignment_good", number(clamp(intOf(t, r, "karma") - 1000, -1000, 1000, table, key, "karma")));
+    put("alignment_evil", number(0));
+    put("stat_points", in(columns.statPoints, 0, 64000));
+    put("skill_points", in(columns.skillPoints, 0, 64000));
+    const std::array<const char*, 6> stats = {"stat_strenght", "stat_wisdom",       "stat_intelligence",
+                                              "stat_agility",  "stat_constitution", "stat_charisma"};
+    for (std::size_t i = 0; i < stats.size(); ++i) {
+        put(stats[i], in(columns.stats[i], 0, 64000));
+    }
+}
+
+void ConverterBase::reportFianceAndHidden(const Table& t, const Row& r, const std::string& key)
+{
+    if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
+        issue("field_dropped", "characters", key, "fiance", "the original has no fiance");
+    }
+    if (intOf(t, r, "hidden") != 0) {
+        issue("field_dropped", "characters", key, "hidden", "the original has no hidden flag");
+    }
+}
+
 long long ConverterBase::clamp(long long v, long long low, long long high, const std::string& table,
                                const std::string& key, const std::string& field, const char* code)
 {
@@ -152,6 +270,29 @@ void ConverterBase::issue(const std::string& code, const std::string& table, con
 {
     report_.add(
         Issue{code, reportText(table), reportText(key), reportText(field), reportText(detail), std::move(lost)});
+}
+
+std::optional<std::string> ConverterBase::nameTaken(const TakenNames& taken, const std::string& name, std::size_t width)
+{
+    const std::string stored = nameKey(name.substr(0, width));
+    if (stored.empty()) {
+        return "the name is empty once the original's rule is applied";
+    }
+    const auto it = taken.find(stored);
+    if (it == taken.end()) {
+        return std::nullopt;
+    }
+    if (it->second.whole == nameKey(name)) {
+        return "the same name as " + it->second.sourceName + " once case and trailing spaces are ignored";
+    }
+    return "the same name as " + it->second.sourceName + " once cut to the original's " + std::to_string(width) +
+           " characters (case and trailing spaces ignored)";
+}
+
+void ConverterBase::takeName(TakenNames& taken, const std::string& name, std::size_t width,
+                             const std::string& sourceName)
+{
+    taken.emplace(nameKey(name.substr(0, width)), TakenName{sourceName, nameKey(name)});
 }
 
 std::string ConverterBase::reportText(const std::string& sourceText) const

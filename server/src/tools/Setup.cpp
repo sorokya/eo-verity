@@ -127,13 +127,7 @@ std::vector<std::string> grantsOf(db::Connection& c, const std::string& account)
 std::vector<std::string> rightsOf(const std::string& line)
 {
     std::vector<std::string> rights;
-    const std::string upper = [&] {
-        std::string u = line;
-        for (char& ch : u) {
-            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        }
-        return u;
-    }();
+    const std::string upper = tools::Upper(line);
     const std::size_t from = upper.rfind("GRANT ", 0) == 0 ? 6 : std::string::npos;
     const std::size_t on = upper.find(" ON ");
     if (from == std::string::npos || on == std::string::npos) {
@@ -262,10 +256,7 @@ int writeConfig(const MysqlOptions& o, const import::Context& context)
         {"security.password_hash", "argon2id"}};
     std::string text;
     if (fs::exists(o.writeConfig)) {
-        std::ifstream in(o.writeConfig, std::ios::binary);
-        std::ostringstream s;
-        s << in.rdbuf();
-        text = s.str();
+        text = tools::ReadFile(o.writeConfig);
     }
     std::vector<std::string> conflicts;
     const std::string updated = AddMissingSettings(text, keys, conflicts);

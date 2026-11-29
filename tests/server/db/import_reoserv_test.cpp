@@ -10,6 +10,7 @@
 #include "tools/import/Eoserv.h"
 #include "tools/import/Source.h"
 #include "verity/tools/Json.h"
+#include "verity/tools/Text.h"
 
 #include <sqlite3.h>
 
@@ -257,6 +258,24 @@ TEST(ImportReoserv, Utf8TextBecomesTheClientsCodePage)
     EXPECT_EQ(issues(r.report, "text_unmappable").size(), 1U);
 }
 
+// An Argon2id value asking more than 1 GiB or 10 passes of the login that checks it is not carried
+TEST(ImportReoserv, AHashTooCostlyToCheckNeedsAReset)
+{
+    ReoservSource source;
+    source.account(1, "alice",
+                   "$argon2id$v=19$m=2097152,t=2,p=1$cmVvc2VydmZpeHR1cmUwMQ$"
+                   "/I8S3CBmv2t/b2I14kkCPjGJhsjnJh2y");
+    source.account(2, "erin",
+                   "$argon2id$v=19$m=19456,t=11,p=1$cmVvc2VydmZpeHR1cmUwMg$"
+                   "x1/JD7YulNIp4KLnxgA/H2U1Ja51NCBX");
+    const Result r = convert(source);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 2U);
+    EXPECT_NE(reset[0].detail.find("memory is 2097152 KiB"), std::string::npos) << reset[0].detail;
+    EXPECT_NE(reset[1].detail.find("passes are 11"), std::string::npos) << reset[1].detail;
+}
+
 TEST(ImportReoserv, ARustCryptoHashIsCarriedAndChecksAsTyped)
 {
     ReoservSource source;
@@ -294,7 +313,7 @@ TEST(ImportReoserv, ThePasswordIsCheckedAsReoservDecodedTheClientsBytes)
     EXPECT_TRUE(security::VerifyImported("reoserv-argon2id", "alice", stored, "alice",
                                          "S\x80"
                                          "cr\xE9t"));
-    EXPECT_EQ(security::Cp1252ToUtf8("\x81\x9F\xFF"), "\xC2\x81\xC5\xB8\xC3\xBF");
+    EXPECT_EQ(verity::tools::Cp1252ToUtf8("\x81\x9F\xFF"), "\xC2\x81\xC5\xB8\xC3\xBF");
 }
 
 TEST(ImportReoserv, TwoNamesTheOriginalWouldMergeAreAnError)
@@ -490,6 +509,24 @@ TEST(ImportReoserv, OnlyAPermanentBanInForceIsCarried)
     EXPECT_EQ(issues(r.report, "ban_expired_skipped").size(), 2U);
     EXPECT_EQ(r.report.counts.at("bans").written, 2U);
     EXPECT_EQ(r.report.counts.at("bans").skipped, 3U);
+}
+
+// The original's columns: 16 characters of an account's or a character's name, 3 of a guild's tag
+TEST(ImportReoserv, TwoNamesTheOriginalsColumnCutsToOneAreAnError)
+{
+    ReoservSource source;
+    source.account(1, "abcdefghijklmnop1");
+    source.account(2, "abcdefghijklmnop2");
+    source.exec(
+        "INSERT INTO guilds (id, tag, name, description, bank, created_at) VALUES "
+        "(1, 'ABCD', 'First', '', 0, '2025-03-04 05:06:07'), (2, 'ABCE', 'Second', '', 0, '2025-03-04 05:06:07')");
+    const Result r = convert(source);
+    EXPECT_EQ(r.rows.accounts.size(), 1U);
+    EXPECT_EQ(r.rows.guilds.size(), 1U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "tag=ABCE");
+    EXPECT_EQ(dup[1].key, "name=abcdefghijklmnop2");
 }
 
 // REOSERV's text is UTF-8: an issue's key names the account as the source does, in UTF-8, not in the client's code

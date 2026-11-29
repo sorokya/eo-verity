@@ -42,14 +42,21 @@ struct WorldMap {
 // Reads a world-map.json; throws SourceError for a file that is not one, or of a format other than 1.
 WorldMap ReadWorldMap(const std::string& path);
 
+// What an EOSERV SHA-256 value becomes. Argon2id is slow on purpose, so only rows that are loaded pay for it.
+enum class PasswordValues {
+    Wrapped,     // Argon2id over the value (security/ImportedPassword.h)
+    Placeholder, // a value of the same form and length (--dry-run, or a --resume whose staging file holds the rows)
+    Counted,     // nothing: --check counts them
+};
+
 struct Options {
     std::string requestedKind;     // "eoserv", "etheos", or "" to take what the schema says
     std::string salt = "ChangeMe"; // EOSERV's PasswordSalt; its default when the config has none
     bool seoseCompat = false;
     WorldMap world;
     security::PasswordPolicy policy; // the Argon2id parameters the SHA-256 values are wrapped with
-    bool wrapPasswords = true;       // false in --check: the values are counted, not hashed
-    std::int64_t now = 0;            // Unix time: which bans have run out
+    PasswordValues passwordValues = PasswordValues::Wrapped;
+    std::int64_t now = 0; // Unix time: which bans have run out
     // REOSERV's board_posts into Converted::boards (--boards-to); its admin board, staff-only there, is not carried
     bool boards = false;
     long long adminBoard = 5;
