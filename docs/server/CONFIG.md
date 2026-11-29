@@ -217,6 +217,10 @@ from.
   - An etheos database on SQL Server is read from a folder of CSV files (`--from csv:DIR`), for both
     `import-eoserv` and `verify-import`, exported with PowerShell 7 as the guide's step 2 shows. A file that cannot
     be read is exit 5, naming the file and line.
+  - `import-eoserv --boards-to FILE` carries a REOSERV source's message boards into the original's
+    `pub/dbb001.ebf`: boards 1 to 8, each board's newest 28 posts. The admin board's posts are not carried, for
+    privacy. Posts that are not carried are `board_post_dropped` losses. The file is never written over existing
+    posts, into a missing folder or into a running server's folder (exit 4).
   - `import-eoserv --merge` adds a second server to a database that has rows. It loads the source after the
     target's rows, with every ident moved past the target's highest. A name the target has already (an account, a
     character, a guild's tag or name, ignoring case and trailing spaces) is `duplicate_name`: exit 4, before the

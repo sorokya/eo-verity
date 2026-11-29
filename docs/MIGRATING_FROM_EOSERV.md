@@ -69,7 +69,7 @@ the `exit N` line ends standard error, after the summary; `--version` prints onl
 | 2 | a wrong argument: read the message and fix the command | the same, or a wrong setting |
 | 3 | losses found and not accepted: no `--accept-loss`, or an `--accept-loss-file` that does not list them all. Read the report (below) | the same |
 | 4 | `--to` is not empty | the target database is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
-| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads | the source database is not recognised, or its schema version is not supported |
+| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads; or REOSERV on a Python older than 3.11 | the source database is not recognised, or its schema version is not supported |
 | 6 | | a MariaDB load was interrupted: run the same command again with `--resume` |
 
 ## Step 1. Stop the source server
@@ -144,7 +144,7 @@ python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --
 | 2 | fix the command. A common one: `--base` must be a 0.0.28 GameServer folder, with `config/server.ini` and `pub/` |
 | 3 | read the losses in the report. If you can live with them, go on; step 4 passes `--accept-loss` |
 | 4 | `NEW_DIR` exists and is not empty. Choose a new path. The tool never writes into an existing folder |
-| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder |
+| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder. REOSERV only: "needs Python 3.11 or later" means this Python is older: run the tool with 3.11 or newer |
 
 ## Step 4. Convert the world
 
@@ -286,6 +286,14 @@ REOSERV: leave out `--source-dir SOURCE_DIR` in this step, and in steps 7 and 8.
 homes and quests come from `import/world-map.json`. A REOSERV database from before its own migrations (`Account`,
 `Character` ... tables) is refused with exit 5: start REOSERV once, so it brings its database up to date, then run
 the import again.
+
+REOSERV's message boards: add `--boards-to pub/dbb001.ebf` (the new folder's, `NEW_DIR/pub/dbb001.ebf`) and
+`--source-dir SOURCE_DIR` to step 7, so that the import reads which board is the admin board. Run it after the
+world tool (step 4) and before the new server has ever started. Each board keeps its newest 28 posts; the admin
+board's posts are staff-only, so they are not carried. Both are `board_post_dropped` losses in the report. The
+import refuses (exit 4) to write over a boards file that holds posts. If your 0.0.28 folder's own boards hold posts,
+choose which to keep first: to keep REOSERV's, delete `NEW_DIR/pub/dbb001.ebf` before step 7; to keep your folder's,
+leave out `--boards-to`.
 
 ```
 SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \

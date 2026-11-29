@@ -84,6 +84,12 @@ def write_text(path: str, text: str) -> None:
         handle.write(text.encode("latin-1"))
 
 
+# The original's pub/dbb001.ebf when no board holds a post (Msgboardcontrol.cpp, BuildBoardData): eight lengths of
+# 3 in EncodeNumber's four bytes, then eight boards of no post (a count of 0, then the break byte). verity-dbtool's
+# --boards-to replaces only this file, so the base holds it, as a 0.0.28 GameServer folder does.
+EMPTY_BOARDS = bytes([4, 254, 254, 254]) * 8 + bytes([1, 254, 255]) * 8
+
+
 def make_base(folder: str) -> None:
     """The stand-in 0.0.28 GameServer folder: config/server.ini and news.ini, its own pubs and server pubs, three
     maps, a quest and the files the import never writes (pub/dbb001.ebf, config/serial.ini), and the empty cache/
@@ -106,7 +112,7 @@ def make_base(folder: str) -> None:
         with open(os.path.join(pub, name), "wb") as handle:
             handle.write(magic + b"base")
     with open(os.path.join(pub, "dbb001.ebf"), "wb") as handle:
-        handle.write(b"EBFbase boards")
+        handle.write(EMPTY_BOARDS)
     os.makedirs(os.path.join(folder, "maps"), exist_ok=True)
     for map_id in (1, 2, 3):
         with open(os.path.join(folder, "maps", f"{map_id:05d}.emf"), "wb") as handle:

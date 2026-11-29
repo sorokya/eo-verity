@@ -30,6 +30,14 @@ from worldimport.owneronly import is_owner_only, write_owner_only  # noqa: E402
 from worldimport.eoserv_config import Config, ConfigError, tdparse, to_int  # noqa: E402
 
 GOLDEN = os.path.join(REPO, "tests", "fixtures", "import", "world")
+# REOSERV's config/Config.toml is read with tomllib, from Python 3.11; every other import runs on 3.10
+try:
+    import tomllib  # noqa: F401
+    HAS_TOMLLIB = True
+except ImportError:
+    HAS_TOMLLIB = False
+NEEDS_TOMLLIB = "REOSERV's config/Config.toml needs Python 3.11 or later (tomllib)"
+needs_tomllib = unittest.skipUnless(HAS_TOMLLIB, NEEDS_TOMLLIB)
 QUESTS = os.path.join(REPO, "tests", "fixtures", "import", "quests")
 
 
@@ -380,7 +388,7 @@ class ImportTest(Folder):
         self.source()
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(code, 0)
-        self.assertEqual(self.read("pub/dbb001.ebf"), b"EBFbase boards")  # the base's own files stay
+        self.assertEqual(self.read("pub/dbb001.ebf"), world.EMPTY_BOARDS)  # the base's own files stay
         self.assertEqual(self.read("config/serial.ini"), b"serial=base\r\n")
         self.assertTrue(self.read("quests/00001.txt").startswith(b"// Quest 1 from EOSERV"))  # the source's
         self.assertFalse(os.path.isfile(os.path.join(self.to, "quests-source", "00001.eqf")))  # exact: not copied
@@ -772,6 +780,21 @@ def text(data: bytes) -> bytes:
     return eo.encode(len(data), 1) + data
 
 
+class ReoservOnPython310Test(Folder):
+    """On a Python without tomllib (3.10), --source reoserv says plainly that it needs 3.11, before it reads
+    anything else; every Python runs this, with tomllib taken away."""
+
+    def test_reoserv_says_it_needs_python_3_11(self):
+        self.src = os.path.join(self.tmp, "reoserv")
+        world.make_reoserv(self.src)
+        with mock.patch("worldimport.reoserv.tomllib", None):
+            code, _, err = self.run_import("--check", kind="reoserv")
+        self.assertEqual(code, 5)
+        self.assertIn("needs Python 3.11 or later", err)
+        self.assertFalse(os.path.exists(self.to))
+
+
+@needs_tomllib
 class ReoservTest(Folder):
     """REOSERV's world (EOSERV_IMPORT.md 5 and 7.2): Config.toml, the server pubs laid out again by vendor id, drops
     converted to the original's single roll, UTF-8 text, the RON files reported."""
@@ -1002,6 +1025,8 @@ class OverlayTest(Folder):
     def test_a_site_built_with_the_overlay_equals_the_servers_world(self):
         for kind, make in (("eoserv", lambda: self.source()), ("reoserv", lambda: world.make_reoserv(self.src))):
             with self.subTest(source=kind):
+                if kind == "reoserv" and not HAS_TOMLLIB:
+                    self.skipTest(NEEDS_TOMLLIB)
                 for folder in (self.src, self.to, os.path.join(self.tmp, "site")):
                     shutil.rmtree(folder, ignore_errors=True)
                 make()
@@ -1036,6 +1061,7 @@ class OverlayTest(Folder):
         self.assertEqual(run_tool("verify", "--server", self.to, "--site", os.path.join(self.tmp, "nowhere"))[0], 2)
 
 
+@needs_tomllib
 class ReoservMutationTest(Folder):
     """The seeded corruption run (10.4) over REOSERV's files: Config.toml, the server pubs, the news, the maps."""
 
@@ -1174,6 +1200,7 @@ class QuestTest(Folder):
         self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "7.eqf")))
         self.assertFalse(os.path.isfile(os.path.join(self.to, "quests-source", "notes.txt")))
 
+    @needs_tomllib
     def test_reoserv_names_and_a_second_file_for_one_quest(self):
         self.src = os.path.join(self.tmp, "reoserv")
         world.make_reoserv(self.src)
@@ -1326,6 +1353,7 @@ class QuestTest(Folder):
         with self.assertRaises(quests.OriginalError):
             quests.read_original('state s { Always ( 99999999999 ) goto s }\r\n')
 
+    @needs_tomllib
     def test_a_quest_from_reoserv_in_windows_1252(self):
         self.src = os.path.join(self.tmp, "reoserv")
         world.make_reoserv(self.src)
@@ -1339,6 +1367,7 @@ class QuestTest(Folder):
         self.assertTrue(any(i["file"] == "data/quests/00004.eqf" for i in self.issues(report, "text_unmappable")))
 
 
+@needs_tomllib
 class JsonPubTest(Folder):
     """REOSERV's JSON pubs (generate_pub = true), built as REOSERV builds them at start-up."""
 

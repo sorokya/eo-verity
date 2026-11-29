@@ -186,7 +186,7 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 | EOSERV | `reports` | no table in the original |
 | etheos | `command_audit` | the same |
 | REOSERV | `account_sessions`, `history`, `character_auto_pickup` (`table_not_carried`) | the same; sessions are session state, as EO Verity's resume tokens are |
-| REOSERV | `board_posts` (`table_not_carried`) | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]; carried in step D4 |
+| REOSERV | `board_posts` (`table_not_carried` without `--boards-to`) | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]. With `--boards-to FILE` (8.2) they go there: `board_id` 1 to 8 is the original's board of that number, newest first, at most 28 a board; the subject cut to 32 and the message to 1200 (`text_truncated`), the text in Windows-1252 with a NUL or 0xFF made `?` (`text_unmappable`). What does not go is `board_post_dropped` (8.5) |
 | REOSERV | `migrations` | REOSERV's own bookkeeping; skipped without an issue |
 | all | `endl_resume_tokens` | the target's table stays empty; the server makes it at start-up (SCHEMA.md) |
 
@@ -385,10 +385,12 @@ The original reads a fixed set of files [code: Settings.cpp:211-252, the loaders
 | formulas.ini, Formulas.ron | (none) | the original's formulas are fixed (Gamecontrol.cpp, Player.cpp:163-190) | the whole file |
 | admin.ini, GlobalDrops.ron, Commands.ron, rates, PK settings | (none) | | the whole file |
 | REOSERV `dtd001.edf`, `din001.eid`, `dsm001.emf`, `dts001.esf`, `ttd001.etf` | the same files | copied ([R] `src/utils/load_*_file.rs`) | none |
-| REOSERV JSON pubs (`generate_pub = true`) | the pubs | read only if no binary pub is there; step W3 | |
+| REOSERV JSON pubs (`generate_pub = true`) | the pubs | read only if no binary pub is there | |
 
 A file the original also needs but no source has (`pub/dbb001.ebf`, `config/serial.ini`, `pub/dvf001.evf`,
-`cache/`) comes from the operator's own 0.0.28 GameServer folder (`--base`). The import never writes them.
+`cache/`) comes from the operator's own 0.0.28 GameServer folder (`--base`). The world import never writes them.
+One exception, from the database import: `verity-dbtool import-eoserv --boards-to FILE` writes a REOSERV source's
+message boards as `pub/dbb001.ebf` (1.7, 8.2).
 
 ## 6. Quests
 
@@ -505,6 +507,7 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
                             [--world-map FILE] [--salt-file FILE]
                             [--check | --dry-run] [--report json] [--report-file FILE]
                             [--backup FILE] [--replace | --merge] [--accept-loss] [--resume]
+                            [--boards-to FILE]
 ```
 
 | flag | meaning |
@@ -521,6 +524,7 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
 | `--merge` | adds the source to a target that has rows. The target's rows stay; the source's go in after them, every ident moved past the target's highest, each account's characters and carried password with it. A name the target has already (an account, a character, a guild's tag or name, compared ignoring case and trailing spaces, as the original's columns compare) is `duplicate_name`: exit 4 before the backup, nothing written, in `--check` and `--dry-run` too. With `--replace`, exit 2 |
 | `--accept-loss` | allows the losses the dry run listed. Without it any loss is exit 3, before anything is written |
 | `--accept-loss-file` | allows only the losses an operator's file lists (8.5, "Accepting losses"); any other is exit 3, before anything is written |
+| `--boards-to` | REOSERV only (with EOSERV or etheos, exit 2), and only a real import: writes the source's `board_posts` as the original's message boards file, normally the new folder's `pub/dbb001.ebf` (1.7). The admin board is not carried, for privacy: its posts are staff-only reports and requests that any player could read in the original. Its number is `[board] admin_board` in `config/Config.toml`, then `config/Config.local.toml`, under `--source-dir`; without it, REOSERV's default 5. The file goes to `FILE.partial` and is renamed once the target is written. Exit 4, before anything is written, when FILE holds posts (only the original's own empty boards file is replaced), when FILE's folder is missing, or when the server folder's `logs/` changed in the last 10 minutes. The same import again with `--boards-to` is exit 4, and the note says to give `--replace` |
 | `--resume` | MariaDB: continues an interrupted load (8.4) |
 
 ### 8.3 verity-worldtool
@@ -632,7 +636,7 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 | code | severity | |
 |---|---|---|
 | `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run (a `--merge` name clash with exit 4) |
-| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
+| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, `board_post_dropped`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
 | `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated`, `drop_odds_kept` | info | |
 
@@ -1032,7 +1036,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder (done: 1.1); REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
+| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder (done: 1.1); REOSERV boards into `pub/dbb001.ebf` (done: 1.7, 8.2) (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 
