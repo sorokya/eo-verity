@@ -1,7 +1,7 @@
 # Adaptations: every change from the 0.0.28 original
 
 The ported game-logic files (`server/src/game/`) are the archive's units with only the changes listed here.
-`server/tools/source_ledger.py` diffs each ported file against the archive original and fails `check` when a
+`verity-source-ledger` (tools/ledger) diffs each ported file against the archive original and fails `check` when a
 hunk is not recorded in `docs/server/adaptations.ledger` under one of the ids below. No clean-ups, no fixes:
 original bugs stay as QUIRKS.md describes them; any fix is a separate, opt-in change for the author to approve,
 listed under "Opt-in fixes" and off by default.

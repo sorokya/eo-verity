@@ -1,5 +1,5 @@
 # Source diff ledger: every hunk between the archive's GameServer/src and server/src/game.
-# Checked by server/tools/source_ledger.py; ids are defined in ADAPTATIONS.md.
+# Checked by verity-source-ledger (tools/ledger); ids are defined in ADAPTATIONS.md.
 
 @@ GameServer.cpp A-APP removed
 
