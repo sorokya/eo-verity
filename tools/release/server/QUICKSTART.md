@@ -4,6 +4,8 @@ This package holds the EO Verity game server, `verity-server`, and its database 
 game data: you need your own copy of the 0.0.28 GameServer folder (`config/server.ini`, `maps/`, `pub/`,
 `quests/` and the rest).
 
+Moving a server from EOSERV, etheos or REOSERV? Follow `MIGRATING_FROM_EOSERV.md`, beside this file, step by step.
+
 ## Requirements
 
 - **Windows:** Windows 10 or later, x64, with the Microsoft Visual C++ Redistributable for Visual Studio 2015-2022
@@ -39,6 +41,27 @@ game data: you need your own copy of the 0.0.28 GameServer folder (`config/serve
    its console. `verity-server --root <folder>` runs it from elsewhere.
 
 `verity-server --version` and `verity-dbtool --version` print the version; the server also logs it at start-up.
+
+## Docker
+
+The Linux package also holds `docker/`: a Compose stack (`compose.yml`, `compose.release.yml`) and
+`Dockerfile.release`, which build the server's image from this package's own `verity-server` and `verity-dbtool`,
+with nothing compiled, and run it on MariaDB. The image is built from this folder (the stack's `..`, seen from
+`docker/`), so nothing needs to say where the release is; the `.dockerignore` beside this file keeps
+`docker/secrets/` out of that build.
+
+From this folder:
+
+1. `cd docker`
+2. Create the two database secrets in `docker/secrets/`, as `docs/server/DOCKER.md` of the EO Verity source
+   describes ("From a release"). They never go into an image.
+3. Start the stack, naming your GameServer folder:
+
+   ```
+   VERITY_SERVER_DIR=/path/to/server docker compose -f compose.yml -f compose.release.yml up -d
+   ```
+
+The game's ports are published on 127.0.0.1 only; DOCKER.md says how to open them, and how to stop the stack.
 
 ## Players in the browser
 

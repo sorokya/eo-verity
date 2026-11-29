@@ -8,6 +8,17 @@ package's page. They run on Windows, Linux and macOS and need only Python 3.10 o
 
 - `assets.py`, `soundfont.py`, `startup-assets.json`: the asset step. `egfpatch.py` and
   `startup-assets-0.3.29k.json`: the same step for the 0.3.29K client (below).
+- `verity_worldtool.py` and `worldimport/`: the world tool. `import` moves an EOSERV, etheos or REOSERV server's
+  world (pubs, maps, shops, skill masters, drops, homes, news, NPC speech, quests) into a new copy of your 0.0.28
+  GameServer folder, and `verify` checks a server folder as the original reads it. Each quest the original's engine
+  can run is translated into its `quests/`; the rest are copied to `quests-source/`, each with its reason in the
+  report (`--quests skip` keeps your folder's own quests). REOSERV's JSON pubs (`generate_pub = true`) are read as
+  REOSERV builds them. The new folder's `client-overlay/` goes on your site with `assets.py --overlay`, and
+  `verify --site` checks the site matches the server.
+  `--source reoserv` needs Python 3.11 or later (REOSERV's Config.toml is read with Python's own TOML reader);
+  everything else here runs on 3.10. `python3 verity_worldtool.py --help` lists the options.
+- `MIGRATING_FROM_EOSERV.md`: moving a whole server from EOSERV, etheos or REOSERV, step by step: the world tool,
+  the database import (`verity-dbtool`, in the server package) and the site.
 - `fonts/`: the client's two faces, MS Sans Serif and Arial, drawn from freely licensed fonts (Wine's MS Sans Serif
   replacement, LGPL 2.1 or later, and Liberation Sans, SIL Open Font License 1.1; `fonts/README.txt`, which says what
   was changed, and the licence files beside it; `fonts/source/` holds the MS Sans Serif face's source and the

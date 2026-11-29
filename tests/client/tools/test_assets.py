@@ -215,6 +215,32 @@ class CopyDataTest(unittest.TestCase):
                 assets.copy_data(source)
 
 
+class OverlayTest(unittest.TestCase):
+    """--overlay: a world's client pubs and maps over the copied data (docs/server/EOSERV_IMPORT.md 4.3)."""
+
+    def test_the_overlay_replaces_its_kinds_and_the_maps(self) -> None:
+        with tempfile.TemporaryDirectory() as overlay, assets_folder() as out:
+            for rel in ("pub/dat001.eif", "pub/dtn001.enf", "maps/00001.emf"):
+                write(overlay, rel, b"new " + rel.encode())
+            for rel in ("pub/DAT001.EIF", "pub/dat002.eif", "pub/dat002.eif.gz", "pub/dtn001.enf.br",
+                        "pub/dsl001.esf", "pub/dat001.ecf", "pub/dat001.eif.gz", "maps/00009.emf", "maps/00009.emf.gz",
+                        "pub/notes.txt"):
+                write(out, rel, b"old " + rel.encode())
+            write(out, "pub/dtn001.enf", b"old enf")
+            assets.apply_overlay(overlay)
+            pub = sorted(os.listdir(os.path.join(out, "pub")))
+            # The overlay has items and npcs: only its parts of those stay. Spells and classes, which it lacks, and
+            # anything else are the client's; every compressed copy of a replaced or removed file is gone.
+            self.assertEqual(pub, ["dat001.ecf", "dat001.eif", "dsl001.esf", "dtn001.enf", "notes.txt"])
+            self.assertEqual(sorted(os.listdir(os.path.join(out, "maps"))), ["00001.emf"])
+            with open(os.path.join(out, "pub", "dtn001.enf"), "rb") as handle:
+                self.assertEqual(handle.read(), b"new pub/dtn001.enf")
+
+    def test_not_an_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as overlay, assets_folder(), self.assertRaises(SystemExit):
+            assets.apply_overlay(overlay)
+
+
 def map_file(fill: int, warps: list[int], layers: dict[int, list[int]]) -> bytes:
     """A map file as MapController::LoadMap reads it: the 46-byte head (the fill tile at 39), three skipped blocks
     (one door), a row of tile specs, a row of warps, then the nine graphic layers (`layers`: index -> graphics)."""

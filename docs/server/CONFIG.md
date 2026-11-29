@@ -208,6 +208,13 @@ from.
   - A dump that does have token rows (an export by 1.0.0 or 1.0.1, or a mysqldump) still imports: the table is made
     with the server's own schema and the rows go in. The server deletes the expired ones when it starts.
   - `verity-dbtool upgrade-schema`, `migrate-passwords` and `restore-accounts`: see [security] below.
+  - Every `verity-dbtool` command ends with the line `exit N` (`--version` prints only the version). A missing input
+    is named on standard error and nothing is made:
+    - exit 5 when a file the command reads is missing: `import`'s dump, `export`'s and `verify`'s database,
+      `verify`'s dump, or `restore-accounts`' backup file;
+    - exit 4 when the database a command changes is missing: `upgrade-schema`, `migrate-passwords`,
+      `restore-accounts`, `set-password`, `ban-account` or `unban-account`. Make the database with `verity-dbtool init`
+      or `setup` first.
 
 ### [security]
 

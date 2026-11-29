@@ -4,6 +4,7 @@ Usage: python -I client/tools/assets.py [--from DIR] [--out DIR] [--fonts DIR]
                                        [--text-quality nonantialiased|antialiased|cleartype]
                                        [--server HOST:PORT | --site-server HOST:PORT] [--fonts-only]
                                        [--manifest-only] [--map-index DIR] [--music-bank FILE]
+                                       [--overlay DIR]
 
 It is also the operator's asset step: the release's tools package (tools/release.py) holds this script, soundfont.py,
 startup-assets.json and a fonts/ folder, and runs on Windows, Linux or macOS with Python 3.10+ alone.
@@ -42,6 +43,12 @@ startup-assets.json and a fonts/ folder, and runs on Windows, Linux or macOS wit
               maps its warps lead to and the bitmaps its tiles draw, by graphics library. The page fetches the
               bitmaps of the maps the current one warps to at low priority (docs/client/ADAPTATIONS.md, A013), so
               most warps find them already here. A hint only: a map the server has changed since costs a fetch.
+--overlay DIR  a world's client pubs and maps, laid over the copied data (the world import's client-overlay/ folder,
+              verity_worldtool.py import; docs/server/EOSERV_IMPORT.md 4.3): DIR/pub/'s parts and DIR/maps/'s maps
+              replace the client's. A pub kind the overlay has keeps only the overlay's parts, and maps/ keeps only
+              the overlay's maps, so the site carries the server's world byte for byte and no browser downloads it
+              from the game server (`verity_worldtool.py verify --server SERVER --site ASSETS` checks that). Without
+              --map-index, the map index is made from DIR/maps/.
 --music-bank FILE  a local copy of the music's SoundFont, GeneralUser GS at the commit client/tools/soundfont.py
               pins (checked by its SHA-256); without it the bank is downloaded once. Either way it is cut to the
               presets and keys the game's .mid files can reach and written, with its licence, to assets/verity/music/
@@ -201,6 +208,52 @@ def apply_update(update):
     print(f"update: {copied} files copied, {patched} bitmaps written into the libraries")
 
 
+# The client pubs' part files (pub/dat001.eif, dtn001.enf, dsl001.esf, dat001.ecf and their later parts), by kind.
+PUB_PART = re.compile(r"^(dat|dtn|dsl)(\d{3})\.(eif|enf|esf|ecf)$", re.IGNORECASE)
+PUB_KINDS = {("dat", "eif"), ("dtn", "enf"), ("dsl", "esf"), ("dat", "ecf")}
+
+
+def pub_kind(name):
+    match = PUB_PART.match(name)
+    if not match or (match.group(1).lower(), match.group(3).lower()) not in PUB_KINDS:
+        return None
+    return match.group(3).lower()
+
+
+def remove_with_copies(path):
+    """A file and the compressed copies beside it (write_manifest writes FILE.br and FILE.gz)."""
+    for each in (path,) + tuple(path + suffix for suffix in COMPRESSED_SUFFIXES):
+        if os.path.exists(each):
+            os.remove(each)
+
+
+def apply_overlay(overlay):
+    """The world's client pubs and maps over the copied data (--overlay). Each file is copied with a new time, so the
+    compressed copies are written again; a part of a kind the overlay has, or a map, that the overlay lacks is
+    removed with its copies."""
+    pub_src, maps_src = os.path.join(overlay, "pub"), os.path.join(overlay, "maps")
+    if not os.path.isdir(pub_src) and not os.path.isdir(maps_src):
+        sys.exit(f"not a client overlay (no pub/ or maps/): {overlay}")
+    copied = removed = 0
+    for folder, wanted in (("pub", pub_kind), ("maps", lambda name: "emf" if name.lower().endswith(".emf") else None)):
+        src = os.path.join(overlay, folder)
+        names = sorted(n for n in os.listdir(src) if wanted(n)) if os.path.isdir(src) else []
+        kinds = {wanted(n) for n in names}
+        dst = os.path.join(ASSETS, folder)
+        os.makedirs(dst, exist_ok=True)
+        keep = {n.lower() for n in names}
+        for name in sorted(os.listdir(dst)):
+            if wanted(name) in kinds and name not in names:  # not in the overlay, or another spelling of its name
+                remove_with_copies(os.path.join(dst, name))
+                removed += name.lower() not in keep
+        for name in names:
+            target = os.path.join(dst, name)
+            remove_with_copies(target)
+            shutil.copyfile(os.path.join(src, name), target)
+            copied += 1
+    print(f"overlay: {copied} files laid over the data, {removed} removed")
+
+
 def make_fonts(quality):
     if not os.path.isfile(FONTGEN):
         sys.exit(f"{FONTGEN} not found: run `python -I client/tools/build.py native --target verity_fontgen` first")
@@ -276,6 +329,7 @@ def main():
     parser.add_argument("--music-bank", default=None)
     parser.add_argument("--version", choices=VERSIONS, default="0.0.28")
     parser.add_argument("--update", action="append", default=None)
+    parser.add_argument("--overlay", default=None)
     args = parser.parse_args()
     if args.version == "0.0.28" and args.update is not None:
         sys.exit("--update is for --version 0.3.29k")
@@ -297,8 +351,11 @@ def main():
         use_folder(args.out)
     fonts = args.fonts or (PACKAGED_FONTS if os.path.isdir(PACKAGED_FONTS) else None)
     lower_own_priority()
-    if args.map_index:
-        write_map_index(args.map_index)
+    if args.overlay and not os.path.isdir(args.overlay):
+        sys.exit(f"--overlay {args.overlay} is not a folder")
+    map_index = args.map_index or (os.path.join(args.overlay, "maps") if args.overlay else None)
+    if map_index:
+        write_map_index(map_index)
     if args.manifest_only:
         write_manifest()
         return
@@ -307,6 +364,8 @@ def main():
         if args.version != "0.0.28":
             for update in args.update:
                 apply_update(update)
+        if args.overlay:
+            apply_overlay(args.overlay)
         soundfont.make_bank(args.music_bank, soundfont.OUT)
     if fonts:
         copy_fonts(fonts)
