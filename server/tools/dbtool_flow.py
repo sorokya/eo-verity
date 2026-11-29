@@ -20,6 +20,12 @@
    carried password logs in as typed ("Secret#1") and its lower-case form does not; that login stores the hash, the
    next start-up deletes the carried row, and the lower-case form logs in. set-password refuses a password given as an
    argument and takes one from stdin; ban-account's ban makes the login refuse the account, unban-account lifts it.
+6. The same import into MariaDB, when VERITY_TEST_MYSQL=host:port names a throwaway server (VERITY_TEST_MYSQL_USER and
+   VERITY_TEST_MYSQL_PASSWORD: its admin): setup --mysql makes the database, the tables and a user with SELECT,
+   INSERT, UPDATE and DELETE only (--check before and after, a second run that changes nothing, --write-config), the
+   import loads as that user with its backup first, and verity-server starts as that user and logs the carried
+   password in. With VERITY_TEST_MYSQL_CONTAINER (the server's container), the target is set as an interrupted load
+   leaves it: exit 6 until --resume finishes it. The database and the user are dropped afterwards.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
 ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
@@ -29,7 +35,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -40,6 +49,7 @@ import eoproto as eo  # noqa: E402
 from account_flow import create, start  # noqa: E402
 import resume_flow  # noqa: E402
 from account_flow import LOGIN_LOGGED_IN, login  # noqa: E402
+from smoke_listeners import Server, free_port  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
 import db as import_source  # noqa: E402
@@ -302,6 +312,138 @@ def import_eoserv(a, data: Path) -> None:
             path.unlink(missing_ok=True)
 
 
+def mysql_flow(a, data: Path) -> None:
+    """Step 6: the same import into MariaDB, as an operator runs it (EOSERV_IMPORT.md 8.4, 9.1)."""
+    server_at = os.environ.get("VERITY_TEST_MYSQL")
+    if not server_at:
+        print("SKIPPED: dbtool_flow's MariaDB half: needs VERITY_TEST_MYSQL=host:port", flush=True)
+        return
+    host, _, port = server_at.rpartition(":")
+    unique = secrets.token_hex(4)
+    database, user, password = f"verity_flow_{unique}", f"verity_f{unique}", secrets.token_hex(12)
+    admin_env = {"VERITY_SETUP_ADMIN_PASSWORD": os.environ.get("VERITY_TEST_MYSQL_PASSWORD", "")}
+    admin_user = os.environ.get("VERITY_TEST_MYSQL_USER", "root")
+    source = data / "dbtool_flow_my_eoserv.sdb"
+    salt = data / "dbtool_flow_my_salt.txt"
+    ini = data / "dbtool_flow_my.ini"
+    secret = data / "dbtool_flow_my_password"
+    backups = data / "dbtool_flow_my_backups"
+    made = [source, salt, ini, secret]
+    for path in made:
+        path.unlink(missing_ok=True)
+    shutil.rmtree(backups, ignore_errors=True)
+
+    def tool(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        full = {k: v for k, v in os.environ.items() if not k.startswith("VERITY_")}
+        full.update(env or {})
+        return subprocess.run([str(a.dbtool), *args], capture_output=True, text=True, env=full)
+
+    setup = ["setup", "--mysql", "--host", host, "--port", port, "--database", database, "--user", user,
+             "--admin-user", admin_user]
+    user_env = {"VERITY_DB_PASSWORD_FILE": str(secret)}
+    try:
+        import_source.build(source)
+        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        ran = tool(*setup, "--check", env=admin_env)
+        check(ran.returncode == 4, f"mysql: setup --check on a new server is exit 4, not ready (exit {ran.returncode})")
+        ran = tool(*setup, env=admin_env)
+        check(ran.returncode == 2 and "--new-password-file" in ran.stderr,
+              f"mysql: a new user with no password given is a usage error (exit {ran.returncode})")
+        ran = tool(*setup, "--new-password-file", str(secret), "--write-config", str(ini), env=admin_env)
+        check(ran.returncode == 0 and secret.exists() and "created" in ran.stdout,
+              f"mysql: setup makes the database, the tables and the user (exit {ran.returncode}: "
+              f"{ran.stderr.strip() or ran.stdout.strip()})")
+        text = ini.read_text(encoding="utf-8") if ini.exists() else ""
+        check("backend = mysql" in text and f"mysql_user = {user}" in text and "password_hash = argon2id" in text
+              and secret.read_text(encoding="utf-8").strip() not in text,
+              "mysql: --write-config writes the [database] and [security] keys, never the password")
+        kept = secret.read_bytes() if secret.exists() else b""
+        ran = tool(*setup, "--new-password-file", str(secret), env=admin_env)
+        check(ran.returncode == 0 and secret.read_bytes() == kept,
+              f"mysql: for a user that is there, --new-password-file is left as it is (exit {ran.returncode})")
+        ran = tool(*setup, env=admin_env)
+        check(ran.returncode == 0 and "there" in ran.stdout, f"mysql: a second setup changes nothing "
+                                                             f"(exit {ran.returncode}: {ran.stdout.strip()})")
+        ran = tool(*setup, "--check", env=admin_env)
+        check(ran.returncode == 0 and "ready" in ran.stdout, f"mysql: setup --check finds it ready "
+                                                             f"(exit {ran.returncode})")
+
+        common = ["import-eoserv", "--from", f"sqlite:{source}", "--salt-file", str(salt), "--config", str(ini)]
+        ran = tool(*common, "--dry-run", env=user_env)
+        check(ran.returncode == 3, f"mysql: the dry run finds the fixture's losses (exit {ran.returncode})")
+        ran = tool(*common, "--resume", "--accept-loss", "--backup", str(backups / "none.sql"), env=user_env)
+        check(ran.returncode == 0 and "imported" in ran.stdout,
+              f"mysql: --resume with no interrupted load imports as usual (exit {ran.returncode}: "
+              f"{ran.stderr.strip() or ran.stdout.strip()})")
+        backup = backups / "none.sql"
+        check(backup.exists() and b"INSERT INTO `endl_accounts`" not in backup.read_bytes(),
+              "mysql: the backup is written first, from the empty target")
+        check(not list(backups.glob("*.staging.sqlite")), "mysql: the staging file is gone once the load is done")
+        ran = tool(*common, "--accept-loss", "--backup", str(backups / "again.sql"), env=user_env)
+        check(ran.returncode == 0 and "nothing to do" in ran.stdout and not (backups / "again.sql").exists(),
+              f"mysql: a second run changes nothing (exit {ran.returncode})")
+        ran = tool(*common, "--accept-loss", "--to", str(data / "x.sqlite"), env=user_env)
+        check(ran.returncode == 2, f"mysql: --to with --config is a usage error (exit {ran.returncode})")
+
+        # the server, as the user setup made (no CREATE right): the carried password logs in as typed
+        tcp = free_port(set())
+        ws = free_port({tcp})
+        server = Server(a.exe, a.root, {
+            "VERITY_NETWORK_TCP_BIND": "127.0.0.1", "VERITY_NETWORK_WS_BIND": "127.0.0.1",
+            "VERITY_NETWORK_TCP_PORT": str(tcp), "VERITY_NETWORK_WS_PORT": str(ws),
+            "VERITY_DATABASE_BACKEND": "mysql", "VERITY_DATABASE_MYSQL_HOST": host,
+            "VERITY_DATABASE_MYSQL_PORT": port, "VERITY_DATABASE_MYSQL_DATABASE": database,
+            "VERITY_DATABASE_MYSQL_USER": user, "VERITY_DB_PASSWORD_FILE": str(secret),
+            "VERITY_SECURITY_PASSWORD_HASH": "argon2id"})
+        try:
+            up = server.wait_for("listening:")
+            check(up, "mysql: verity-server starts on the database as setup's user" +
+                  ("" if up else ":\n" + "\n".join(server.log[-10:])))
+            if up:
+                s = eo.Session.tcp("127.0.0.1", tcp)
+                s.init()
+                typed = login(s, b"alice", b"Secret#1")
+                s.close()
+                check(typed["code"] == eo.LOGIN_OK, f"mysql: the carried password logs in as typed ({typed})")
+        finally:
+            server.stop()
+
+        container = os.environ.get("VERITY_TEST_MYSQL_CONTAINER")
+        if not container:
+            print("SKIPPED: dbtool_flow's interrupted MariaDB load: needs VERITY_TEST_MYSQL_CONTAINER (the "
+                  "container's name, for its mariadb client)", flush=True)
+            return
+        # what a crash during the characters leaves: the run not done, the later rows not there
+        sql = (f"UPDATE endl_import_runs SET phase = 'characters', last_ident = 1, finished = NULL; "
+               f"DELETE FROM endl_characters WHERE ident > 1; DELETE FROM endl_banlist; "
+               f"DELETE FROM endl_import_passwords;")
+        ran = subprocess.run(["docker", "exec", "-e", f"MYSQL_PWD={admin_env['VERITY_SETUP_ADMIN_PASSWORD']}",
+                              container, "mariadb", "-u", admin_user, database, "-e", sql],
+                             capture_output=True, text=True, timeout=60)
+        check(ran.returncode == 0, f"mysql: the target is set as an interrupted load leaves it ({ran.stderr.strip()})")
+        ran = tool(*common, "--accept-loss", "--backup", str(backups / "waiting.sql"), env=user_env)
+        check(ran.returncode == 6 and "--resume" in ran.stdout,
+              f"mysql: an interrupted load is exit 6 and names --resume (exit {ran.returncode})")
+        ran = tool(*common, "--accept-loss", "--resume", "--backup", str(backups / "resumed.sql"), env=user_env)
+        check(ran.returncode == 0 and "interrupted load is finished" in ran.stdout,
+              f"mysql: --resume finishes it (exit {ran.returncode}: {ran.stderr.strip() or ran.stdout.strip()})")
+        ran = tool(*common, "--accept-loss", "--backup", str(backups / "after.sql"), env=user_env)
+        check(ran.returncode == 0 and "nothing to do" in ran.stdout,
+              f"mysql: after it, the target holds the import (exit {ran.returncode})")
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+        shutil.rmtree(backups, ignore_errors=True)
+        container = os.environ.get("VERITY_TEST_MYSQL_CONTAINER")
+        if container:
+            subprocess.run(["docker", "exec", "-e", f"MYSQL_PWD={admin_env['VERITY_SETUP_ADMIN_PASSWORD']}",
+                            container, "mariadb", "-u", admin_user, "-e",
+                            f"DROP DATABASE IF EXISTS `{database}`; DROP USER IF EXISTS '{user}'@'%';"],
+                           capture_output=True, text=True, timeout=60)
+        else:
+            print(f"note: drop the database {database} and the user {user} by hand (no container named)", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", required=True, type=Path)
@@ -342,6 +484,7 @@ def main() -> int:
         round_trip(a, "a 1.0.0 dump", old, old_dump, old_in, False, old_dump)
         resume_tokens(a, data)
         import_eoserv(a, data)
+        mysql_flow(a, data)
     finally:
         for path in made:
             path.unlink(missing_ok=True)

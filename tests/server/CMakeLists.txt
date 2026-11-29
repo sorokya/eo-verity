@@ -56,7 +56,8 @@ if(TARGET verity_vcl)
     gtest_discover_tests(server_tests DISCOVERY_TIMEOUT 60)
 
     # The import from EOSERV and etheos (docs/server/EOSERV_IMPORT.md): each mapping, the carried password, the report.
-    add_executable(import_tests db/import_eoserv_test.cpp db/import_command_test.cpp security/import_password_test.cpp
+    add_executable(import_tests db/import_eoserv_test.cpp db/import_command_test.cpp db/import_load_test.cpp
+        db/setup_test.cpp security/import_password_test.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)
     target_link_libraries(import_tests PRIVATE verity_import verity_vcl verity_schema GTest::gtest GTest::gtest_main)
     target_compile_definitions(import_tests PRIVATE

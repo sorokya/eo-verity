@@ -4,6 +4,7 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/Password.h"
+#include "tools/Setup.h"
 #include "tools/import/Command.h"
 #include "tools/import/Json.h"
 #include "tools/import/Report.h"
@@ -61,14 +62,14 @@ public:
         std::ostringstream out;
         std::ostringstream err;
         std::istringstream in(stdinText);
-        const imp::Context context{"test", kVeritySqliteSchema, &out, &err, &in};
+        const imp::Context context{"test", kVeritySqliteSchema, &out, &err, &in, {}, {}, {}};
         Outcome r;
         r.code = command(args, context);
         r.out = out.str();
         r.err = err.str();
         return r;
     }
-    Outcome setup() { return run(imp::Setup, {"--sqlite", target_.string()}); }
+    Outcome setup() { return run(verity::tools::Setup, {"--sqlite", target_.string()}); }
     Outcome import(std::vector<std::string> more = {})
     {
         std::vector<std::string> args = {
@@ -95,7 +96,8 @@ private:
 TEST(ImportCommand, SetupMakesADatabaseReadyForAnImportAndChangesNoneThatIsThere)
 {
     Operator op;
-    EXPECT_EQ(op.run(imp::Setup, {"--sqlite", op.target().string(), "--check"}).code, imp::kExitTargetNotReady);
+    EXPECT_EQ(op.run(verity::tools::Setup, {"--sqlite", op.target().string(), "--check"}).code,
+              imp::kExitTargetNotReady);
     EXPECT_FALSE(fs::exists(op.target()));
     ASSERT_EQ(op.setup().code, imp::kExitDone);
     auto c = verity::db::MakeSqliteConnection(op.target().string());
@@ -109,8 +111,8 @@ TEST(ImportCommand, SetupMakesADatabaseReadyForAnImportAndChangesNoneThatIsThere
     EXPECT_EQ(again.code, imp::kExitDone);
     EXPECT_NE(again.out.find("nothing changed"), std::string::npos);
     EXPECT_EQ(bytesOf(op.target()), before);
-    EXPECT_EQ(op.run(imp::Setup, {"--mysql"}).code, imp::kExitUsage);
-    EXPECT_EQ(op.run(imp::Setup, {}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(verity::tools::Setup, {"--mysql"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(verity::tools::Setup, {}).code, imp::kExitUsage);
 }
 
 TEST(ImportCommand, AnUnusableCommandLineIsExitTwo)

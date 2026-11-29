@@ -73,19 +73,47 @@ std::vector<ImportRun> ImportRuns(Connection& c)
     if (!HasImportRunsTable(c)) {
         return runs;
     }
-    const auto r = c.query("SELECT run_id, source, fingerprint, phase FROM endl_import_runs ORDER BY run_id");
+    const auto r =
+        c.query("SELECT run_id, source, fingerprint, phase, last_ident FROM endl_import_runs ORDER BY run_id");
     for (const auto& row : r->rows) {
-        runs.push_back(ImportRun{std::stoll(text(row[0])), text(row[1]), text(row[2]), text(row[3])});
+        const std::string last = text(row[4]);
+        runs.push_back(ImportRun{std::stoll(text(row[0])), text(row[1]), text(row[2]), text(row[3]),
+                                 last.empty() ? 0 : std::stoll(last)});
     }
     return runs;
 }
 
-void RecordImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex, long long started,
-                     long long finished)
+long long BeginImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex,
+                         const std::string& phase, long long started)
 {
-    c.exec("INSERT INTO endl_import_runs (source, fingerprint, phase, last_ident, started, finished) VALUES (" +
-           MysqlLiteral(source, FieldKind::Text) + "," + MysqlLiteral(fingerprintHex, FieldKind::Text) + ",'done',0," +
-           std::to_string(started) + "," + std::to_string(finished) + ")");
+    const auto r = c.query("SELECT MAX(run_id) FROM endl_import_runs");
+    const std::string max = r->rows.empty() ? std::string() : text(r->rows[0][0]);
+    const long long runId = (max.empty() ? 0 : std::stoll(max)) + 1;
+    c.exec("INSERT INTO endl_import_runs (run_id, source, fingerprint, phase, last_ident, started, finished) VALUES (" +
+           std::to_string(runId) + "," + MysqlLiteral(source, FieldKind::Text) + "," +
+           MysqlLiteral(fingerprintHex, FieldKind::Text) + "," + MysqlLiteral(phase, FieldKind::Text) + ",0," +
+           std::to_string(started) + ",NULL)");
+    return runId;
+}
+
+void AdvanceImportRun(Connection& c, long long runId, const std::string& phase, long long lastIdent)
+{
+    c.exec("UPDATE endl_import_runs SET phase = " + MysqlLiteral(phase, FieldKind::Text) +
+           ", last_ident = " + std::to_string(lastIdent) + " WHERE run_id = " + std::to_string(runId));
+}
+
+void FinishImportRun(Connection& c, long long runId, long long finished)
+{
+    c.exec("UPDATE endl_import_runs SET phase = 'done', last_ident = 0, finished = " + std::to_string(finished) +
+           " WHERE run_id = " + std::to_string(runId));
+}
+
+long long RecordImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex,
+                          long long started, long long finished)
+{
+    const long long runId = BeginImportRun(c, source, fingerprintHex, "done", started);
+    FinishImportRun(c, runId, finished);
+    return runId;
 }
 
 } // namespace verity::db

@@ -36,12 +36,20 @@ struct ImportRun {
     long long runId = 0;
     std::string source;
     std::string fingerprint; // hex, without "sha256:"
-    std::string phase;       // "done"
+    std::string phase;       // "done", or the table a MariaDB load is filling ("guilds" ... "passwords")
+    long long lastIdent = 0; // a load: the last key of `phase`'s table whose batch is finished
 };
 
-// The finished runs recorded in endl_import_runs (none when the table is not there).
+// The runs recorded in endl_import_runs, oldest first (none when the table is not there).
 std::vector<ImportRun> ImportRuns(Connection& c);
-void RecordImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex, long long started,
-                     long long finished);
+// A finished run (an import in one transaction): its row, phase "done". Returns its run_id.
+long long RecordImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex,
+                          long long started, long long finished);
+// A MariaDB load (EOSERV_IMPORT.md 8.4): its row at the start, in `phase` with nothing finished; then each finished
+// batch; then "done". run_id is given, not left to the database, so the same DDL serves SQLite and MySQL.
+long long BeginImportRun(Connection& c, const std::string& source, const std::string& fingerprintHex,
+                         const std::string& phase, long long started);
+void AdvanceImportRun(Connection& c, long long runId, const std::string& phase, long long lastIdent);
+void FinishImportRun(Connection& c, long long runId, long long finished);
 
 } // namespace verity::db

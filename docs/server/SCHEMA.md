@@ -114,8 +114,16 @@ CREATE TABLE IF NOT EXISTS endl_import_runs (run_id INTEGER PRIMARY KEY, source 
   accounts that have a `password_hash`, and keeps the rest in memory. The first good login stores the account's hash
   and drops its entry; the next start-up deletes its row. `verity-dbtool set-password` sets a hash by hand and deletes
   the row.
-- `endl_import_runs` records each finished import: its source kind and the fingerprint of its rows and options. A
-  second run of the same import finds its fingerprint there and changes nothing.
+- `endl_import_runs` records each import: its source kind and the fingerprint of its rows and options. A second run
+  of the same import finds its fingerprint there, with `phase` `done`, and changes nothing. `run_id` is given by the
+  import (one past the highest), so the same statement serves SQLite and MariaDB.
+- Into MariaDB, a run's row is written before its first row of data, and `phase` and `last_ident` say how far it
+  is: `phase` is the table being loaded (`guilds`, `accounts`, `characters`, `banlist`, then `passwords` for
+  `endl_import_passwords`), `last_ident` the highest key of that table whose batch is finished; `finished` is set,
+  and `phase` becomes `done`, when the last batch is in. A row in any other phase is an interrupted load, which
+  the next import finishes only with `--resume` (CONFIG.md, Moving data).
+- On MariaDB, `verity-dbtool setup --mysql` creates every table here, `endl_resume_tokens` included, so the server's
+  user needs only SELECT, INSERT, UPDATE and DELETE.
 
 An import writes only while the server is stopped. The original keeps no lock or pid file, so the import cannot see a
 running server for certain. It refuses `--replace` while any character is marked online, and every mode warns when the

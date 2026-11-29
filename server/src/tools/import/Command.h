@@ -1,12 +1,22 @@
-// The import commands of verity-dbtool (docs/server/EOSERV_IMPORT.md 8 and 9): setup, import-eoserv and
-// set-password. Each returns its exit code (8.6) and never prompts.
+// The import commands of verity-dbtool (docs/server/EOSERV_IMPORT.md 8 and 9): import-eoserv, set-password and
+// ban-account (setup is in tools/Setup.h). Each returns its exit code (8.6) and never prompts.
 #pragma once
 
+#include "db/Database.h"
+
+#include <functional>
 #include <iosfwd>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace verity::import {
+
+// Makes a connection (not yet opened) to a database; the tests give a fake one.
+using Connector = std::function<std::unique_ptr<db::Connection>(const db::Config&)>;
+// Reads an environment variable: nullopt when it is not set.
+using EnvironmentReader = std::function<std::optional<std::string>(const std::string&)>;
 
 // Everything the commands need from the outside, so the tests can give their own.
 struct Context {
@@ -15,14 +25,16 @@ struct Context {
     std::ostream* out = nullptr;
     std::ostream* err = nullptr;
     std::istream* in = nullptr; // set-password's stdin
+    std::string mysqlSchema;    // server/sql/schema.mysql.sql, for setup --mysql
+    Connector connect;          // empty: db::MakeConnection
+    EnvironmentReader env;      // empty: the process environment
+
+    std::unique_ptr<db::Connection> connection(const db::Config& config) const;
+    std::optional<std::string> environment(const std::string& name) const;
 };
 
 // verity-dbtool import-eoserv ... (args without the command name)
 int ImportEoserv(const std::vector<std::string>& args, const Context& context);
-
-// verity-dbtool setup --sqlite PATH [--check]: a new database as init makes it, with the import tables; a database
-// that is there already is checked and left as it is (exit 0 when it is ready, 4 when it is not).
-int Setup(const std::vector<std::string>& args, const Context& context);
 
 // verity-dbtool set-password (<db.sqlite> | --config FILE) <account>: the account's password_hash from a password
 // read from stdin (its first line) or from the file VERITY_SET_PASSWORD_FILE names; never from an argument. The
@@ -33,5 +45,9 @@ int SetPassword(const std::vector<std::string>& args, const Context& context);
 // ban-account and unban-account: endl_accounts.banned = 1 or 0, the original's permanent account ban (the login
 // refuses banned > 0). Refused while the target shows a running server (a character online).
 int BanAccount(const std::vector<std::string>& args, const Context& context, bool ban);
+
+// A secret from the environment: NAME itself, else the file NAME_FILE names (one trailing newline is not part of
+// it). nullopt when neither is set; throws std::runtime_error when the file cannot be read.
+std::optional<std::string> Secret(const Context& context, const std::string& name);
 
 } // namespace verity::import

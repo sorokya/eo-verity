@@ -211,6 +211,23 @@ from.
   - `verity-dbtool setup --sqlite <db.sqlite>` makes a new database for an import from EOSERV or etheos: the
     original's tables, the `password_hash` column and the import tables (SCHEMA.md). With `--check` it only
     reports what is there.
+  - `verity-dbtool setup --mysql --user <name> [--host 127.0.0.1] [--port 3306] [--database endless_db]
+    [--user-host %] [--admin-user root] [--new-password-file <file>] [--check] [--write-config <verity.ini>]` makes
+    a MariaDB database for the server and for an import, as the admin user, whose password it reads from
+    `VERITY_SETUP_ADMIN_PASSWORD` or the file `VERITY_SETUP_ADMIN_PASSWORD_FILE` names (never an argument).
+    - It first calls `DECODE()`, which the login query needs: a server without it (MySQL 8 and later) is refused
+      with exit code 4, whatever its version string says.
+    - It creates the database in latin1 (`latin1_swedish_ci`, the original's), every table the server and the import
+      use (the original's seven, `password_hash`, `endl_resume_tokens` and the two import tables), and a user that
+      may only SELECT, INSERT, UPDATE and DELETE in it. The server then needs no other right: it creates nothing
+      that is there.
+    - The user's password comes from `VERITY_DB_PASSWORD` or `VERITY_DB_PASSWORD_FILE`, as the server's does. With
+      neither, setup generates one and writes it to `--new-password-file`, a new file only its owner can read.
+    - A user that is there keeps its password, and gets the four rights; setup warns when it holds more. Running
+      setup again changes nothing. `--check` reports what is missing and changes nothing (exit 4 when anything is).
+    - `--write-config` adds the `[database]` keys (never the password) and `[security] password_hash = argon2id` to
+      the settings file, only those that are missing; a key with another value is left as it is, with a warning.
+    - Names that go into SQL (`--database`, `--user`, `--admin-user`) must be 1 to 32 of A-Z, a-z, 0-9 and `_`.
   - `verity-dbtool import-eoserv --from sqlite:<database.sdb> --to <db.sqlite> [--source-dir <folder>]
     [--world-map <world-map.json>]` (or `--from dump:<file.sql>`) fills that database from an EOSERV or etheos one.
     `--source-dir` is the source server's folder, read for `PasswordSalt` and `SeoseCompat` (or give the salt with
@@ -222,6 +239,19 @@ from.
     (`--backup`, else `backups/import-<time>.sqlite`) and writes in one transaction. **Stop the server first:** the
     original keeps no lock, so the import warns when the server's `logs/` changed in the last ten minutes, and
     `--replace` refuses while a character is online.
+  - Into MariaDB, `import-eoserv --config config/verity.ini` (with `[database] backend = mysql`, the database made by
+    `setup --mysql`, the user's password from `VERITY_DB_PASSWORD` or `VERITY_DB_PASSWORD_FILE`) refuses a server
+    without `DECODE()` (exit 4), as setup does. The original's tables are MyISAM, without transactions, so the
+    import goes in two steps (EOSERV_IMPORT.md 8.4):
+    - the backup, `--backup` or else `backups/import-<time>.sql`: every `endl_` table as INSERT statements, which
+      `verity-dbtool import` reads;
+    - the converted rows into a SQLite staging file beside the backup (`import-<fingerprint>.staging.sqlite`), then
+      into the target in batches of 500 by key, each finished batch recorded in `endl_import_runs`. The staging file
+      is deleted when the load is done.
+    - A load that stopped (a crash, a lost connection) leaves its run in `endl_import_runs`. The next run stops with
+      exit code 6 until it is given `--resume`, which finishes the same import from its last finished batch, or
+      `--replace`, which backs up and starts again. `--resume` of another source or other options is exit 4. Give
+      the same `--backup` folder, so the staging file is found; without it, the rows are converted again.
   - `verity-dbtool set-password <db.sqlite> <account>` (MySQL: `--config config/verity.ini <account>`) sets an
     account's password under argon2id. It reads the password from stdin's first line, or from the file named by
     `VERITY_SET_PASSWORD_FILE`, never from an argument, which other users of the host could read.

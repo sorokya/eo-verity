@@ -5,7 +5,9 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/Password.h"
+#include "tools/Setup.h"
 #include "tools/import/Eoserv.h"
+#include "tools/import/Load.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
 
@@ -16,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <istream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -32,8 +35,10 @@ const char* const kUsage =
     "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
     "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos]\n"
     "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
-    "                                   [--report-file FILE] [--backup FILE] [--replace]\n"
-    "                                   [--accept-loss | --accept-loss-file FILE]\n";
+    "                                   [--report-file FILE] [--backup FILE] [--replace] [--resume]\n"
+    "                                   [--accept-loss | --accept-loss-file FILE]\n"
+    "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
+    "       that stopped\n";
 
 std::string readFile(const std::string& path)
 {
@@ -122,7 +127,82 @@ std::string recentLog(const fs::path& serverFolder)
     return "";
 }
 
+// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file beside the backup, then into the
+// target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
+// fingerprint), so --resume takes it as it is; it is deleted once the load is done.
+int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
+              bool targetHasRows, long long started, const std::string& backup, Report& report, bool json,
+              const std::string& reportFile, const Context& context)
+{
+    const std::string hex = report.fingerprint.substr(7);
+    const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
+    std::error_code ignored;
+    try {
+        if (!pending || !fs::exists(staging)) {
+            fs::remove(staging, ignored);
+            StageConverted(staging.string(), context.sqliteSchema, rows);
+        }
+        db::ImportRun run;
+        if (pending) {
+            run = *pending;
+        } else {
+            if (targetHasRows) {
+                for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
+                                          "endl_import_passwords", "endl_import_runs"}) {
+                    target.exec(std::string("DELETE FROM ") + table);
+                }
+            }
+            run.phase = LoadTables().front().phase;
+            run.runId = db::BeginImportRun(target, report.sourceKind, hex, run.phase, started);
+        }
+        LoadStaged(target, staging.string(), run, LoadOptions{}, static_cast<long long>(std::time(nullptr)));
+    } catch (const std::exception& e) {
+        for (auto& [table, count] : report.counts) {
+            count.written = 0;
+        }
+        report.note = std::string("the load stopped: ") + e.what() +
+                      ". Run the same command again with --resume to finish it; the backup is " + backup;
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    fs::remove(staging, ignored);
+    report.note = pending ? "imported (the interrupted load is finished)" : "imported";
+    return finish(report, kExitDone, json, reportFile, context);
+}
+
 } // namespace
+
+std::unique_ptr<db::Connection> Context::connection(const db::Config& config) const
+{
+    return connect ? connect(config) : db::MakeConnection(config);
+}
+
+std::optional<std::string> Context::environment(const std::string& name) const
+{
+    return env ? env(name) : app::ProcessEnvironment(name);
+}
+
+std::optional<std::string> Secret(const Context& context, const std::string& name)
+{
+    if (auto value = context.environment(name)) {
+        return value;
+    }
+    const auto file = context.environment(name + "_FILE");
+    if (!file || file->empty()) {
+        return std::nullopt;
+    }
+    std::ifstream in(*file, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error(name + "_FILE: cannot read " + *file);
+    }
+    std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (!value.empty() && value.back() == '\n') {
+        value.pop_back();
+    }
+    if (!value.empty() && value.back() == '\r') {
+        value.pop_back();
+    }
+    return value;
+}
 
 int ImportEoserv(const std::vector<std::string>& args, const Context& context)
 {
@@ -140,6 +220,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     bool json = false;
     bool replace = false;
     bool acceptLoss = false;
+    bool resume = false;
     std::string acceptFile;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
@@ -184,6 +265,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 report.mode = report.mode == "check" ? "both" : "dry-run";
             } else if (a == "--replace") {
                 replace = true;
+            } else if (a == "--resume") {
+                resume = true;
             } else if (a == "--accept-loss") {
                 acceptLoss = true;
             } else if (a == "--accept-loss-file") {
@@ -288,7 +371,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     report.targetPasswordHash = "unknown";
     if (!config.empty()) {
         try {
-            const auto settings = app::LoadSettings(config);
+            const auto settings =
+                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
             security::ValidatePolicy(settings.passwords);
             database = settings.database;
             options.policy = settings.passwords;
@@ -301,36 +385,69 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         database.sqlitePath = to;
     }
     options.policy.scheme = security::Scheme::Argon2id;
+    const bool mysql = database.backend == "mysql";
     report.targetBackend = database.backend;
-    report.targetPath = database.backend == "sqlite" ? database.sqlitePath : database.database;
-    if (database.backend != "sqlite") {
-        report.note = "a MariaDB target comes in a later step (D2): import into SQLite, then move it with "
-                      "verity-dbtool export";
-        return finish(report, kExitTargetNotReady, json, reportFile, context);
-    }
+    report.targetPath = mysql ? database.database : database.sqlitePath;
     if (report.targetPasswordHash == "legacy") {
         report.note = "[security] password_hash is legacy: imported passwords need argon2id (CONFIG.md, Security)";
         return finish(report, kExitTargetNotReady, json, reportFile, context);
     }
-    if (!fs::is_regular_file(database.sqlitePath)) {
+    if (!mysql && !fs::is_regular_file(database.sqlitePath)) {
         report.note =
             database.sqlitePath + " does not exist: make it with verity-dbtool setup --sqlite " + database.sqlitePath;
         return finish(report, kExitTargetNotReady, json, reportFile, context);
     }
+    if (resume && !mysql) {
+        return usage("--resume continues a MariaDB load; a SQLite import is one transaction, with nothing to resume");
+    }
     std::unique_ptr<db::Connection> target;
     bool targetHasRows = false;
+    std::optional<db::ImportRun> pending; // a MariaDB load that did not finish
     try {
-        target = db::MakeSqliteConnection(database.sqlitePath);
+        target = mysql ? context.connection(database) : db::MakeSqliteConnection(database.sqlitePath);
         target->open();
-        if (!db::HasPasswordHashColumn(*target)) {
-            report.note = "the target has no endl_accounts.password_hash: run verity-dbtool upgrade-schema first";
+        if (mysql && !tools::HasDecode(*target)) {
+            report.note = tools::kNoDecodeMessage;
             return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (!db::HasPasswordHashColumn(*target)) {
+            report.note = mysql
+                              ? "the target has no endl_accounts.password_hash: make the database with "
+                                "verity-dbtool setup --mysql (or run verity-dbtool upgrade-schema)"
+                              : "the target has no endl_accounts.password_hash: run verity-dbtool upgrade-schema first";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (mysql && !(db::HasImportPasswordsTable(*target) && db::HasImportRunsTable(*target))) {
+            report.note = "the target has no import tables: make the database with verity-dbtool setup --mysql, which "
+                          "creates every table, so the server's user needs no CREATE right";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        const std::string hex = report.fingerprint.substr(7);
+        for (const auto& run : db::ImportRuns(*target)) {
+            if (run.phase != "done") {
+                pending = run;
+            }
+        }
+        if (pending && !replace) {
+            if (!resume) {
+                report.note = "an interrupted load is waiting (run " + std::to_string(pending->runId) + ", at " +
+                              pending->phase + "): rerun with --resume to finish it, or --replace to start again";
+                return finish(report, kExitResume, json, reportFile, context);
+            }
+            if (pending->fingerprint != hex) {
+                report.note = "the interrupted load (run " + std::to_string(pending->runId) +
+                              ") came from another source or other options: --resume continues only the same "
+                              "import; give --replace to start again";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+        }
+        if (pending && replace) {
+            pending.reset(); // started again from the start, after the backup
         }
         for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist"}) {
             targetHasRows = targetHasRows || rowsIn(*target, table) > 0;
         }
-        if (targetHasRows) {
-            const std::string hex = report.fingerprint.substr(7);
+        if (targetHasRows && !(resume && pending)) {
             for (const auto& run : db::ImportRuns(*target)) {
                 if (run.fingerprint == hex && run.phase == "done") {
                     report.note = "the target holds this same import already: nothing to do";
@@ -341,6 +458,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 report.note = "the target has rows: give --replace to back it up and empty it first";
                 return finish(report, kExitTargetNotReady, json, reportFile, context);
             }
+        }
+        if (targetHasRows) {
             // The original marks a character online while it plays: a server is running on this database.
             const auto online = target->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
             if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
@@ -352,7 +471,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         report.note = std::string("the target: ") + e.what();
         return finish(report, kExitRuntime, json, reportFile, context);
     }
-    {
+    if (!mysql) {
         fs::path folder = fs::absolute(database.sqlitePath).parent_path();
         if (folder.filename() == "data") {
             folder = folder.parent_path();
@@ -420,16 +539,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             fs::temp_directory_path() /
             ("verity-import-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
         try {
-            db::CreateSqliteDatabase(temp.string(), context.sqliteSchema);
-            {
-                auto t = db::MakeSqliteConnection(temp.string());
-                t->open();
-                db::AddPasswordHashColumn(*t);
-                db::CreateImportTables(*t);
-                t->exec("BEGIN");
-                WriteConverted(*t, rows);
-                t->exec("COMMIT");
-            }
+            StageConverted(temp.string(), context.sqliteSchema, rows);
             fs::remove(temp);
         } catch (const std::exception& e) {
             std::error_code ignored;
@@ -456,9 +566,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                                 " of them are not in " + acceptFile;
         return finish(report, kExitLoss, json, reportFile, context);
     }
-    // -- the import: a backup first, then one transaction
+    // -- the import: a backup first
     if (backup.empty()) {
-        backup = (fs::path("backups") / ("import-" + utcStamp() + ".sqlite")).string();
+        backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
     }
     if (fs::exists(backup)) {
         return usage("the backup file " + backup + " exists already: give a new one with --backup");
@@ -466,13 +576,21 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     try {
         const fs::path parent = fs::absolute(backup).parent_path();
         fs::create_directories(parent);
-        target->exec("VACUUM INTO " + sqlPath(backup));
+        if (mysql) {
+            BackupMysql(*target, backup);
+        } else {
+            target->exec("VACUUM INTO " + sqlPath(backup));
+        }
         report.targetBackup = backup;
     } catch (const std::exception& e) {
         report.note = std::string("the backup: ") + e.what() + ": nothing written";
         return finish(report, kExitRuntime, json, reportFile, context);
     }
     const auto started = static_cast<long long>(std::time(nullptr));
+    if (mysql) {
+        return loadMysql(*target, rows, pending, targetHasRows, started, backup, report, json, reportFile, context);
+    }
+    // SQLite: one transaction, all or nothing
     try {
         db::CreateImportTables(*target);
         target->exec("BEGIN");
@@ -499,57 +617,6 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     report.note = "imported";
     return finish(report, kExitDone, json, reportFile, context);
-}
-
-int Setup(const std::vector<std::string>& args, const Context& context)
-{
-    std::string path;
-    bool checkOnly = false;
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        if (args[i] == "--sqlite" && i + 1 < args.size()) {
-            path = args[++i];
-        } else if (args[i] == "--check") {
-            checkOnly = true;
-        } else if (args[i] == "--mysql") {
-            *context.err << "verity-dbtool setup: --mysql comes in a later step (D2)\n";
-            return kExitUsage;
-        } else {
-            *context.err << "verity-dbtool setup: unknown argument " << args[i]
-                         << "\nusage: verity-dbtool setup --sqlite PATH [--check]\n";
-            return kExitUsage;
-        }
-    }
-    if (path.empty()) {
-        *context.err << "usage: verity-dbtool setup --sqlite PATH [--check]\n";
-        return kExitUsage;
-    }
-    try {
-        if (!fs::exists(path)) {
-            if (checkOnly) {
-                *context.out << path << ": not there (setup would make it)\n";
-                return kExitTargetNotReady;
-            }
-            const fs::path folder = fs::absolute(path).parent_path();
-            fs::create_directories(folder);
-            db::CreateSqliteDatabase(path, context.sqliteSchema);
-            auto c = db::MakeSqliteConnection(path);
-            c->open();
-            db::AddPasswordHashColumn(*c);
-            db::CreateImportTables(*c);
-            *context.out << "created " << path << "\n";
-            return kExitDone;
-        }
-        auto c = db::MakeSqliteConnection(path);
-        c->open();
-        const bool hash = db::HasPasswordHashColumn(*c);
-        const bool imports = db::HasImportPasswordsTable(*c) && db::HasImportRunsTable(*c);
-        *context.out << path << ": there already; password_hash " << (hash ? "yes" : "missing") << ", import tables "
-                     << (imports ? "yes" : "missing (import-eoserv makes them)") << "; nothing changed\n";
-        return hash ? kExitDone : kExitTargetNotReady;
-    } catch (const std::exception& e) {
-        *context.err << "verity-dbtool setup: " << e.what() << "\n";
-        return kExitRuntime;
-    }
 }
 
 int SetPassword(const std::vector<std::string>& args, const Context& context)
