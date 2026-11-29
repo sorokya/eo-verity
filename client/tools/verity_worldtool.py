@@ -3,7 +3,7 @@
 quests) into a new 0.0.28 GameServer folder, and checks a server folder as the original reads it.
 
   python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
-                                     --to NEW_DIR [--quests translate|skip] [--write-config]
+                                     --to NEW_DIR [--quests translate|skip] [--write-config [--write-port]]
                                      [--check | --dry-run]
                                      [--report json] [--report-file FILE] [--work-dir DIR]
                                      [--accept-loss | --accept-loss-file FILE]
@@ -84,7 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
                           "rest go to quests-source/; skip: quests/ stays as --base has it, and every source quest "
                           "goes to quests-source/")
     imp.add_argument("--write-config", action="store_true",
-                     help="write the proposed keys into the new folder's config/server.ini")
+                     help="write the proposed keys into the new folder's config/server.ini, all but port")
+    imp.add_argument("--write-port", action="store_true",
+                     help="with --write-config, write the source's port too (the TCP port, should TCP be turned on)")
     mode = imp.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
@@ -134,6 +136,9 @@ def run_import(args) -> int:
         print(f"verity-worldtool: --base {args.base} is not a 0.0.28 GameServer folder (config/server.ini, pub/)",
               file=sys.stderr)
         return EXIT_ARGUMENTS
+    if args.write_port and not args.write_config:
+        print("verity-worldtool: --write-port goes with --write-config", file=sys.stderr)
+        return EXIT_ARGUMENTS
     if args.accept_loss and args.accept_loss_file:
         print("verity-worldtool: give --accept-loss or --accept-loss-file, not both", file=sys.stderr)
         return EXIT_ARGUMENTS
@@ -159,6 +164,7 @@ def run_import(args) -> int:
         return EXIT_TARGET
     kind = ReoservImport if args.source == "reoserv" else WorldImport
     world = kind(args.source, args.source_dir, args.base, report, args.quests, args.write_config)
+    world.write_port = args.write_port
     try:
         world.convert()
     except SourceError as error:
@@ -207,6 +213,7 @@ def run_import(args) -> int:
                 if existed:
                     os.makedirs(to, exist_ok=True)
     envelope = report.envelope(accept, code)
+    args.summarized = True  # the summary's last line is exit N
     if args.report_file:
         write_private(args.report_file, dumps(envelope))
     if args.report == "json":
@@ -310,14 +317,22 @@ def run_verify(args) -> int:
 
 
 def main(argv=None) -> int:
+    """Every command's last line is `exit N`: verify's on standard output, below its problems; import's in its
+    summary, or after the message of a run that stopped before converting."""
     try:
         args = build_parser().parse_args(argv)
     except ArgumentError as error:
         print(f"verity-worldtool: {error}", file=sys.stderr)
+        print(f"exit {EXIT_ARGUMENTS}", file=sys.stderr)
         return EXIT_ARGUMENTS
     if args.command == "import":
-        return run_import(args)
-    return run_verify(args)
+        code = run_import(args)
+        if not getattr(args, "summarized", False):
+            print(f"exit {code}", file=sys.stderr)
+        return code
+    code = run_verify(args)
+    print(f"exit {code}")
+    return code
 
 
 if __name__ == "__main__":

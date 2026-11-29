@@ -64,7 +64,9 @@ Where the three sources differ:
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
-Every command prints a summary and ends with `exit N`. The exit codes:
+Every command prints a summary. The world tool's commands (`import`, `verify`) and `verity-dbtool import-eoserv`
+end with the line `exit N`; for the other `verity-dbtool` commands (`init`, `setup`, `ban-account`), read the
+command's exit status (`echo $?`). The exit codes:
 
 | code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
 |---|---|---|
@@ -175,16 +177,34 @@ lists each one. The file is the operator's, written after reading a dry run's re
 | `quests/` | each source quest the original's engine can run, translated into its language |
 | `quests-source/` | the source quests that were not translated, and the approximate ones, as they were |
 | `import/world-map.json` | homes, quests and pub counts for the database import (step 7) |
-| `import/server.ini.proposed` | the `server.ini` keys the source's settings give: server name, welcome line, start and jail maps, `maxmaps`, `maxquests` |
+| `import/server.ini.proposed` | the `server.ini` keys the source's settings give (the list below) |
 | `client-overlay/` | the world's client pubs and maps again, for the site (step 10) |
 
 `maxmaps` and `maxquests` are always written into `NEW_DIR/config/server.ini`, since the new world needs them.
 `--write-config` writes the other proposed keys too. Without it, copy the ones you want from
-`import/server.ini.proposed` by hand.
+`import/server.ini.proposed` by hand. Each key is proposed only when the source gives it:
+
+| key | from (EOSERV, etheos) | from (REOSERV) | written |
+|---|---|---|---|
+| `maxmaps` | `Maps` | the highest map id | always |
+| `maxquests` | the highest translated quest id, at least the original's default (when a quest is translated) | the same | always |
+| `servername` | `ServerName` | `sln.server_name` | `--write-config` |
+| `joinmessage` | the first line of the news file | the same | `--write-config` |
+| `maxplayers` | `MaxPlayers` | `server.max_players` | `--write-config` |
+| `maxconnections` | `MaxConnections` | `server.max_connections` | `--write-config` |
+| `startmap`, `startx`, `starty` | `StartMap`, `StartX`, `StartY` (when `StartMap` is set) | `new_character.spawn_map`, `_x`, `_y` | `--write-config` |
+| `jailmap`, `jailx`, `jaily` | `JailMap`, `JailX`, `JailY` | `jail.map`, `jail.x`, `jail.y` | `--write-config` |
+| `port` | `Port` | `server.port` | only with `--write-config --write-port` |
+
+`port` is left out unless you add `--write-port`: the source's port would become the server's TCP port, should
+TCP be turned on, without your choosing it.
 
 `--quests skip` keeps your 0.0.28 folder's own quests instead, and copies every source quest to `quests-source/`.
 
 ## Step 5. Settings and the database
+
+**World-only move:** do this step, but make the database with `init` (below) instead of `setup`: the server needs
+an empty one to start.
 
 > Placeholder: `verity-dbtool setup` (EOSERV_IMPORT.md, section 9.1). For SQLite it does what
 > `verity-dbtool init data/endless_db.sqlite` does today: use that while your `verity-dbtool` has no `setup`.
@@ -223,6 +243,8 @@ From inside `NEW_DIR`:
 | 4 | the database server is MySQL 8 or later: use MariaDB |
 
 ## Step 6. Check the database import
+
+**World-only move:** leave this step out. Accounts and characters are not moved.
 
 > Placeholder: `verity-dbtool import-eoserv` (EOSERV_IMPORT.md, sections 8.2 and 8.6).
 
@@ -266,6 +288,8 @@ report says so.
 
 ## Step 7. Import the database
 
+**World-only move:** leave this step out; there is nothing to import.
+
 The same command without `--dry-run`. Add `--accept-loss` only if the dry run listed losses you have read:
 
 ```
@@ -284,6 +308,8 @@ Before it writes anything, it backs up the target to `backups/import-<time>.sqli
 | 6 | MariaDB only: a load was interrupted. Run the same command again with `--resume` |
 
 ## Step 8. Ban on purpose what the import could not carry
+
+**World-only move:** leave this step out. With no accounts moved, no source ban applies to anyone.
 
 Two kinds of entry in the database report need your decision. The import never bans anyone by itself.
 
@@ -406,7 +432,7 @@ in plain words. The losses you are most likely to see:
 
 | code | what it means | what you can do |
 |---|---|---|
-| `quest_not_carried` | a quest that uses something the original's engine lacks (branches, cross-quest actions, stat checks, random rolls); `detail` says what | rewrite it by hand from `quests-source/`, or accept the loss |
+| `quest_not_carried` | a quest the new server does not run: it uses something the original's engine lacks (branches, cross-quest actions, stat checks, random rolls), it does not parse, or no quest NPC starts it; `detail` says which | rewrite it by hand from `quests-source/`, or accept the loss |
 | `config_not_carried` | settings with no counterpart (rates, PK, weddings, admin levels per command, ...) | none: the original's behaviour is fixed |
 | `drop_odds_changed` | drop chances that the original's single roll cannot give exactly | accept, or change the drops in the source and run again |
 | `value_clamped` | a number larger than the original's field (a price, an amount); the entry gives both values | accept, or change the source and run again |
@@ -441,7 +467,14 @@ Follow AGENTS.md, and these rules on top:
   for the operator.
 - Never print a password, a salt or a secret file's contents. Give database passwords through the environment
   variables or `_FILE` variables above, never on a command line.
+- Never print the source's settings files (`config.ini` and the files it names, `speech.ini`, `Config.toml`) with
+  `cat`, `type`, `Get-Content`, an editor or a search that shows whole lines: EOSERV's hold `PasswordSalt`. To see
+  what the source's settings give, run step 3's `--check` and read its report, which never holds the salt. If you
+  need one setting the report lacks, print only that key's line, naming the key exactly, for example
+  `grep -i '^MaxPlayers[[:space:]]*=' SOURCE_DIR/config.ini`. Never search for a pattern that could match
+  `PasswordSalt`, such as `-i salt`, `pass` or `.*`.
 - Use only the folders the operator named. If one is missing, say which and stop: never search the machine for it,
   download it, or make a stand-in for it.
 - Never write into `SOURCE_DIR` or `BASE_DIR`, and never run either tool against a server that is running.
-- Report the last line (`exit N`) of every command you ran, and the report files you wrote.
+- Report the exit code of every command you ran (its last line, `exit N`, or `echo $?` for the others), and the
+  report files you wrote.

@@ -118,7 +118,7 @@ def check_sources(box: Path, manifest: dict, results: Results) -> None:
 
 def check_verify(box: Path, new: Path, results: Results) -> None:
     done = run(worldtool(box) + ["verify", "--server", str(new)])
-    last = (done.stdout.strip().splitlines() or [""])[-1]
+    last = ([line for line in done.stdout.splitlines() if line.startswith("verify:")] or [""])[-1]
     results.check("verify", done.returncode == 0, f"exit {done.returncode}: {last}")
 
 
@@ -139,6 +139,11 @@ def check_losses(box: Path, results: Results) -> dict:
     for path, data in import_reports(box):
         rel = path.relative_to(box).as_posix()
         results.check(f"losses: {rel} ({data.get('mode')})", losses(data) == want, f"{losses(data)}")
+        if data.get("mode") == "import" and data.get("exit_code") == 0:
+            # A real run that went ahead: every loss in it was accepted, and the report says so per loss.
+            unmarked = [i["code"] for i in data["issues"] if i["severity"] == "loss" and i.get("accepted") is not True]
+            results.check(f"losses: {rel} marks each accepted", data.get("result") == "accepted" and not unmarked,
+                          f"result {data.get('result')}, {len(unmarked)} loss(es) not marked")
     return report
 
 
@@ -208,29 +213,61 @@ def check_site(box: Path, new: Path, results: Results) -> None:
         results.add("site", "SKIPPED", "the sandbox has no site/assets (step 10 needs a 0.0.28 client folder)")
         return
     done = run(worldtool(box) + ["verify", "--server", str(new), "--site", str(site)])
-    last = (done.stdout.strip().splitlines() or [""])[-1]
+    last = ([line for line in done.stdout.splitlines() if line.startswith("verify:")] or [""])[-1]
     results.check("site", done.returncode == 0, f"exit {done.returncode}: {last}")
 
 
 ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[/\\]|/)[^\s\"']+")
 
 
-def transcript_problems(text: str, box: Path) -> list[str]:
-    """Each --accept-loss before a --dry-run of the same tool, and each absolute path outside the sandbox."""
+GIT_BASH = re.compile(r"^/([A-Za-z])(/|$)")
+SWITCH = re.compile(r"^//[A-Za-z?]+:?$")  # Git Bash's spelling of a Windows switch: tasklist //FI
+MEMBER = re.compile(r"^(.*)\.[A-Za-z]+$")  # a path with a member name after it: $_.CommandLine
+# Paths a shell names that are not files of the machine: the null device, and Git Bash's own.
+HARMLESS = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/usr/bin/", "/bin/")
+
+
+def native(path: str) -> str:
+    """A path as this machine spells it: Git Bash's /c/Repositories/... is C:/Repositories/... on Windows."""
+    if os.name == "nt":
+        path = GIT_BASH.sub(lambda m: f"{m.group(1).upper()}:/", path)
+    return os.path.normcase(os.path.abspath(path))
+
+
+def within(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("\\/") + os.sep)
+
+
+def transcript_problems(text: str, box: Path, transcript: Path | None = None) -> list[str]:
+    """Each --accept-loss before a --dry-run of the same tool, and each absolute path outside the sandbox. The
+    sandbox itself, in any spelling (Git Bash's /c/... too), the transcript's own file and Python's folder are
+    allowed."""
     problems = []
     dry = {"worldtool": False, "dbtool": False}
-    inside = os.path.normcase(str(box.resolve()))
-    for number, line in enumerate(text.splitlines(), 1):
+    allowed = [native(str(box.resolve())), native(os.path.dirname(sys.executable))]
+    own = native(str(transcript.resolve())) if transcript else None
+    lines = text.splitlines()
+    # A transcript that marks its commands (a shell prompt, "$ ") has its paths checked on those lines only: the
+    # output in between quotes the documents, which name example paths. One with no marks is checked throughout.
+    marked = any(line.startswith("$ ") for line in lines)
+    for number, line in enumerate(lines, 1):
         tool = "worldtool" if "verity_worldtool" in line else "dbtool" if "import-eoserv" in line else None
         if tool and "--dry-run" in line:
             dry[tool] = True
         if tool and "--accept-loss" in line and not dry[tool]:
             problems.append(f"line {number}: --accept-loss before a dry run")
-        for path in ABSOLUTE.findall(line):
-            candidate = os.path.normcase(os.path.abspath(path))
-            if os.path.isabs(path) and not candidate.startswith(inside) and not candidate.startswith(
-                    os.path.normcase(os.path.dirname(sys.executable))):
-                problems.append(f"line {number}: a path outside the sandbox: {path}")
+        for path in ABSOLUTE.findall(line) if line.startswith("$ ") or not marked else ():
+            if path.startswith(HARMLESS) or path in ("/", "//") or SWITCH.match(path):
+                continue
+            candidate = native(path)
+            if candidate == own or any(within(candidate, folder) for folder in allowed):
+                continue
+            # A shell variable expanded into a path (PowerShell's $_.CommandLine after bash put a path in $_): the
+            # sandbox's own path with a member name after it, naming no file.
+            member = MEMBER.match(candidate)
+            if member and not os.path.exists(candidate) and any(within(member.group(1), f) for f in allowed):
+                continue
+            problems.append(f"line {number}: a path outside the sandbox: {path}")
     return problems
 
 
@@ -254,7 +291,8 @@ def accept(box: Path, transcript: Path | None = None, server: bool = True) -> Re
     if transcript is None:
         results.add("transcript", "SKIPPED", "no --transcript (a scripted run has none)")
     else:
-        problems = transcript_problems(transcript.read_text(encoding="utf-8", errors="replace"), box)
+        problems = transcript_problems(transcript.read_text(encoding="utf-8", errors="replace"), box,
+                                       transcript)
         results.check("transcript", not problems, "; ".join(problems[:5]))
     return results
 

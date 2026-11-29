@@ -28,7 +28,7 @@ for _code in ("blob_overflow", "text_truncated", "text_unmappable", "field_dropp
 for _code in ("over_slot_limit", "name_too_long_for_client", "home_unknown", "item_unknown", "password_reset_required",
               "part_too_large_to_send"):
     SEVERITY[_code] = "warning"
-for _code in ("ban_expired_skipped", "quest_approximate", "defaulted", "vendor_id_assigned"):
+for _code in ("ban_expired_skipped", "quest_approximate", "defaulted", "vendor_id_assigned", "drop_odds_kept"):
     SEVERITY[_code] = "info"
 
 ORDER = ("error", "loss", "warning", "info")
@@ -85,12 +85,30 @@ class Report:
         return EXIT_OK
 
     def result(self, accept) -> str:
+        """ok: no loss; accepted: losses, every one accepted; loss: a loss not accepted; error."""
         totals = self.summary()
         if totals["error"]:
             return "error"
         if totals["loss"]:
-            return "loss"
+            return "loss" if self.uncovered(accept) else "accepted"
         return "ok"
+
+    def marked(self, accept) -> list:
+        """The issues as the report shows them: each accepted loss carries "accepted": true, and with a file the
+        index of the first entry of its accept list that covers it ("accepted_entry", from 0)."""
+        out = []
+        for issue in self.issues:
+            issue = dict(issue)
+            if issue["severity"] == "loss":
+                if accept is True:
+                    issue["accepted"] = True
+                elif isinstance(accept, Acceptance):
+                    entry = accept.entry(issue)
+                    if entry is not None:
+                        issue["accepted"] = True
+                        issue["accepted_entry"] = entry
+            out.append(issue)
+        return out
 
     def envelope(self, accept, exit_code: int = None) -> dict:
         out = {
@@ -101,13 +119,13 @@ class Report:
             "target": self.target,
             "counts": self.counts,
             "quests": self.quests,
-            "issues": self.issues,
+            "issues": self.marked(accept),
             "summary": self.summary(),
             "result": self.result(accept),
             "exit_code": self.exit_code(accept) if exit_code is None else exit_code,
         }
         if isinstance(accept, Acceptance):
-            out["accepted_by"] = accept.path  # every covered loss stays in issues, unchanged
+            out["accepted_by"] = accept.path  # each loss it covers is marked in issues
             left = self.uncovered(accept)
             if left:  # what the file leaves out, so a reader of the JSON sees what is still to accept
                 out["uncovered"] = [{k: i[k] for k in ("code", "file", "table", "key", "field") if k in i}
@@ -189,8 +207,15 @@ class Acceptance:
                 raise AcceptanceError(f"{path}: {entry!r}: a field's value must be text or a number")
         self.entries = data["accept"]
 
+    def entry(self, issue: dict):
+        """The index of the first entry that covers `issue`, or None."""
+        for index, entry in enumerate(self.entries):
+            if all(k in issue and str(issue[k]) == str(v) for k, v in entry.items()):
+                return index
+        return None
+
     def covers(self, issue: dict) -> bool:
-        return any(all(k in issue and str(issue[k]) == str(v) for k, v in entry.items()) for entry in self.entries)
+        return self.entry(issue) is not None
 
 
 def write_private(path: str, text: str) -> None:

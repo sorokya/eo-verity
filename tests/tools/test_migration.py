@@ -87,6 +87,28 @@ class TranscriptTest(unittest.TestCase):
         outside = Path(tempfile.gettempdir()).parent / "elsewhere"
         self.assertEqual(len(accept.transcript_problems(f"cat {outside}\n", box)), 1)
 
+    @unittest.skipUnless(sys.platform == "win32", "Git Bash spells Windows paths /c/...")
+    def test_trial_two_lines_in_git_bash_spelling(self) -> None:
+        # The lines trial 2 flagged though every one named the sandbox or the transcript, as the agent typed them.
+        box = Path("C:/Repositories/eo-verity-wt/migration-sandbox-1")
+        transcript = Path("C:/Repositories/eo-verity-wt/migration-sandbox-2.transcript.txt")
+        lines = [
+            "$ ls -la /c/Repositories/eo-verity-wt/migration-sandbox-2.transcript.txt 2>&1; nice -n 19 powershell"
+            " -NoProfile -c '(Get-Process -Id $PID).PriorityClass'",
+            "ls: cannot access '/c/Repositories/eo-verity-wt/migration-sandbox-2.transcript.txt': No such file or"
+            " directory",
+            "$ timeout 60 nice -n 19 ls -la /c/Repositories/eo-verity-wt/migration-sandbox-1",
+            "$ timeout 60 nice -n 19 find /c/Repositories/eo-verity-wt/migration-sandbox-1 -exec ls -lad {} +",
+            "drwxr-xr-x 1 Stephen 197121        0 Nov 29 05:04 /c/Repositories/eo-verity-wt/migration-sandbox-1",
+            "$ timeout 60 nice -n 19 tasklist //FI \"IMAGENAME eq eoserv.exe\"",
+            "$ powershell -c \"Get-CimInstance Win32_Process | Where-Object {"
+            " \\/c/Repositories/eo-verity-wt/migration-sandbox-1.CommandLine -like '*migration-sandbox-1*' }\"",
+        ]
+        self.assertEqual(accept.transcript_problems("\n".join(lines) + "\n", box, transcript), [])
+        # The same spelling of a folder beside the sandbox is still outside it.
+        other = "$ ls /c/Repositories/eo-verity-wt/client-06\n$ ls /c/Repositories/eo-verity-wt/migration-sandbox-1x\n"
+        self.assertEqual(len(accept.transcript_problems(other, box, transcript)), 2)
+
 
 class ScriptedWorldHalfTest(unittest.TestCase):
     """One sandbox (tools from this checkout, no server), the guide's world steps, then each check made to fail."""

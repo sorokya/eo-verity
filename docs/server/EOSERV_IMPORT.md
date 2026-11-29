@@ -481,7 +481,7 @@ verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --sourc
 
 ```
 python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
-                                   --to NEW_DIR [--quests translate|skip] [--write-config]
+                                   --to NEW_DIR [--quests translate|skip] [--write-config [--write-port]]
                                    [--check | --dry-run] [--report json] [--report-file FILE] [--work-dir DIR]
                                    [--accept-loss | --accept-loss-file FILE]
 python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
@@ -492,7 +492,10 @@ python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
   that fails `verify` is exit 1. The scratch folder goes in `--work-dir`, else beside `--report-file`, else beside
   `--to`; never in the system's temporary folder, so a run writes only where its operator pointed it.
 - `maxmaps` and `maxquests` are always written into the new folder's `config/server.ini`, since the converted world
-  needs them; `--write-config` writes the other proposed keys too.
+  needs them; `--write-config` writes the other proposed keys too, all but `port`. `--write-port` (with
+  `--write-config`) adds `port`: unasked, the source's port would become the TCP port should TCP be turned on.
+- Each command's last line is `exit N`: `verify`'s on standard output, below its problems; `import`'s at the end of
+  its summary, or after the message of a run that stopped on its arguments.
 - The new folder's `maps/` holds only the source's maps: every base map gives way, and each base map with no
   counterpart in the source is named (`defaulted`).
 
@@ -560,14 +563,20 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 
 - The report never holds a password, a hash, a salt or an e-mail address. It does hold account and character names,
   since the operator needs them, so it is written with owner-only permissions.
-- `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class.
+- `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class. Its news file
+  counts as two kinds: `welcome` (the first line, which becomes `joinmessage`) and `news` (the lines of `news.ini`).
+- `result` is `ok` with no loss, `accepted` when there are losses and every one is accepted (exit 0), `loss` when
+  one is not (exit 3), and `error`. The database import also has its own results for the other exits
+  (`not-ready`, `unknown-source`, `usage`, `failed`, `resume`).
+- Each accepted loss carries `"accepted": true`. With `--accept-loss-file` it also carries `"accepted_entry"`, the
+  index (from 0) of the first entry in the file's `accept` list that covers it.
 
 | code | severity | |
 |---|---|---|
 | `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run |
 | `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
-| `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated` | info | |
+| `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated`, `drop_odds_kept` | info | |
 
 **Accepting losses.** Both tools take `--accept-loss-file FILE` in place of `--accept-loss`, so an operator can accept
 losses ahead of an unattended run. The file is the operator's, never the tool's or an agent's. Its schema is
@@ -593,7 +602,8 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
   lists each loss not covered by its code, file, table, key and field.
 - Exit 2: a file that is not JSON, any other member at either level, a code that is not a loss, a value that is not
   text or a number, or `--accept-loss` and `--accept-loss-file` together.
-- Every covered loss stays in the report as it was, and the report gains `"accepted_by": "<file>"` at its top level.
+- Every covered loss stays in the report, marked `"accepted": true` with its `"accepted_entry"`, and the report
+  gains `"accepted_by": "<file>"` at its top level.
   When some losses are not covered, it also gains `uncovered`: one item per loss, with its `code` and whichever of
   `file`, `table`, `key` and `field` it has. An entry that names a field an issue lacks covers none of those
   issues (the database import's issues name no `file`).
@@ -845,7 +855,8 @@ Drops under `DropRateMode = 3` whose rates sum over 100% are not a loss either: 
 summed chances and gives at most one drop, in proportion ([E] `src/npc.cpp:542-553`, `src/npc_data.cpp:62-91`), as
 the original does with one roll in 64,000 over the summed rates [code: Npcvalues.cpp:254-280]. The rates are scaled
 to sum to exactly 64,000, with every non-zero rate at least 1; a rate that rounding moves by more than 1% (relative)
-is reported as `drop_odds_changed`.
+is reported as `drop_odds_changed`. The mode itself is reported once, as `drop_odds_kept` (info): its odds kept, and
+how many NPCs' chances summed over 100% and were scaled, or that none needed it.
 
 **Possible future opt-in features.** Nothing here is planned or promised. Should any of these be wanted later, each
 would be new EO Verity code outside the original-derived trees, off by default, with its own key in CONFIG.md and

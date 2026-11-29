@@ -256,7 +256,10 @@ class ImportTest(Folder):
         self.assertEqual(code, 3)  # losses stop the run before anything is written
         self.assertFalse(os.path.exists(self.to))
         code, report, _ = self.run_import("--accept-loss")
-        self.assertEqual((code, report["result"]), (0, "loss"))
+        self.assertEqual((code, report["result"]), (0, "accepted"))  # every loss accepted
+        found = [i for i in report["issues"] if i["severity"] == "loss"]
+        self.assertTrue(found and all(i["accepted"] is True and "accepted_entry" not in i for i in found))
+        self.assertFalse(any("accepted" in i for i in report["issues"] if i["severity"] != "loss"))
         self.assertTrue(os.path.isfile(os.path.join(self.to, "import", "world-map.json")))
         code, _, err = self.run_import("--accept-loss")
         self.assertEqual(code, 4)  # never into a folder that is not empty
@@ -322,10 +325,19 @@ class ImportTest(Folder):
         self.assertEqual(report["accepted_by"], accept)
         self.assertEqual([u["code"] for u in report["uncovered"]], ["value_clamped"] * (len(clamped) - 1))
         self.assertNotIn(clamped[0]["key"], [u.get("key") for u in report["uncovered"]])
+        self.assertEqual(report["result"], "loss")
+        marked = [(i.get("key"), i.get("accepted_entry")) for i in report["issues"] if i["code"] == "value_clamped"]
+        named = [entry for key, entry in marked if key == clamped[0]["key"]]
+        self.assertTrue(named and all(e == len(others) for e in named))  # the entry naming its key, by its index
+        self.assertEqual(sum(e is None for _, e in marked), len(marked) - len(named))  # the rest are not marked
+        self.assertEqual(len(report["uncovered"]), len(marked) - len(named))
         write([{"code": c} for c in sorted({i["code"] for i in losses})])
         code, report, _ = self.run_import("--accept-loss-file", accept)
-        self.assertEqual((code, report["accepted_by"]), (0, accept))
-        self.assertEqual(len([i for i in report["issues"] if i["severity"] == "loss"]), len(losses))  # all kept
+        self.assertEqual((code, report["accepted_by"], report["result"]), (0, accept, "accepted"))
+        kept = [i for i in report["issues"] if i["severity"] == "loss"]
+        self.assertEqual(len(kept), len(losses))  # all kept, each marked with its entry
+        entries = sorted({i["code"] for i in losses})
+        self.assertTrue(all(i["accepted"] and entries[i["accepted_entry"]] == i["code"] for i in kept))
         shutil.rmtree(self.to)
         for bad in ([{"code": "defaulted"}], [{"code": "no_such_code"}], [{"code": "value_clamped", "key": [1]}],
                     [{"code": "value_clamped", "detail": "x"}]):
@@ -497,6 +509,14 @@ class DropTest(Folder):
         self.assertEqual(drops[2][0].rate, 21332)  # 21,333 rolls
         changed = self.issues(report, "drop_odds_changed")
         self.assertEqual([(i["key"], i["value"]) for i in changed], [("8", "0.0001%")])  # 1 in 64,000 is 10x that
+        kept = self.issues(report, "drop_odds_kept")  # the mode, said once
+        self.assertEqual([(i["severity"], i["key"]) for i in kept], [("info", "DropRateMode")])
+        self.assertIn("DropRateMode 3: EOSERV's odds kept", kept[0]["detail"])
+        self.assertIn("chances over 100% scaled in proportion for 1 npc(s)", kept[0]["detail"])
+        self.write("data/drops.ini", "1 = 2,3,4,0.5, 1,1,10,50\n")
+        shutil.rmtree(self.to)
+        code, report, _ = self.run_import("--accept-loss")
+        self.assertIn("no scaling was needed", self.issues(report, "drop_odds_kept")[0]["detail"])
 
     def test_an_amount_of_0_and_a_chance_of_0(self):
         # EOSERV gives nothing when the amount rolls 0 (abort_drop), and the original nothing for a min of 0: a min
@@ -516,6 +536,7 @@ class DropTest(Folder):
         self.write("config/misc.ini", "DropRateMode = 1\n")
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(len(self.issues(report, "drop_odds_changed")), 1)
+        self.assertEqual(self.issues(report, "drop_odds_kept"), [])  # the mode is a loss here, not kept
         changed = self.issues(report, "drop_odds_changed")[0]
         self.assertEqual(changed["key"], "DropRateMode")
         self.assertIn("EOSERV rolled each drop separately", changed["detail"])
@@ -581,6 +602,8 @@ class NewsAndConfigTest(Folder):
         self.source()
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(self.read("config/news.ini"), b"First news\r\n  \r\n # not a comment\r\nSecond news\r\n")
+        self.assertEqual(report["counts"]["welcome"], {"read": 1, "written": 1, "skipped": 0})  # joinmessage
+        self.assertEqual(report["counts"]["news"], {"read": 4, "written": 4, "skipped": 0})  # news.ini's lines
         proposed = self.read("import/server.ini.proposed").decode("latin-1")
         self.assertIn("joinmessage=Welcome to the source server!\r\n", proposed)
         self.assertIn("maxplayers=175\r\n", proposed)  # config_local overrides config
@@ -593,9 +616,19 @@ class NewsAndConfigTest(Folder):
                          "ServerName=Base\r\nPORT = 8090\r\nport=1\r\nother=keep\r\n")
         code, report, _ = self.run_import("--accept-loss", "--write-config")
         lines = self.read("config/server.ini").decode("latin-1").split("\r\n")
-        self.assertEqual(lines[:4], ["ServerName=Base", "port=8079", "port=1", "other=keep"])
+        # Not port: it would become the TCP port, should TCP be turned on.
+        self.assertEqual(lines[:4], ["ServerName=Base", "PORT = 8090", "port=1", "other=keep"])
         self.assertIn("maxplayers=175", lines)
         self.assertIn("joinmessage=Welcome to the source server!", lines)
+        self.assertIn("port=8079\r\n", self.read("import/server.ini.proposed").decode("latin-1"))  # still proposed
+        shutil.rmtree(self.to)
+        code, report, _ = self.run_import("--accept-loss", "--write-config", "--write-port")
+        lines = self.read("config/server.ini").decode("latin-1").split("\r\n")
+        self.assertEqual(lines[:4], ["ServerName=Base", "port=8079", "port=1", "other=keep"])
+        shutil.rmtree(self.to)
+        code, _, err = self.run_import("--accept-loss", "--write-port")
+        self.assertEqual(code, 2)  # --write-port goes with --write-config
+        self.assertEqual(err.strip().splitlines()[-1], "exit 2")
 
 
 class VerifyTest(Folder):
@@ -610,6 +643,11 @@ class VerifyTest(Folder):
         code, out, _ = run_tool("verify", "--server", self.to)
         self.assertEqual(code, 1)
         self.assertRegex(out, r"dat002.eif: record [0-9]+ runs past the end of the file")
+        last = out.strip().splitlines()[-2:]
+        self.assertRegex(last[0], r"^verify: [1-9][0-9]* problem\(s\) in ")
+        self.assertEqual(last[1], "exit 1")
+        code, out, err = run_tool("verify", "--server", os.path.join(self.tmp, "nowhere"))
+        self.assertEqual((code, out.strip().splitlines()[-1]), (2, "exit 2"))
 
     def test_verify_finds_a_server_pub_the_loader_reads_differently(self):
         self.source()

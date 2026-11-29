@@ -72,6 +72,7 @@ class WorldImport:
         self.report = report
         self.quests_mode = quests
         self.write_config = write_config
+        self.write_port = False  # --write-port: --write-config writes port as well
         self.files = {}  # path in the new folder -> bytes
         self.copies = []  # (source path, path in the new folder)
         self.used = set()  # source files read, for the fingerprint
@@ -337,6 +338,7 @@ class WorldImport:
         drops = {}
         mode = to_int(self.config.get("DropRateMode", DEFAULTS["DropRateMode"]))
         file = config.files[0] if config else None
+        scaled = 0  # npcs whose chances sum over 100%
         for npc in sorted(self.vendor_ids):
             value = config.get(str(npc)) if config else None
             if value is None:
@@ -357,6 +359,7 @@ class WorldImport:
                              self.clamp(to_int(parts[i + 1]), 3, "min amount", file, where),
                              self.clamp(to_int(parts[i + 2]), 3, "max amount", file, where),
                              max(to_float(parts[i + 3]), 0.0)))
+            scaled += sum(row[3] for row in rows) > 100.001
             drops[npc] = self.drop_rates(npc, rows, mode, file)
             self.report.count("drops", written=1)
         if mode in (1, 2) and drops:
@@ -364,6 +367,14 @@ class WorldImport:
                             "could drop several items; the original picks at most one drop per kill, so an npc's items "
                             "now share one roll: each keeps its chance while they add up to 100% or less, and over "
                             "100% each is scaled down in proportion",
+                            file=self.config.where.get("DropRateMode"), key="DropRateMode")
+        elif drops:
+            # Mode 3 is the original's own roll: once, at most one drop, in proportion. Said once, so the report
+            # names the mode it kept.
+            how = (f"chances over 100% scaled in proportion for {scaled} npc(s)" if scaled
+                   else "no npc's chances sum over 100%, so no scaling was needed")
+            self.report.add("drop_odds_kept", f"DropRateMode {mode}: EOSERV's odds kept (one roll, at most one drop "
+                            f"per kill, as the original rolls); {how}",
                             file=self.config.where.get("DropRateMode"), key="DropRateMode")
         self.files["pub/" + serverpubs.DROPS] = serverpubs.write_drops(drops)
 
@@ -605,7 +616,11 @@ class WorldImport:
                 line = " " + line
             news.append(line)
         self.files["config/news.ini"] = ("\r\n".join(news) + "\r\n").encode("latin-1") if news else b""
-        self.report.count("news", read=len(lines), written=len(news) + (1 if lines else 0))
+        # The welcome line goes to server.ini's joinmessage, the rest to news.ini: counted apart.
+        if lines:
+            self.report.count("welcome", read=1, written=1 if "joinmessage" in self.proposed else 0,
+                              skipped=0 if "joinmessage" in self.proposed else 1)
+        self.report.count("news", read=len(news), written=len(news))
 
     @staticmethod
     def news_line(line: str) -> str:
@@ -755,7 +770,7 @@ class WorldImport:
     def proposed_text(self) -> str:
         lines = ["# server.ini keys the source server's settings give (verity-worldtool import). maxmaps and",
                  "# maxquests are always written into config/server.ini, since the world needs them; --write-config",
-                 "# writes the rest too; without it, copy the ones you want."]
+                 "# writes the rest too, all but port (--write-port adds it); without it, copy the ones you want."]
         lines += [f"{key}={value}" for key, value in self.proposed.items()]
         return "\r\n".join(lines) + "\r\n"
 
@@ -765,7 +780,8 @@ class WorldImport:
             digest.update(os.path.relpath(path, self.source).replace(os.sep, "/").encode("utf-8") + b"\0")
             with open(path, "rb") as handle:
                 digest.update(handle.read())
-        digest.update(f"\0{self.report.version}\0{self.kind}\0{self.quests_mode}\0{self.write_config}".encode())
+        digest.update(f"\0{self.report.version}\0{self.kind}\0{self.quests_mode}\0{self.write_config}"
+                      f"\0{self.write_port}".encode())
         return digest.hexdigest()
 
     # -- writing --
@@ -798,7 +814,12 @@ class WorldImport:
             path = os.path.join(to, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             shutil.copyfile(source, path)
-        values = self.proposed if self.write_config else {k: v for k, v in self.proposed.items() if k in ALWAYS}
+        if self.write_config:
+            # Every proposed key but port: the source's port would silently become the TCP port, should TCP be
+            # turned on; --write-port writes it.
+            values = {k: v for k, v in self.proposed.items() if k != "port" or self.write_port}
+        else:
+            values = {k: v for k, v in self.proposed.items() if k in ALWAYS}
         if values:
             write_server_ini(os.path.join(to, "config", "server.ini"), values)
         write_overlay(to)
