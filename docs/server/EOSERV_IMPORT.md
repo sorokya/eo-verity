@@ -220,9 +220,11 @@ Why this is safe:
 
 Needed pieces:
 
-- bcrypt verification. libsodium has none, so we vendor Solar Designer's public-domain `crypt_blowfish` under
-  `server/src/security/`, with its notice. etheos uses trusch/libbcrypt ([T] `cmake/bcryptproj.cmake:8`), which
-  writes `$2a$`/`$2b$` strings that crypt_blowfish reads.
+- bcrypt verification. libsodium has none, so we vendor Solar Designer's public-domain `crypt_blowfish` 1.3 under
+  `server/src/security/`, with its notice: the same code etheos's trusch/libbcrypt uses
+  ([T] `cmake/bcryptproj.cmake:8`). An etheos `password_version = 2` value is kept as it is, as `etheos-bcrypt`, and
+  checked at the account's first login against PasswordSalt + lower(username) + password, the same input as
+  SHA-256's. The prefixes `$2a$`, `$2b$` and `$2y$` are read, at cost 04 to 31.
 - libsodium's `crypto_pwhash_str_verify` for REOSERV's strings. That it accepts RustCrypto's PHC output (16-byte
   salt) is [inferred]; a test vector proves it.
 
@@ -230,7 +232,7 @@ Needed pieces:
 
 | case | what happens |
 |---|---|
-| etheos `password_version = 2` (bcrypt), until D2 reads it; `SeoseCompat` accounts; a stored value that is not a hex digest | `password_reset_required`, with no carried row |
+| `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (`$2a$`, `$2b$` or `$2y$`); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
 | etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required` |
 | `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
 | a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
@@ -565,6 +567,8 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
   since the operator needs them, so it is written owner-only: made anew, with mode 0600 on POSIX and a protected
   access list allowing only the current user on Windows. Both tools do the same (OwnerOnlyFile.cpp,
   worldimport/owneronly.py); the world tool's `import/server.ini.proposed` is written the same way.
+- `passwords` counts the carried values per scheme (`eoserv-sha256`, `etheos-bcrypt`, `reoserv-argon2id`) and
+  those that need a reset (`reset_required`).
 - `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class. Its news file
   counts as two kinds: `welcome` (the first line, which becomes `joinmessage`) and `news` (the lines of `news.ini`).
 - `result` is `ok` with no loss, `accepted` when there are losses and every one is accepted (exit 0), `loss` when

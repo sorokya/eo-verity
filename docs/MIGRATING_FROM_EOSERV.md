@@ -346,9 +346,11 @@ still be running.
 original's bans have no end date: carrying it would make it last forever. The report lists each one. Ban again with
 `ban-account`, as above, any you want to keep for good.
 
-**Accounts that need a new password (`password_reset_required`).** A few accounts cannot keep their password (for
-example, the source stored none the import can check). Set a new one with `verity-dbtool set-password` and tell
-the player.
+**Accounts that need a new password (`password_reset_required`).** Passwords carry over: EOSERV's and etheos's
+SHA-256 and etheos's bcrypt alike, and each player logs in with their old one. A few accounts cannot keep theirs;
+the entry's `detail` says why. For example, the source stored no value the import can check, or, on etheos,
+`PasswordSalt` and the account name are 72 bytes or more, so bcrypt never read the password and the source server
+accepted any password for that account. Set a new one with `verity-dbtool set-password` and tell the player.
 
 ## Step 9. Start the server and log in
 
