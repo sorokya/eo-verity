@@ -69,6 +69,20 @@ when REOSERV's `migrations` table is there (`reoserv-0003-unique-character-name`
 told from the tables. SQL Server (etheos) is read through a CSV export in step D4
 ([section 14](#14-delivery-steps)).
 
+**Row order.** An EOSERV table has no row id: SQLite gives its rows in the order they were made, a mysqldump in
+primary-key order. So that the same data always imports the same way (the same idents, the same character over the
+slot limit), the import reads each table in a fixed order: accounts by (`created`, `username`), characters by
+(`created`, `name`), guilds by (`created`, `tag`), bans by (`username`, `ip`, `hdid`, `expires`). Numbers compare as
+numbers and text by its name key; rows that tie keep their source order. A MySQL EOSERV holds a ban's missing
+`ip`, `hdid` or `username` as 0 or '' (primary-key columns are NOT NULL there): read as none, as NULL is. REOSERV
+is read by `id`.
+
+**Dumps.** A `dump:` source is read in the character set its `SET NAMES` header names (`utf8mb4`, `utf8`,
+`utf8mb3` or `latin1`, MySQL's latin1 being Windows-1252). A dump with no header before its first `CREATE` or
+`INSERT`, or one naming another character set, stops the import with exit 2 before anything is written, and the
+message gives the command to make it again (the migration guide's step 2). A `SET NAMES` inside a row's text is not
+the header.
+
 The target is EO Verity's `endless_db`, the original's seven tables ([docs/server/SCHEMA.md](SCHEMA.md),
 `server/sql/schema.mysql.sql`), plus `endl_accounts.password_hash` (A-PWHASH).
 

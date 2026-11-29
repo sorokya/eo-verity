@@ -64,9 +64,7 @@ Where the three sources differ:
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
-Every command prints a summary. The world tool's commands (`import`, `verify`) and `verity-dbtool import-eoserv`
-end with the line `exit N`; for the other `verity-dbtool` commands (`init`, `setup`, `ban-account`), read the
-command's exit status (`echo $?`). The exit codes:
+Every command prints a summary and ends with the line `exit N`. The exit codes:
 
 | code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
 |---|---|---|
@@ -98,10 +96,13 @@ Neither tool ever writes to the source, but keep a copy anyway: it is your way b
       > WORK_DIR/source.sql
   ```
 
-  `--default-character-set=utf8mb4` and `--hex-blob` are needed: the import reads the dump's text as the character
-  set its header names, and binary values only in hex. Leave out `--compact` (it drops that header), `--xml`, and
-  `--no-create-info` (the import takes each table's columns from its `CREATE TABLE`). mysqldump's default
-  multi-row `INSERT`s are fine. `--no-tablespaces` lets a user without the PROCESS privilege make the dump.
+  On a MariaDB server the program may be called `mariadb-dump`; the options are the same.
+  `--default-character-set=utf8mb4` matters: the import reads the dump's text in the character set its header
+  (`SET NAMES`) names, and refuses a dump with no header (exit 2, step 6). utf8mb4 suits all three sources, EOSERV's
+  latin1 tables too. `--hex-blob` only matters for a binary column someone added; keep it. Leave out `--compact` (it
+  drops that header), `--xml`, and `--no-create-info` (the import takes each table's columns from its
+  `CREATE TABLE`). mysqldump's default multi-row `INSERT`s are fine. `--no-tablespaces` lets a user without the
+  PROCESS privilege make the dump.
 
 **Going back.** Until players play on the new server, start the source server again and nothing has changed for
 it.
@@ -292,7 +293,7 @@ Read the report ([Reading a report](#reading-a-report)).
 |---|---|
 | 0 | go on |
 | 1 | read the message: a file or the database could not be opened |
-| 2 | fix the command; or the salt was not found: pass `--salt-file FILE`, a file holding the source's `PasswordSalt` |
+| 2 | fix the command; or the salt was not found: pass `--salt-file FILE`, a file holding the source's `PasswordSalt`; or the dump "has no character-set header (SET NAMES)" or "was made over the X character set": make it again with step 2's command. Nothing was written |
 | 3 | read the losses. If you can live with them, step 7 passes `--accept-loss` |
 | 4 | the target is not ready. It has rows: use a new database, or `--replace` (which backs it up, then empties it). `password_hash` is `legacy` or the column is missing: see step 5. MySQL 8: use MariaDB |
 | 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads |
@@ -493,5 +494,4 @@ Follow AGENTS.md, and these rules on top:
 - Use only the folders the operator named. If one is missing, say which and stop: never search the machine for it,
   download it, or make a stand-in for it.
 - Never write into `SOURCE_DIR` or `BASE_DIR`, and never run either tool against a server that is running.
-- Report the exit code of every command you ran (its last line, `exit N`, or `echo $?` for the others), and the
-  report files you wrote.
+- Report the last line (`exit N`) of every command you ran, and the report files you wrote.
