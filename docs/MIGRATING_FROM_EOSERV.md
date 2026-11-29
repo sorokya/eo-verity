@@ -90,9 +90,18 @@ Tell your players first: the server is down for the move.
 Neither tool ever writes to the source, but keep a copy anyway: it is your way back.
 
 - Copy `SOURCE_DIR` to `WORK_DIR/source-backup/`. For a SQLite database this copy includes the database file.
-- MySQL or MariaDB: dump the database, for example
-  `mysqldump --single-transaction SOURCEDB > WORK_DIR/source.sql`. The database import can read this dump directly
-  (`--from dump:WORK_DIR/source.sql`), so the source server is not touched again.
+- MySQL or MariaDB (EOSERV, etheos or REOSERV): dump the database. The database import reads a MySQL or MariaDB
+  source only from this dump (`--from dump:WORK_DIR/source.sql`, step 6), so the source server is not touched again:
+
+  ```
+  mysqldump --single-transaction --default-character-set=utf8mb4 --hex-blob --no-tablespaces SOURCEDB \
+      > WORK_DIR/source.sql
+  ```
+
+  `--default-character-set=utf8mb4` and `--hex-blob` are needed: the import reads the dump's text as the character
+  set its header names, and binary values only in hex. Leave out `--compact` (it drops that header), `--xml`, and
+  `--no-create-info` (the import takes each table's columns from its `CREATE TABLE`). mysqldump's default
+  multi-row `INSERT`s are fine. `--no-tablespaces` lets a user without the PROCESS privilege make the dump.
 
 **Going back.** Until players play on the new server, start the source server again and nothing has changed for
 it.
@@ -254,7 +263,7 @@ From inside `NEW_DIR`. `--from` names the source database:
 |---|---|
 | SQLite | `sqlite:SOURCE_DIR/database.sdb` (it is opened read only) |
 | a dump from step 2 | `dump:WORK_DIR/source.sql` (read as text, never run) |
-| MySQL or MariaDB | `mysql://USER@HOST:3306/DBNAME`, with the password in `VERITY_IMPORT_PASSWORD` (or `VERITY_IMPORT_PASSWORD_FILE`). A user that can only SELECT is enough |
+| MySQL or MariaDB | its dump from step 2: `dump:WORK_DIR/source.sql`. 1.3.0 does not connect to the source server |
 
 The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
 

@@ -237,7 +237,7 @@ Needed pieces:
 
 | case | what happens |
 |---|---|
-| `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
+| REOSERV: a value that is not an Argon2id PHC string ("the stored value is not an Argon2id PHC string"); `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
 | etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required`, "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted any password for this account" |
 | `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
 | a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
@@ -475,7 +475,7 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
 | flag | meaning |
 |---|---|
 | `--source` | which reader and which checks; without it, the kind is told from the source's tables |
-| `--from` | `sqlite:PATH`, `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`), or `mysql://USER@HOST:PORT/DB` (the password from `VERITY_IMPORT_PASSWORD` or `VERITY_IMPORT_PASSWORD_FILE`). The source is opened read-only (SQLite `mode=ro`); a SELECT-only user is recommended |
+| `--from` | `sqlite:PATH` (opened read-only, `mode=ro`) or `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`). A MySQL or MariaDB source is read from its dump: 1.3.0 does not connect to a source server |
 | `--source-dir` | EOSERV and etheos: the source server's folder, for the salt and `home.ini`. A REOSERV source needs neither it nor `--salt-file`. With `--source eoserv` or `etheos` and no salt, exit 2 before anything is read |
 | `--to` / `--config` | the target, as the other subcommands take it |
 | `--check` | reads the source and the target, and runs the conversion without hashing: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty), and the same losses a dry run lists (exit 3 when there are any). Writes nothing. Without `--config` the report gives `target.password_hash` as `unknown`: the tool cannot see the server's setting |
@@ -947,7 +947,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | step | delivers | done when |
 |---|---|---|
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes. Until W1 lands, it reads a hand-written `world-map.json` | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
-| D2 | `setup --mysql`; compose; MariaDB as target (staging, resume) and as source; etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
+| D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | quest progress through `world-map.json` (EOSERV `quest`, REOSERV `character_quest_progress`); `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
 | D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat if a real server needs it | the flow tests for each |
 
