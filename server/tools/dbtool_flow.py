@@ -261,8 +261,8 @@ def import_eoserv(a, data: Path) -> None:
         made += [dump, dump.with_suffix(".dump-source.sdb")]
         import_source.dump(dump)
 
-        def verify_import(given: str) -> subprocess.CompletedProcess:
-            return dbtool(a, "verify-import", "--from", given, "--salt-file", str(salt), "--to", str(target))
+        def verify_import(given: str, *more: str) -> subprocess.CompletedProcess:
+            return dbtool(a, "verify-import", "--from", given, "--salt-file", str(salt), "--to", str(target), *more)
 
         for given in (f"sqlite:{source}", f"dump:{dump}"):
             tool = verify_import(given)
@@ -375,6 +375,13 @@ def import_eoserv(a, data: Path) -> None:
               f"merge: the second server's account comes after the target's, with its characters (exit "
               f"{tool.returncode}: {zed}, {highest}, {owners})")
         backup.unlink(missing_ok=True)
+        tool = verify_import(f"sqlite:{second}", "--merge")
+        check(tool.returncode == 0 and "verified: the target holds the source's rows" in tool.stdout
+              and "not compared  " in tool.stdout,
+              f"verify-import --merge: the merged rows are the second server's, under the recorded idents (exit "
+              f"{tool.returncode}: {tool.stdout.strip().splitlines()[-3:]})")
+        tool = verify_import(f"sqlite:{second}")
+        check(tool.returncode == 1, f"verify-import: without --merge a merged target differs (exit {tool.returncode})")
         server, tcp, _ = start(a, target.name, "argon2id")
         try:
             s = eo.Session.tcp("127.0.0.1", tcp)

@@ -103,7 +103,8 @@ part of the original install script, and no original query reads them:
 CREATE TABLE IF NOT EXISTS endl_import_passwords (ident_account INT NOT NULL PRIMARY KEY,
   scheme VARCHAR(16) NOT NULL, salt VARCHAR(255) NOT NULL DEFAULT '', stored VARCHAR(255) NOT NULL)
 CREATE TABLE IF NOT EXISTS endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16),
-  fingerprint CHAR(64), phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
+  fingerprint CHAR(64), phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT, merge_accounts INT,
+  merge_characters INT, merge_guilds INT, merge_banlist INT)
 ```
 
 - `endl_import_passwords` holds an imported account's source password until its first login (ADAPTATIONS.md
@@ -127,6 +128,10 @@ CREATE TABLE IF NOT EXISTS endl_import_runs (run_id INTEGER PRIMARY KEY, source 
   `endl_import_passwords`), `last_ident` the highest key of that table whose batch is finished; `finished` is set,
   and `phase` becomes `done`, when the last batch is in. A row in any other phase is an interrupted load, which
   the next import finishes only with `--resume` (CONFIG.md, Moving data).
+- A `--merge` run records in `merge_accounts`, `merge_characters`, `merge_guilds` and `merge_banlist` the target's
+  highest ident of each table before it: the source's row of ident n went in as n plus that value (a carried
+  password with its account). `verify-import --merge` maps the source's rows the same way and compares only the rows
+  the merge added. The four are NULL for any other run.
 - On MariaDB, `verity-dbtool setup --mysql` creates every table here, `endl_resume_tokens` included, so the server's
   user needs only SELECT, INSERT, UPDATE and DELETE.
 

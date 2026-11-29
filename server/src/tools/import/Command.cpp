@@ -13,6 +13,7 @@
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -149,8 +150,9 @@ std::string recentLog(const fs::path& serverFolder)
 // target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
 // fingerprint), so --resume takes it as it is; it is deleted once the load is done.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
-              bool targetHasRows, bool merge, long long started, const std::string& backup, Report& report, bool json,
-              const std::string& reportFile, const Context& context)
+              bool targetHasRows, bool merge, const std::optional<db::MergeBase>& mergeBase, long long started,
+              const std::string& backup, Report& report, bool json, const std::string& reportFile,
+              const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
     const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
@@ -178,6 +180,9 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
             }
             run.phase = LoadTables().front().phase;
             run.runId = db::BeginImportRun(target, report.sourceKind, hex, run.phase, started);
+            if (mergeBase) {
+                db::RecordMergeBase(target, run.runId, *mergeBase);
+            }
         }
         LoadStaged(target, staging.string(), run, LoadOptions{}, static_cast<long long>(std::time(nullptr)));
     } catch (const std::exception& e) {
@@ -369,10 +374,15 @@ long long highestIdent(db::Connection& target, const char* table)
     return r->rows.empty() ? 0 : std::stoll(r->rows[0][0].value_or("0"));
 }
 
-// Every ident of `rows` moved past the target's highest, and each account's characters and carried password with it.
-void moveIdentsPast(db::Connection& target, Converted& rows)
+db::MergeBase mergeBaseOf(db::Connection& target)
 {
-    const long long accounts = highestIdent(target, "endl_accounts");
+    return db::MergeBase{highestIdent(target, "endl_accounts"), highestIdent(target, "endl_characters"),
+                         highestIdent(target, "endl_guilds"), highestIdent(target, "endl_banlist")};
+}
+
+// Every ident of `rows` moved past `base`, and each account's characters and carried password with it.
+void moveIdents(Converted& rows, const db::MergeBase& base)
+{
     auto shift = [](std::vector<TargetRow>& table, const char* column, long long by) {
         for (TargetRow& row : table) {
             for (auto& [name, value] : row) {
@@ -382,13 +392,13 @@ void moveIdentsPast(db::Connection& target, Converted& rows)
             }
         }
     };
-    shift(rows.accounts, "ident", accounts);
-    shift(rows.characters, "ident", highestIdent(target, "endl_characters"));
-    shift(rows.characters, "ident_account", accounts);
-    shift(rows.guilds, "ident", highestIdent(target, "endl_guilds"));
-    shift(rows.banlist, "ident", highestIdent(target, "endl_banlist"));
+    shift(rows.accounts, "ident", base.accounts);
+    shift(rows.characters, "ident", base.characters);
+    shift(rows.characters, "ident_account", base.accounts);
+    shift(rows.guilds, "ident", base.guilds);
+    shift(rows.banlist, "ident", base.banlist);
     for (ImportedPassword& password : rows.passwords) {
-        password.ident += accounts;
+        password.ident += base.accounts;
     }
 }
 
@@ -688,9 +698,11 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         }
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
-    // --merge: nothing of a name the target has, and every ident after the target's. An interrupted merge's staging
-    // file holds its rows as they were moved, so --resume takes it as it is (loadMysql).
-    if (merge && targetHasRows && !(resume && pending)) {
+    // --merge: nothing of a name the target has, and every ident after the target's, which the run records for
+    // verify-import --merge. An interrupted merge's staging file holds its rows as they were moved, so --resume takes
+    // it as it is (loadMysql).
+    std::optional<db::MergeBase> mergeBase;
+    if (merge && !(resume && pending)) {
         try {
             if (const std::size_t clashes = mergeClashes(*target, rows, report); clashes > 0) {
                 for (auto& [table, count] : report.counts) {
@@ -701,7 +713,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                               "them in the source (or the target) first";
                 return finish(report, kExitTargetNotReady, json, reportFile, context);
             }
-            moveIdentsPast(*target, rows);
+            mergeBase = mergeBaseOf(*target);
+            moveIdents(rows, *mergeBase);
         } catch (const std::exception& e) {
             report.note = std::string("the target: ") + e.what();
             return finish(report, kExitRuntime, json, reportFile, context);
@@ -804,8 +817,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     const auto started = static_cast<long long>(std::time(nullptr));
     if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, started, backup, report, json,
-                         reportFile, context);
+        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, mergeBase, started, backup, report,
+                         json, reportFile, context);
     }
     // SQLite: one transaction, all or nothing
     try {
@@ -818,8 +831,11 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             }
         }
         WriteConverted(*target, rows);
-        db::RecordImportRun(*target, report.sourceKind, report.fingerprint.substr(7), started,
-                            static_cast<long long>(std::time(nullptr)));
+        const long long run = db::RecordImportRun(*target, report.sourceKind, report.fingerprint.substr(7), started,
+                                                  static_cast<long long>(std::time(nullptr)));
+        if (mergeBase) {
+            db::RecordMergeBase(*target, run, *mergeBase);
+        }
         target->exec("COMMIT");
     } catch (const std::exception& e) {
         try {
@@ -841,8 +857,9 @@ namespace {
 const char* const kVerifyUsage =
     "usage: verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
     "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
-    "                                   [--world-map FILE]\n"
-    "       the same source, salt and world map the import was given\n";
+    "                                   [--world-map FILE] [--merge]\n"
+    "       the same source, salt and world map the import was given. --merge checks an import-eoserv\n"
+    "       --merge: only the rows it added, under the idents it recorded\n";
 
 std::string shown(const std::optional<std::string>& v)
 {
@@ -912,6 +929,8 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
                 value(config);
             } else if (a == "--world-map") {
                 value(in.worldMap);
+            } else if (a == "--merge") {
+                in.merge = true;
             } else {
                 throw std::invalid_argument("unknown argument " + a);
             }
@@ -967,6 +986,28 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
         report.note = "errors in the source: it cannot have been imported";
         return stop(kExitSourceUnknown);
     }
+    // --merge: the run of this merge (its fingerprint) and the idents it moved the source's rows past
+    std::optional<db::MergeBase> mergeBase;
+    if (in.merge) {
+        try {
+            auto target = mysql ? context.connection(database) : db::MakeSqliteConnection(database.sqlitePath);
+            target->open();
+            for (const auto& run : db::ImportRuns(*target)) {
+                if (run.fingerprint == report.fingerprint.substr(7) && run.phase == "done" && run.merge) {
+                    mergeBase = run.merge;
+                }
+            }
+        } catch (const std::exception& e) {
+            report.note = std::string("the target: ") + e.what();
+            return stop(kExitRuntime);
+        }
+        if (!mergeBase) {
+            report.note = "the target holds no finished import-eoserv --merge of this source with these options: "
+                          "nothing to check (without --merge, verify-import checks an import into an empty target)";
+            return stop(kExitTargetNotReady);
+        }
+        moveIdents(rows, *mergeBase);
+    }
 
     // Both sides read the same way: the conversion through a scratch SQLite database (as the dry run writes it),
     // and the target, each table by its key.
@@ -976,6 +1017,7 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
         ("verity-verify-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
     std::vector<std::string> differences;
     std::size_t compared = 0;
+    std::size_t notCompared = 0; // --merge: the target's rows the merge did not add
     try {
         StageConverted(scratch.string(), context.sqliteSchema, rows);
         auto expected = db::MakeSqliteConnection(scratch.string());
@@ -990,7 +1032,28 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
         }
         for (const LoadTable& t : LoadTables()) {
             const auto want = rowsByKey(*expected, t.table, t.key);
-            const auto have = rowsByKey(*target, t.table, t.key);
+            auto have = rowsByKey(*target, t.table, t.key);
+            if (mergeBase) {
+                // the merge added the keys past its base, up to the source's highest; the rest are not its rows
+                const std::string table = t.table;
+                const long long base = table == "endl_characters" ? mergeBase->characters
+                                       : table == "endl_guilds"   ? mergeBase->guilds
+                                       : table == "endl_banlist"  ? mergeBase->banlist
+                                                                  : mergeBase->accounts;
+                long long highest = base;
+                for (const auto& entry : want) {
+                    highest = std::max(highest, std::stoll(entry.first));
+                }
+                for (auto it = have.begin(); it != have.end();) {
+                    const long long key = std::stoll(it->first);
+                    if (key <= base || key > highest) {
+                        ++notCompared;
+                        it = have.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
             const bool passwords = std::string(t.table) == "endl_import_passwords";
             for (const auto& [key, row] : want) {
                 const std::string where = std::string(t.table) + " " + t.key + "=" + key;
@@ -1045,6 +1108,10 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
     }
     if (differences.size() > 50) {
         *context.out << "differs  ... and " << (differences.size() - 50) << " more\n";
+    }
+    if (mergeBase) {
+        *context.out << "not compared  " << notCompared
+                     << " row(s) of the target the merge did not add (its own, from before the merge or after it)\n";
     }
     report.note = differences.empty()
                       ? "verified: the target holds the source's rows as the import maps them (" +

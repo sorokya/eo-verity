@@ -182,8 +182,10 @@ struct Outcome {
     std::string err;
 };
 
+using Command = int (*)(const std::vector<std::string>&, const imp::Context&);
+
 Outcome importInto(const std::vector<std::string>& args, const imp::Connector& connect,
-                   const std::map<std::string, std::string>& environment)
+                   const std::map<std::string, std::string>& environment, Command command = imp::ImportEoserv)
 {
     std::ostringstream out;
     std::ostringstream err;
@@ -193,7 +195,7 @@ Outcome importInto(const std::vector<std::string>& args, const imp::Connector& c
         return it == environment.end() ? std::nullopt : std::optional<std::string>(it->second);
     };
     Outcome r;
-    r.code = imp::ImportEoserv(args, context);
+    r.code = command(args, context);
     r.out = out.str();
     r.err = err.str();
     return r;
@@ -419,6 +421,12 @@ TEST_F(ImportMariaDb, AMergeLoadsAfterTheTargetsRowsAndResumesOnlyFromItsStaging
     const Outcome again = importFrom(other, {"--merge"});
     EXPECT_EQ(again.code, imp::kExitDone);
     EXPECT_NE(again.out.find("nothing to do"), std::string::npos) << again.out;
+    // verify-import --merge finds the merged rows under the idents the run recorded
+    const Outcome verified = importInto({"--from", "sqlite:" + (other.dir() / "database.sdb").string(), "--salt-file",
+                                         (source_.dir() / "salt.txt").string(), "--config", ini_.string(), "--merge"},
+                                        {}, environment_, imp::VerifyImport);
+    EXPECT_EQ(verified.code, imp::kExitDone) << verified.out << verified.err;
+    EXPECT_NE(verified.out.find("not compared  6 row(s)"), std::string::npos) << verified.out;
 }
 
 TEST_F(ImportMariaDb, ReplaceBacksUpThenEmptiesTheTarget)

@@ -350,6 +350,50 @@ TEST(ImportCommand, AMergeAddsAnotherServerAfterTheTargetsRowsAndRefusesANameItH
     EXPECT_FALSE(fs::exists(op.dir() / "backup-4.sqlite"));
 }
 
+// verify-import --merge: the rows the merge added, under the idents it recorded; the target's own are not compared
+TEST(ImportCommand, VerifyImportMergeChecksTheRowsTheMergeAdded)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone); // alice and hero
+    EoservSource other;
+    other.account("carol", "Other#2");
+    other.character("mage", "carol");
+    auto verify = [&](std::vector<std::string> more) {
+        std::vector<std::string> args = {"--from",      "sqlite:" + (other.dir() / "database.sdb").string(),
+                                         "--salt-file", (op.dir() / "salt.txt").string(),
+                                         "--to",        op.target().string()};
+        args.insert(args.end(), more.begin(), more.end());
+        return op.run(imp::VerifyImport, args);
+    };
+    const Outcome none = verify({"--merge"});
+    EXPECT_EQ(none.code, imp::kExitTargetNotReady) << none.all();
+    EXPECT_NE(none.out.find("holds no finished import-eoserv --merge of this source"), std::string::npos) << none.out;
+
+    ASSERT_EQ(op.importFrom(other, {"--merge"}).code, imp::kExitDone);
+    const std::string merged = bytesOf(op.target());
+    const Outcome same = verify({"--merge"});
+    EXPECT_EQ(same.code, imp::kExitDone) << same.all();
+    EXPECT_NE(same.out.find("verified: the target holds the source's rows"), std::string::npos) << same.out;
+    EXPECT_NE(same.out.find("not compared  3 row(s) of the target the merge did not add"), std::string::npos)
+        << same.out; // alice, hero and alice's carried password
+    EXPECT_EQ(same.out.find("differs"), std::string::npos) << same.out;
+    EXPECT_EQ(bytesOf(op.target()), merged); // it writes nothing
+    // without --merge the target's own rows are differences, and the source's rows are not at its idents
+    EXPECT_EQ(verify({}).code, imp::kExitRuntime);
+    {
+        auto c = verity::db::MakeSqliteConnection(op.target().string());
+        c->open();
+        c->exec("UPDATE endl_characters SET level = level + 1 WHERE ident = 2");
+        c->exec("UPDATE endl_characters SET level = level + 1 WHERE ident = 1"); // the target's own: not compared
+    }
+    const Outcome changed = verify({"--merge"});
+    EXPECT_EQ(changed.code, imp::kExitRuntime);
+    EXPECT_NE(changed.out.find("differs  endl_characters ident=2 level: the source gives '"), std::string::npos)
+        << changed.out;
+    EXPECT_EQ(changed.out.find("ident=1 "), std::string::npos) << changed.out;
+}
+
 TEST(ImportCommand, ATargetWithOtherRowsNeedsReplaceAndNeverWhileACharacterIsOnline)
 {
     Operator op;

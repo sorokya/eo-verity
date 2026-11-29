@@ -7,6 +7,7 @@
 
 #include "db/Database.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,12 +33,22 @@ struct ImportedPasswordRow {
 // password_hash (their first login is done), then returns the rest. Empty when the table is not there.
 std::vector<ImportedPasswordRow> TakeImportedPasswords(Connection& c);
 
+// What a --merge run moved its rows past: the target's highest ident of each table before it. The source's row of
+// ident n went in as n + that table's value (a carried password with its account).
+struct MergeBase {
+    long long accounts = 0;
+    long long characters = 0;
+    long long guilds = 0;
+    long long banlist = 0;
+};
+
 struct ImportRun {
     long long runId = 0;
     std::string source;
-    std::string fingerprint; // hex, without "sha256:"
-    std::string phase;       // "done", or the table a MariaDB load is filling ("guilds" ... "passwords")
-    long long lastIdent = 0; // a load: the last key of `phase`'s table whose batch is finished
+    std::string fingerprint;        // hex, without "sha256:"
+    std::string phase;              // "done", or the table a MariaDB load is filling ("guilds" ... "passwords")
+    long long lastIdent = 0;        // a load: the last key of `phase`'s table whose batch is finished
+    std::optional<MergeBase> merge; // a --merge run's; none for an import into an empty target
 };
 
 // The runs recorded in endl_import_runs, oldest first (none when the table is not there).
@@ -51,5 +62,7 @@ long long BeginImportRun(Connection& c, const std::string& source, const std::st
                          const std::string& phase, long long started);
 void AdvanceImportRun(Connection& c, long long runId, const std::string& phase, long long lastIdent);
 void FinishImportRun(Connection& c, long long runId, long long finished);
+// The idents run `runId` (a --merge) moved its rows past, for verify-import --merge.
+void RecordMergeBase(Connection& c, long long runId, const MergeBase& base);
 
 } // namespace verity::db
