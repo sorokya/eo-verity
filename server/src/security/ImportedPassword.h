@@ -16,6 +16,7 @@
 
 #include "security/Password.h"
 
+#include <cstdint>
 #include <string>
 
 namespace verity::security {
@@ -56,6 +57,16 @@ std::string Cp1252ToUtf8(const std::string& bytes);
 
 // True when `value` is an Argon2id PHC string libsodium reads ($argon2id$v=19$m=...,t=...,p=...$salt$hash).
 bool IsArgon2idPhc(const std::string& value);
+
+// The most work a carried value may ask of the login that checks it, on the server's thread: a bcrypt cost of 16 (65536
+// rounds), Argon2id 1 GiB of memory and 10 passes. A value asking more could stall or exhaust the server, so the import
+// resets it instead.
+inline constexpr int kMaxCarriedBcryptCost = 16;
+inline constexpr std::uint64_t kMaxCarriedArgon2MemoryKib = 1048576;
+inline constexpr std::uint64_t kMaxCarriedArgon2Iterations = 10;
+
+// Why the carried `value` (IsBcrypt or IsArgon2idPhc) asks more than those of a login, or "" when it does not.
+std::string CarriedCostTooHigh(const std::string& value);
 
 // True when `typed` (the password as the player typed it, before the original's sanitising) is the one the source
 // server stored. `account` is the account name (EOSERV and etheos hash it in lower case). Unknown schemes are false.

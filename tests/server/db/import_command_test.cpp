@@ -16,10 +16,13 @@
 
 #include <gtest/gtest.h>
 
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -66,7 +69,13 @@ public:
         std::ostringstream out;
         std::ostringstream err;
         std::istringstream in(stdinText);
-        const imp::Context context{"test", kVeritySqliteSchema, &out, &err, &in, {}, {}, {}};
+        imp::Context context{"test", kVeritySqliteSchema, &out, &err, &in, {}, {}, {}};
+        if (!environment_.empty()) {
+            context.env = [this](const std::string& name) -> std::optional<std::string> {
+                const auto it = environment_.find(name);
+                return it == environment_.end() ? std::nullopt : std::optional<std::string>(it->second);
+            };
+        }
         Outcome r;
         r.code = command(args, context);
         r.out = out.str();
@@ -98,8 +107,11 @@ public:
         c->open();
         c->exec(sql);
     }
+    // the environment the commands see (Context::env); none set: the process's own
+    void setEnvironment(const std::string& name, const std::string& value) { environment_[name] = value; }
 
 private:
+    std::map<std::string, std::string> environment_;
     EoservSource source_;
     fs::path target_;
     int backups_ = 0;
@@ -704,6 +716,85 @@ TEST(ImportCommand, AnImportAndSetPasswordLeaveNoResumeTokenBehind)
     op.exec(tokens + "('cc', 1, 1, 1, NULL), ('dd', 2, 2, 1, NULL)");
     ASSERT_EQ(op.run(imp::SetPassword, {op.target().string(), "alice"}, "NewPass1\n").code, imp::kExitDone);
     EXPECT_EQ(op.count("SELECT group_concat(token_hash) FROM endl_resume_tokens"), "dd"); // alice's (1) is gone
+}
+
+// The password file is named in the environment the command is given, as every other secret (Context::environment)
+TEST(ImportCommand, SetPasswordReadsThePasswordFileItsEnvironmentNames)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    const fs::path file = op.dir() / "new-password.txt";
+    std::ofstream(file) << "FromFile1\n";
+    op.setEnvironment("VERITY_SET_PASSWORD_FILE", file.string());
+    const Outcome r = op.run(imp::SetPassword, {op.target().string(), "alice"});
+    ASSERT_EQ(r.code, imp::kExitDone) << r.all();
+    const std::string hash = op.count("SELECT password_hash FROM endl_accounts WHERE account = 'alice'");
+    EXPECT_TRUE(verity::security::Verify(hash, "fromfile1"));
+}
+
+// A merge whose idents would pass the original's INT columns is refused before any write
+TEST(ImportCommand, AMergePastTheOriginalsIdentsIsRefused)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    op.exec("UPDATE endl_accounts SET ident = 2147483647");
+    op.exec("UPDATE endl_characters SET ident_account = 2147483647");
+    EoservSource other;
+    other.account("carol");
+    const Outcome r = op.importFrom(other, {"--merge"});
+    EXPECT_EQ(r.code, imp::kExitTargetNotReady) << r.all();
+    EXPECT_NE(r.all().find("past 2147483647"), std::string::npos) << r.all();
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_accounts"), "1");
+}
+
+// The default backup is named for the second it is taken: an import in the same second as another takes the next name
+TEST(ImportCommand, TwoImportsInOneSecondTakeTwoBackups)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    const fs::path before = fs::current_path();
+    fs::current_path(op.dir());
+    // every name of the next ten seconds taken already, as a run in that second would have taken it
+    fs::create_directories("backups");
+    const std::time_t now = std::time(nullptr);
+    for (std::time_t t = now; t < now + 10; ++t) {
+        std::tm tm{};
+#if defined(_WIN32)
+        gmtime_s(&tm, &t);
+#else
+        gmtime_r(&t, &tm);
+#endif
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y%m%dT%H%M%SZ", &tm);
+        std::ofstream(fs::path("backups") / (std::string("import-") + stamp + ".sqlite")) << "taken";
+    }
+    const Outcome r =
+        op.run(imp::ImportEoserv, {"--from", "sqlite:" + (op.dir() / "database.sdb").string(), "--salt-file",
+                                   (op.dir() / "salt.txt").string(), "--to", op.target().string()});
+    fs::current_path(before);
+    ASSERT_EQ(r.code, imp::kExitDone) << r.all();
+    std::size_t backups = 0;
+    for (const auto& entry : fs::directory_iterator(op.dir() / "backups")) {
+        backups += entry.path().filename().string().find("-2.sqlite") != std::string::npos ? 1U : 0U;
+    }
+    EXPECT_EQ(backups, 1U);
+}
+
+// No PasswordSalt in the source's config: EOSERV's default is used, as EOSERV used it, and the import says so
+TEST(ImportCommand, ASourceConfigWithoutPasswordSaltIsWarnedOf)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    std::ofstream(op.dir() / "config.ini") << "SeoseCompat = no\n";
+    const Outcome r =
+        op.run(imp::ImportEoserv, {"--from", "sqlite:" + (op.dir() / "database.sdb").string(), "--source-dir",
+                                   op.dir().string(), "--to", op.target().string(), "--backup",
+                                   (op.dir() / "backup.sqlite").string(), "--check", "--report", "json"});
+    EXPECT_EQ(r.code, imp::kExitDone) << r.all();
+    EXPECT_NE(r.err.find("no PasswordSalt"), std::string::npos) << r.err;
+    EXPECT_NE(r.out.find("\"defaulted\""), std::string::npos) << r.out;
 }
 
 TEST(ImportCommand, SetPasswordNeverTakesThePasswordFromTheCommandLine)

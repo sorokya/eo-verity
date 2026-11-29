@@ -7,11 +7,16 @@
 
 #include "db/Database.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace verity::db {
+
+// endl_import_passwords' salt and stored columns: VARCHAR(255). The import never gives them a longer value, which a
+// MariaDB without strict mode would cut without a word.
+inline constexpr std::size_t kImportPasswordColumnBytes = 255;
 
 inline constexpr const char* kImportPasswordsTable = "endl_import_passwords";
 inline constexpr const char* kImportRunsTable = "endl_import_runs";

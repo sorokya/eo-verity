@@ -1,6 +1,7 @@
 // verity-dbtool import-eoserv --source reoserv (docs/server/EOSERV_IMPORT.md 1.1 to 1.7, 2, 3, 6.3, 7.2): a REOSERV
 // database (data/migrations 0001 to 0003: normalised tables, numeric ids, UTF-8 text) into the original's rows.
 // REOSERV's ids are kept as the original's idents; its text is encoded to Windows-1252.
+#include "db/ImportTables.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
 #include "tools/import/Eoserv.h"
@@ -245,9 +246,20 @@ private:
 
     void password(long long ident, const std::string& sourceName, const std::string& key, const std::string& stored)
     {
-        if (!security::IsArgon2idPhc(tools::Trim(stored))) {
+        const std::string value = tools::Trim(stored);
+        std::string why;
+        if (!security::IsArgon2idPhc(value)) {
+            why = "the stored value is not an Argon2id PHC string";
+        } else if (const std::string cost = security::CarriedCostTooHigh(value); !cost.empty()) {
+            why = "the stored value asks too much of a login: " + cost;
+        } else if (value.size() > db::kImportPasswordColumnBytes ||
+                   sourceName.size() > db::kImportPasswordColumnBytes) {
+            why = "the stored value or the account name is longer than the " +
+                  std::to_string(db::kImportPasswordColumnBytes) + " bytes endl_import_passwords holds";
+        }
+        if (!why.empty()) {
             issue("password_reset_required", "accounts", key, "password_hash",
-                  "the stored value is not an Argon2id PHC string; set a password with verity-dbtool set-password");
+                  why + "; set a password with verity-dbtool set-password");
             ++report_.passwords["reset_required"];
             return;
         }

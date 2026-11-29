@@ -337,6 +337,31 @@ TEST(ImportEoserv, AnEtheosBcryptPasswordTheSaltAndNameFillNeedsAReset)
     EXPECT_EQ(r.report.passwords.at("reset_required"), 1U);
 }
 
+// The login checks a carried value on the server's thread: a bcrypt cost past 16 could stall it, and a PasswordSalt
+// longer than endl_import_passwords.salt would be cut there, so neither is carried
+TEST(ImportEoserv, AValueTooCostlyToCheckOrASaltTooLongToStoreNeedsAReset)
+{
+    const std::string costly = "$2y$17$CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS";
+    EoservSource source;
+    source.exec("ALTER TABLE accounts ADD COLUMN password_version INTEGER NOT NULL DEFAULT 2");
+    source.account("alice");
+    source.exec("UPDATE accounts SET password = '" + costly + "'");
+    Result r = convert(source);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 1U);
+    EXPECT_NE(reset[0].detail.find("bcrypt cost is 17"), std::string::npos) << reset[0].detail;
+    EoservSource sha;
+    sha.account("alice");
+    imp::Options o = options();
+    o.salt = std::string(256, 's');
+    r = convert(sha, o);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 1U);
+    EXPECT_NE(reset[0].detail.find("PasswordSalt is 256 bytes"), std::string::npos) << reset[0].detail;
+}
+
 TEST(ImportEoserv, AnEtheosValueOfNoKnownShapeNeedsAReset)
 {
     EoservSource source;

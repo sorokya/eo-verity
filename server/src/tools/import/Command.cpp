@@ -14,6 +14,7 @@
 #include "tools/import/Source.h"
 #include "verity/tools/Config.h"
 #include "verity/tools/OwnerOnlyFile.h"
+#include "verity/tools/Terminal.h"
 #include "verity/tools/Text.h"
 
 #include <algorithm>
@@ -290,6 +291,19 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
             if (in.saltFile.empty()) {
                 if (const std::string* salt = settings.get("PasswordSalt")) {
                     options.salt = *salt;
+                } else {
+                    // EOSERV's own default, which it hashed with too; but a server that set one elsewhere would leave
+                    // every carried password unable to match
+                    *context.err << "warning: " << in.sourceDir << "'s config has no PasswordSalt: EOSERV's default, "
+                                 << options.salt
+                                 << ", is used, as EOSERV used it (give --salt-file if it had another)\n";
+                    report.add(
+                        Issue{"defaulted",
+                              "config",
+                              "",
+                              "PasswordSalt",
+                              "the source's config has no PasswordSalt: EOSERV's default " + options.salt + " is used",
+                              {}});
                 }
             }
             const std::string* seose = settings.get("SeoseCompat");
@@ -416,9 +430,30 @@ db::MergeBase mergeBaseOf(db::Connection& target)
                          highestIdent(target, "endl_guilds"), highestIdent(target, "endl_banlist")};
 }
 
-// Every ident of `rows` moved past `base`, and each account's characters and carried password with it.
-void moveIdents(Converted& rows, const db::MergeBase& base)
+// Every ident of `rows` moved past `base`, and each account's characters and carried password with it. "" when done;
+// otherwise why not, with nothing moved: an ident past the original's INT columns, which a MariaDB without strict
+// mode would cut to its limit.
+std::string moveIdents(Converted& rows, const db::MergeBase& base)
 {
+    constexpr long long kMaxIdent = 2147483647;
+    std::string why;
+    auto check = [&](const std::vector<TargetRow>& table, const char* column, long long by, const char* what) {
+        for (const TargetRow& row : table) {
+            for (const auto& [name, value] : row) {
+                if (why.empty() && name == column && value && std::stoll(*value) > kMaxIdent - by) {
+                    why = std::string("the merged ") + what + " would take idents past " + std::to_string(kMaxIdent) +
+                          ", the original's INT column: nothing written";
+                }
+            }
+        }
+    };
+    check(rows.accounts, "ident", base.accounts, "accounts");
+    check(rows.characters, "ident", base.characters, "characters");
+    check(rows.guilds, "ident", base.guilds, "guilds");
+    check(rows.banlist, "ident", base.banlist, "bans");
+    if (!why.empty()) {
+        return why;
+    }
     auto shift = [](std::vector<TargetRow>& table, const char* column, long long by) {
         for (TargetRow& row : table) {
             for (auto& [name, value] : row) {
@@ -436,6 +471,7 @@ void moveIdents(Converted& rows, const db::MergeBase& base)
     for (ImportedPassword& password : rows.passwords) {
         password.ident += base.accounts;
     }
+    return "";
 }
 
 } // namespace
@@ -789,7 +825,13 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 return finish(report, kExitTargetNotReady, json, reportFile, context);
             }
             mergeBase = mergeBaseOf(*target);
-            moveIdents(rows, *mergeBase);
+            if (const std::string why = moveIdents(rows, *mergeBase); !why.empty()) {
+                for (auto& [table, count] : report.counts) {
+                    count.written = 0;
+                }
+                report.note = why;
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
         } catch (const std::exception& e) {
             report.note = std::string("the target: ") + e.what();
             return finish(report, kExitRuntime, json, reportFile, context);
@@ -863,7 +905,13 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         }
     } else {
         if (backup.empty()) {
-            backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
+            // a second import in the same second takes the next free name
+            const std::string stamp = "import-" + utcStamp();
+            const char* extension = mysql ? ".sql" : ".sqlite";
+            backup = (fs::path("backups") / (stamp + extension)).string();
+            for (int n = 2; fs::exists(backup); ++n) {
+                backup = (fs::path("backups") / (stamp + "-" + std::to_string(n) + extension)).string();
+            }
         }
         if (fs::exists(backup)) {
             return usage("the backup file " + backup + " exists already: give a new one with --backup");
@@ -1247,7 +1295,8 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
         db::Config database;
         security::PasswordPolicy policy;
         if (!config.empty()) {
-            const auto settings = app::LoadSettings(config);
+            const auto settings =
+                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
             security::ValidatePolicy(settings.passwords);
             database = settings.database;
             policy = settings.passwords;
@@ -1260,11 +1309,22 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
             return kExitTargetNotReady;
         }
         std::string password;
-        if (const char* file = std::getenv("VERITY_SET_PASSWORD_FILE"); file != nullptr && *file != '\0') {
-            std::istringstream lines(tools::ReadFile(file));
+        if (const auto file = context.environment("VERITY_SET_PASSWORD_FILE"); file && !file->empty()) {
+            std::istringstream lines(tools::ReadFile(*file));
             std::getline(lines, password);
         } else if (context.in != nullptr) {
-            std::getline(*context.in, password);
+            // typed at a terminal: asked for, and not shown
+            const bool terminal = context.in == &std::cin && tools::StdinIsTerminal();
+            if (terminal) {
+                *context.err << "password for " << OriginalSanitize(positional.back()) << ": " << std::flush;
+            }
+            {
+                const tools::StdinEchoOff hidden(terminal);
+                std::getline(*context.in, password);
+            }
+            if (terminal) {
+                *context.err << "\n";
+            }
         }
         while (!password.empty() && (password.back() == '\r' || password.back() == '\n')) {
             password.pop_back();

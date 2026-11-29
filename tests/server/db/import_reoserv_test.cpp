@@ -257,6 +257,24 @@ TEST(ImportReoserv, Utf8TextBecomesTheClientsCodePage)
     EXPECT_EQ(issues(r.report, "text_unmappable").size(), 1U);
 }
 
+// An Argon2id value asking more than 1 GiB or 10 passes of the login that checks it is not carried
+TEST(ImportReoserv, AHashTooCostlyToCheckNeedsAReset)
+{
+    ReoservSource source;
+    source.account(1, "alice",
+                   "$argon2id$v=19$m=2097152,t=2,p=1$cmVvc2VydmZpeHR1cmUwMQ$"
+                   "/I8S3CBmv2t/b2I14kkCPjGJhsjnJh2y");
+    source.account(2, "erin",
+                   "$argon2id$v=19$m=19456,t=11,p=1$cmVvc2VydmZpeHR1cmUwMg$"
+                   "x1/JD7YulNIp4KLnxgA/H2U1Ja51NCBX");
+    const Result r = convert(source);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 2U);
+    EXPECT_NE(reset[0].detail.find("memory is 2097152 KiB"), std::string::npos) << reset[0].detail;
+    EXPECT_NE(reset[1].detail.find("passes are 11"), std::string::npos) << reset[1].detail;
+}
+
 TEST(ImportReoserv, ARustCryptoHashIsCarriedAndChecksAsTyped)
 {
     ReoservSource source;

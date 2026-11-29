@@ -1,5 +1,6 @@
 #include "tools/import/Eoserv.h"
 
+#include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
@@ -203,9 +204,15 @@ private:
             } else if (!security::BcryptCarries(options_.salt, account)) {
                 why = "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted "
                       "any password for this account";
+            } else if (const std::string cost = security::CarriedCostTooHigh(stored); !cost.empty()) {
+                why = "the stored value asks too much of a login: " + cost;
             }
         } else {
             why = "etheos password_version " + std::to_string(version) + " is not a kind etheos makes";
+        }
+        if (why.empty() && options_.salt.size() > db::kImportPasswordColumnBytes) {
+            why = "PasswordSalt is " + std::to_string(options_.salt.size()) + " bytes, more than the " +
+                  std::to_string(db::kImportPasswordColumnBytes) + " endl_import_passwords.salt holds";
         }
         if (!why.empty()) {
             issue("password_reset_required", "accounts", key, "password",

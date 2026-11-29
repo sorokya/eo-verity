@@ -10,7 +10,9 @@ extern "C" {
 
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
+#include <sstream>
 
 namespace verity::security {
 
@@ -155,6 +157,48 @@ bool IsArgon2idPhc(const std::string& value)
         dollars += c == '$' ? 1U : 0U;
     }
     return dollars == 5 && value.back() != '$';
+}
+
+std::string CarriedCostTooHigh(const std::string& value)
+{
+    if (IsBcrypt(value)) {
+        const int cost = ((value[4] - '0') * 10) + (value[5] - '0');
+        return cost > kMaxCarriedBcryptCost ? "its bcrypt cost is " + std::to_string(cost) + ", past the " +
+                                                  std::to_string(kMaxCarriedBcryptCost) + " a login may spend"
+                                            : std::string();
+    }
+    if (!IsArgon2idPhc(value)) {
+        return "";
+    }
+    // $argon2id$v=19$m=M,t=T,p=P$...: the parameters between the third and the fourth '$'
+    const std::size_t start = value.find('$', 10) + 1;
+    const std::string parameters = value.substr(start, value.find('$', start) - start);
+    std::uint64_t memoryKib = 0;
+    std::uint64_t iterations = 0;
+    std::istringstream in(parameters);
+    std::string part;
+    while (std::getline(in, part, ',')) {
+        const std::size_t equals = part.find('=');
+        const std::string digits = equals == std::string::npos ? std::string() : part.substr(equals + 1);
+        if (digits.empty() || digits.size() > 12 || digits.find_first_not_of("0123456789") != std::string::npos) {
+            return "its Argon2id parameters (" + parameters + ") cannot be read";
+        }
+        const std::uint64_t n = std::stoull(digits);
+        if (part.compare(0, equals, "m") == 0) {
+            memoryKib = n;
+        } else if (part.compare(0, equals, "t") == 0) {
+            iterations = n;
+        }
+    }
+    if (memoryKib > kMaxCarriedArgon2MemoryKib) {
+        return "its Argon2id memory is " + std::to_string(memoryKib) + " KiB, past the " +
+               std::to_string(kMaxCarriedArgon2MemoryKib) + " a login may spend";
+    }
+    if (iterations > kMaxCarriedArgon2Iterations) {
+        return "its Argon2id passes are " + std::to_string(iterations) + ", past the " +
+               std::to_string(kMaxCarriedArgon2Iterations) + " a login may spend";
+    }
+    return "";
 }
 
 bool VerifyImported(const std::string& scheme, const std::string& salt, const std::string& stored,
