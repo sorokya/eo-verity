@@ -36,6 +36,7 @@ if(VERITY_BUILD_TESTS)
         coverage/tests/coverage_test.cpp
         doctor/tests/doctor_test.cpp
         test/tests/suite_test.cpp
+        test/tests/halves_test.cpp
         release/tests/archive_test.cpp
         release/tests/fonts_test.cpp
         release/tests/release_test.cpp)

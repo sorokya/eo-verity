@@ -1,5 +1,5 @@
 """The two programs' own start-up work, run as processes on temporary folders: no server folder, game data, network
-or port. test_quick.py runs it with the build's programs; alone:
+or port. verity-test's server half runs it with the build's programs; alone:
 
     VERITY_DBTOOL=<verity-dbtool> VERITY_SERVER=<verity-server> python -I server/tools/test_programs.py
 
@@ -26,9 +26,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import runner  # noqa: E402  (the shared child-process helpers)
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
 import db as import_source  # noqa: E402
 
@@ -39,10 +36,17 @@ TOKEN_COLUMNS = ("token_hash", "ident_account", "ident_character", "issued", "ex
 TOKENS = [("a" * 64, 2, 5, 1700000000, 1700000300), ("b" * 64, 1, 3, 1700000010, None)]
 
 
+def low_priority_kwargs() -> dict:
+    """The lowest CPU priority (Idle on Windows, nice 19 elsewhere), with no console window."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.IDLE_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW}
+    return {"preexec_fn": lambda: os.nice(19)}  # noqa: PLW1509 - nice before exec is the point
+
+
 def run(program: str, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None,
         ) -> subprocess.CompletedProcess:
     return subprocess.run([program, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=120, **runner.low_priority_kwargs())
+                          text=True, encoding="utf-8", errors="replace", timeout=120, **low_priority_kwargs())
 
 
 def rows(db: Path, table: str) -> list[tuple]:
@@ -84,7 +88,7 @@ def insert(table: str, names: list[str], values: list, with_columns: bool = True
     return f"INSERT INTO `{table}`{listed} VALUES ({','.join(literal(v) for v in values)});\n"
 
 
-@unittest.skipUnless(DBTOOL, "needs VERITY_DBTOOL (the built verity-dbtool; test_quick.py sets it)")
+@unittest.skipUnless(DBTOOL, "needs VERITY_DBTOOL (the built verity-dbtool; verity-test's server half sets it)")
 class Dbtool(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="verity_dbtool_", ignore_cleanup_errors=True)
@@ -236,7 +240,7 @@ class Dbtool(unittest.TestCase):
         self.assertTrue(out.read_bytes().startswith(b"-- verity-dbtool export of "))
 
 
-@unittest.skipUnless(SERVER, "needs VERITY_SERVER (the built verity-server; test_quick.py sets it)")
+@unittest.skipUnless(SERVER, "needs VERITY_SERVER (the built verity-server; verity-test's server half sets it)")
 class ServerFolder(unittest.TestCase):
     def start(self, root: Path) -> subprocess.CompletedProcess:
         # Only these settings: none of the caller's VERITY_ variables (a port, a database) reaches the run.

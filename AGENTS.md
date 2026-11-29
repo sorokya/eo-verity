@@ -95,7 +95,7 @@ tools and tests.
 | `client/adapt/` | client features the game code calls through one ledgered line (draw rate, reconnect, prefetch, 0.3.29K fixes, others' TP) | ours |
 | `platform/` | VCL, TDx/DirectX, Win32, Winsock stand-ins over SDL3 and the browser | ours |
 | `client/web/` | the page: loader, touch, controls, settings, presentation, service worker | ours |
-| `client/tools/` | `build.py`, `check.py`, `test_quick.py`, `assets.py`, `egfpatch.py`, `source_diff.py` | ours |
+| `client/tools/` | `build.py`, `check.py`, `assets.py`, `egfpatch.py`, `source_diff.py` | ours |
 | `presets/0.0.28/`, `presets/0.3.29k/` | drop-in server fragment and site files per client version | ours |
 | `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |

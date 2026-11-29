@@ -53,10 +53,6 @@ STAGES = ["format", "tools", "inventory", "ledger", "native", "sanitize", "web",
           "compat"]
 
 
-# Every run()'s output, line by line, for a caller that reads it (test_quick.py's skip lines).
-ALL_OUTPUT: list[str] = []
-
-
 def run(cmd: list[str], cwd: str = REPO, env: dict | None = None) -> int:
     """Runs cmd at the lowest priority, passing its output through as it comes (a long build shows its progress)."""
     print("+", " ".join(cmd), flush=True)
@@ -64,9 +60,7 @@ def run(cmd: list[str], cwd: str = REPO, env: dict | None = None) -> int:
     preexec = None if os.name == "nt" else (lambda: os.nice(19))
     child = subprocess.Popen(cmd, cwd=cwd, env=env, creationflags=flags, preexec_fn=preexec, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, errors="replace")
-    ALL_OUTPUT.append(f"+ {' '.join(cmd)}\n")
     for line in child.stdout:
-        ALL_OUTPUT.append(line)
         sys.stdout.write(line)
         sys.stdout.flush()
     return child.wait()

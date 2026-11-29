@@ -1,10 +1,9 @@
 // verity-test: the developer suite, every deterministic test of the server and the client, with one summary.
 //
 // It needs no game data, browser or network: what needs those is a release gate (AGENTS.md, "Done means"). The
-// halves are server/tools/test_quick.py and client/tools/test_quick.py, each run on Python (FindPython) as its own
-// process at the lowest CPU priority, its output passed through. Each prints a line "SKIPPED: <what>: <why>" for
-// anything it left out, and the summary lists those lines, each half's time and its result. The exit code is 1 when
-// a half fails (or is missing from the checkout), else 0.
+// halves are the server's (ServerHalf.h) and the client's (ClientHalf.h), their steps' children run at the lowest CPU
+// priority, their output passed through. Each prints a line "SKIPPED: <what>: <why>" for anything it left out, and the
+// summary lists those lines, each half's time and its result. The exit code is 1 when a half fails, else 0.
 //
 // Before anything is configured, the tools the chosen halves need are checked as verity-doctor checks them (clang-cl
 // on PATH for the server presets, among others): a missing one stops the run with the doctor's fix, so no configure
@@ -23,15 +22,20 @@
 
 namespace verity::suite {
 
-// One half: its name, its script (in the repository), and the command that runs it (the script and the half's
-// options are appended).
-struct Half {
-    std::string name;
-    std::filesystem::path script;
-    std::vector<std::string> command;
+// What a half is given: its options (after verity-test's --), the repository it runs in, and where its output goes.
+struct HalfRun {
+    std::vector<std::string> args;
+    std::filesystem::path repo;
+    std::function<void(std::string_view)> print;
 };
 
-// The repository's halves (their scripts relative to its root), run by `python`.
+// One half: its name and what runs it, returning its exit code.
+struct Half {
+    std::string name;
+    std::function<int(const HalfRun&)> run;
+};
+
+// The repository's halves, their Python steps run by `python`.
 std::vector<Half> Halves(const std::string& python);
 
 // The doctor's parts and the build folders (under build/) each half needs.
