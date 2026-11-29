@@ -148,7 +148,10 @@ void CheckImportedPassword(Dbtables::TQuery* query, const AnsiString& packet, co
     }
     const int ident = query->FieldByName("ident")->AsInteger;
     if (!bytes(query->FieldByName("password_hash")->AsString).empty()) {
-        return; // its first login is done: the carried password is never checked again
+        // its first login is done and wrote the hash: the carried password is never checked again
+        const std::lock_guard<std::mutex> lock(importedMutex);
+        imported().erase(ident);
+        return;
     }
     ImportedPassword carried;
     {
@@ -180,10 +183,10 @@ void CheckImportedPassword(Dbtables::TQuery* query, const AnsiString& packet, co
     if (!rule.empty()) {
         matched.hash = security::Hash(rule, security::Policy());
     }
+    // The carried value stays until the account has its hash: the login may still be refused after the password
+    // (banned, online already, a second connection), and then no hash is written. A login that finds the hash drops
+    // it (above).
     const std::lock_guard<std::mutex> lock(importedMutex);
-    if (!rule.empty()) {
-        imported().erase(ident);
-    }
     pending() = matched;
 }
 

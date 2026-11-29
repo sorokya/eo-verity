@@ -123,7 +123,23 @@ TEST(ImportedLogin, TheCarriedPasswordIsCheckedAsThePlayerTypedIt)
     EXPECT_FALSE(storedHash(imported.world(), "alice").has_value());
     EXPECT_EQ(port::ImportedPasswordCount(), 1U);
     EXPECT_EQ(imported.login("10.0.0.3", "Secret#1"), LoginReply_Ok);
+    // the next login finds the hash that one wrote, and the carried value goes
+    EXPECT_TRUE(accepted(imported.login("10.0.0.4", "secret1")));
     EXPECT_EQ(port::ImportedPasswordCount(), 0U);
+}
+
+// The password is checked before the ban and the other refusals: a refused login writes no hash, so the carried value
+// must still be there for the next one
+TEST(ImportedLogin, ALoginRefusedAfterThePasswordKeepsTheCarriedPassword)
+{
+    Imported imported;
+    open(imported.world())->exec("UPDATE endl_accounts SET banned = 1 WHERE account = 'alice'");
+    EXPECT_EQ(imported.login("10.0.0.1", "Secret#1"), LoginReply_Banned);
+    EXPECT_FALSE(storedHash(imported.world(), "alice").has_value());
+    EXPECT_EQ(port::ImportedPasswordCount(), 1U);
+    open(imported.world())->exec("UPDATE endl_accounts SET banned = 0 WHERE account = 'alice'");
+    EXPECT_EQ(imported.login("10.0.0.2", "Secret#1"), LoginReply_Ok);
+    EXPECT_TRUE(storedHash(imported.world(), "alice").has_value());
 }
 
 TEST(ImportedLogin, TheHashTheFirstLoginStoresIsOfTheOriginalsFormOfThePassword)
