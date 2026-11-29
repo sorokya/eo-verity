@@ -10,6 +10,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -316,6 +317,36 @@ TEST(ResumeMessage, ParsesVerbAndFields)
 TEST(ResumeToken, IsStoredAsItsSha256)
 {
     EXPECT_EQ(verity::resume::HashToken("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+// A connection whose user may not run DDL, as the user verity-dbtool setup --mysql makes (SELECT, INSERT, UPDATE and
+// DELETE only): every CREATE fails, as MariaDB refuses one even with IF NOT EXISTS.
+class NoDdl final : public verity::db::Connection {
+public:
+    explicit NoDdl(std::unique_ptr<verity::db::Connection> inner) : inner_(std::move(inner)) {}
+    void open() override { inner_->open(); }
+    void close() override { inner_->close(); }
+    bool isOpen() const override { return inner_->isOpen(); }
+    std::unique_ptr<verity::db::ResultSet> query(const std::string& sql) override { return inner_->query(sql); }
+    long long exec(const std::string& sql) override
+    {
+        if (sql.rfind("CREATE", 0) == 0) {
+            throw verity::db::Error("CREATE command denied to user");
+        }
+        return inner_->exec(sql);
+    }
+
+private:
+    std::unique_ptr<verity::db::Connection> inner_;
+};
+
+TEST_F(Resume, StartsWithoutTheCreateRightWhenTheTableIsThere)
+{
+    service_.reset(); // the fixture's start made the table
+    Service service(
+        verity::resume::Settings{}, std::make_unique<NoDdl>(verity::db::MakeSqliteConnection(path_.string())), content_,
+        [this] { return now_; }, [this](const std::string& line) { log_.push_back(line); });
+    EXPECT_NO_THROW(service.start());
 }
 
 } // namespace

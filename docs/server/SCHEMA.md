@@ -76,8 +76,9 @@ puts the backup back. Keep the backup safe, or delete it: it holds the reversibl
 ## Resume tokens: endl_resume_tokens
 
 The seamless reconnect (ADAPTATIONS.md A-RESUME, PROTOCOL-EXT.md) keeps its tokens in a table of its own. The server
-creates it at start-up when it is missing, on SQLite and on MariaDB/MySQL alike. It is not part of the original
-install script, so the generated schema files leave it out:
+creates it at start-up when it is missing, on SQLite and on MariaDB/MySQL alike, and runs no `CREATE` when it is there,
+so a database user with only SELECT, INSERT, UPDATE and DELETE (`verity-dbtool setup --mysql`) is enough. It is not
+part of the original install script, so the generated schema files leave it out:
 
 ```
 CREATE TABLE IF NOT EXISTS endl_resume_tokens (token_hash VARCHAR(64) NOT NULL PRIMARY KEY,

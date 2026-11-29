@@ -14,6 +14,16 @@ namespace {
 
 constexpr std::size_t kTokenBytes = 32;
 
+bool tableThere(db::Connection& c)
+{
+    try {
+        c.query(std::string("SELECT 1 FROM ") + kTokensTable + " LIMIT 1");
+        return true;
+    } catch (const db::Error&) {
+        return false;
+    }
+}
+
 bool valueChar(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' ||
@@ -166,7 +176,11 @@ void Service::start()
     if (!db_->isOpen()) {
         db_->open();
     }
-    db_->exec(kTokensSchema);
+    // A database made by verity-dbtool setup --mysql has the table, and its user lacks the CREATE right, which MariaDB
+    // checks before it sees that the table is there (EOSERV_IMPORT.md 9.1): the table is made only when it is missing.
+    if (!tableThere(*db_)) {
+        db_->exec(kTokensSchema);
+    }
     const std::int64_t now = now_();
     if (!settings_.enabled) {
         db_->exec("DELETE FROM endl_resume_tokens");
