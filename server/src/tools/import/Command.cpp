@@ -34,12 +34,12 @@ namespace {
 
 const char* const kUsage =
     "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
-    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos]\n"
+    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
     "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
     "                                   [--report-file FILE] [--backup FILE] [--replace] [--resume]\n"
     "                                   [--accept-loss | --accept-loss-file FILE]\n"
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
-    "       that stopped\n";
+    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file\n";
 
 std::string readFile(const std::string& path)
 {
@@ -327,10 +327,13 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     if (to.empty() == config.empty()) {
         return usage("give the target with --to or --config (one of them)");
     }
-    if (sourceDir.empty() && saltFile.empty()) {
+    const std::string requested = report.sourceKind;
+    // EOSERV and etheos hash with their PasswordSalt, from their config; REOSERV has none (2.1). Without --source,
+    // the source's kind says whether it is needed (below).
+    const bool noSalt = sourceDir.empty() && saltFile.empty();
+    if (noSalt && (requested == "eoserv" || requested == "etheos")) {
         return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
     }
-    const std::string requested = report.sourceKind;
     report.sourceKind.clear();
 
     // -- the source
@@ -343,12 +346,11 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
     report.sourceEngine = source.engine;
-    if (!DetectSchema(source, requested == "reoserv" ? "" : requested, report)) {
+    if (!DetectSchema(source, requested, report)) {
         return finish(report, kExitSourceUnknown, json, reportFile, context);
     }
-    if (requested == "reoserv") {
-        report.note = "--source reoserv was given, but this is an " + report.sourceKind + " database";
-        return finish(report, kExitSourceUnknown, json, reportFile, context);
+    if (noSalt && report.sourceKind != "reoserv") {
+        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
     }
 
     Options options;
@@ -366,6 +368,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             if (!fs::is_directory(sourceDir)) {
                 return usage("--source-dir " + sourceDir + " is not a folder");
             }
+        }
+        if (!sourceDir.empty() && report.sourceKind != "reoserv") {
             const auto settings = ReadEoservConfig(sourceDir);
             if (saltFile.empty()) {
                 const auto it = settings.find("PasswordSalt");

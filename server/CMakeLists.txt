@@ -136,10 +136,12 @@ add_library(verity_schema STATIC "${CMAKE_CURRENT_BINARY_DIR}/schema_sql.cpp" "$
 # tests link too.
 add_library(verity_import STATIC
     src/tools/import/Command.cpp
+    src/tools/import/Convert.cpp
     src/tools/import/Eoserv.cpp
     src/tools/import/Json.cpp
     src/tools/import/Load.cpp
     src/tools/import/Report.cpp
+    src/tools/import/Reoserv.cpp
     src/tools/import/Source.cpp
     src/tools/OwnerOnlyFile.cpp
     src/tools/Setup.cpp)

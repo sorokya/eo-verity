@@ -1,6 +1,6 @@
-// verity-dbtool import-eoserv's conversion (docs/server/EOSERV_IMPORT.md, sections 1 to 3): an EOSERV or etheos
-// database, as Source read it, into the rows of the original's endl_accounts, endl_characters, endl_guilds and
-// endl_banlist, and the carried passwords of endl_import_passwords, with every issue in the report.
+// verity-dbtool import-eoserv's conversion (docs/server/EOSERV_IMPORT.md, sections 1 to 3 and 6.3): an EOSERV, etheos
+// or REOSERV database, as Source read it, into the rows of the original's endl_accounts, endl_characters, endl_guilds
+// and endl_banlist, and the carried passwords of endl_import_passwords, with every issue in the report.
 #pragma once
 
 #include "db/Database.h"
@@ -16,12 +16,25 @@
 
 namespace verity::import {
 
+// A translated quest in world-map.json: its id in the original (its NPC's vendor id) and version, each state's index
+// in the translated quest, each counting state's counter slot, and (when given) the source quest's state names in
+// file order, which REOSERV's progress counts in.
+struct WorldQuest {
+    long long id = 0;
+    long long version = 0;
+    std::map<std::string, int> states;   // state name (lower case) -> index in the translated quest
+    std::map<std::string, int> counters; // state name -> its one KilledNpcs rule's counter slot, 0 to 4
+    bool hasSourceStates = false;
+    std::vector<std::string> sourceStates; // source_states: the source's state names (lower case), in file order
+};
+
 // import/world-map.json (14.1), format 1.
 struct WorldMap {
     bool given = false;
     int defaultHome = 0;
-    std::map<std::string, int> homes;           // a home.ini name (lower case) -> its index in din001.eid
-    std::size_t quests = 0;                     // translated quests (their progress is carried from D3 on)
+    std::map<std::string, int> homes;           // a home.ini name, or a REOSERV inn's name (lower case) -> its index
+    std::size_t quests = 0;                     // translated quests
+    std::map<long long, WorldQuest> questMap;   // by source quest id
     std::map<std::string, long long> pubCounts; // "eif", "enf", "esf", "ecf" -> records
 };
 
@@ -43,9 +56,9 @@ using TargetRow = std::vector<std::pair<std::string, Value>>;
 
 struct ImportedPassword {
     long long ident = 0;
-    std::string scheme; // "eoserv-sha256"
-    std::string salt;
-    std::string stored; // Argon2id PHC string over the SHA-256 hex
+    std::string scheme; // security/ImportedPassword.h: eoserv-sha256, etheos-bcrypt or reoserv-argon2id
+    std::string salt;   // PasswordSalt; REOSERV: the account name as REOSERV stored it
+    std::string stored; // the scheme's value (eoserv-sha256: Argon2id PHC string over the SHA-256 hex)
 };
 
 struct Converted {
@@ -60,9 +73,12 @@ struct Converted {
 // schema_unknown issue, or a note) when the source is none the importer takes; the run then stops with exit 5.
 bool DetectSchema(const Source& source, const std::string& requestedKind, Report& report);
 
-// Every mapping of 1.2 to 1.6. Issues go into the report; an error issue (duplicate_name) means nothing may be
-// written. report.counts gets read/written/skipped per table.
+// Every mapping of 1.2 to 1.6, for the kind DetectSchema put in report.sourceKind. Issues go into the report; an
+// error issue (duplicate_name) means nothing may be written. report.counts gets read/written/skipped per table.
 Converted Convert(const Source& source, const Options& options, Report& report);
+
+// The REOSERV half of Convert (Reoserv.cpp), with its quest progress (6.3).
+Converted ConvertReoserv(const Source& source, const Options& options, Report& report);
 
 // SHA-256 over the source's rows in key order and `options`: the same source and options give the same value.
 std::string Fingerprint(const Source& source, const std::string& options);

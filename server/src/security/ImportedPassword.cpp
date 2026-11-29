@@ -53,6 +53,36 @@ std::string lower(std::string s)
 
 } // namespace
 
+std::string Cp1252ToUtf8(const std::string& bytes)
+{
+    // encoding_rs's WINDOWS_1252 (the WHATWG table), which eolib decodes the client's strings with: 0x80 to 0x9F by
+    // the table, its five unassigned bytes as the C1 control of the same number, the rest as Latin-1.
+    static const unsigned high[32] = {0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+                                      0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+                                      0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+                                      0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
+    std::string out;
+    out.reserve(bytes.size());
+    for (const char c : bytes) {
+        const auto b = static_cast<unsigned char>(c);
+        unsigned code = b;
+        if (b >= 0x80 && b < 0xA0) {
+            code = high[b - 0x80];
+        }
+        if (code < 0x80) {
+            out += static_cast<char>(code);
+        } else if (code < 0x800) {
+            out += static_cast<char>(0xC0U | (code >> 6U));
+            out += static_cast<char>(0x80U | (code & 0x3FU));
+        } else {
+            out += static_cast<char>(0xE0U | (code >> 12U));
+            out += static_cast<char>(0x80U | ((code >> 6U) & 0x3FU));
+            out += static_cast<char>(0x80U | (code & 0x3FU));
+        }
+    }
+    return out;
+}
+
 std::string WrapEoservSha256(const std::string& sha256Hex, const PasswordPolicy& policy)
 {
     return Hash(lower(sha256Hex), policy);
@@ -133,8 +163,9 @@ bool VerifyImported(const std::string& scheme, const std::string& salt, const st
         return VerifyBcrypt(stored, salt + lower(account) + typed);
     }
     if (scheme == kSchemeReoservArgon2id) {
-        // REOSERV validate_password: Argon2id over username + password, the username as REOSERV stored it (`salt`).
-        return IsArgon2idPhc(stored) && Verify(stored, salt + typed);
+        // REOSERV validate_password: Argon2id over username + password, the username as REOSERV stored it (`salt`),
+        // the password as eolib decoded the client's bytes (Windows-1252) into a Rust string, so UTF-8.
+        return IsArgon2idPhc(stored) && Verify(stored, salt + Cp1252ToUtf8(typed));
     }
     return false;
 }

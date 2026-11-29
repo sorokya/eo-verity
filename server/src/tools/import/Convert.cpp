@@ -1,0 +1,281 @@
+#include "tools/import/Convert.h"
+
+#include <cctype>
+#include <ctime>
+#include <exception>
+
+namespace verity::import::detail {
+
+// ---- values ------------------------------------------------------------------------------------------------------
+
+std::string lower(std::string s)
+{
+    for (char& c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::string trim(const std::string& s)
+{
+    const std::size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) {
+        return "";
+    }
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+
+std::string nameKey(const std::string& s)
+{
+    std::string k = lower(s);
+    while (!k.empty() && k.back() == ' ') {
+        k.pop_back();
+    }
+    return k;
+}
+
+long long toInt(const Value& v, long long otherwise)
+{
+    if (!v || v->empty()) {
+        return otherwise;
+    }
+    try {
+        std::size_t used = 0;
+        const long long n = std::stoll(*v, &used);
+        return n;
+    } catch (const std::exception&) {
+        return otherwise;
+    }
+}
+
+std::string toText(const Value& v)
+{
+    return v ? *v : std::string();
+}
+
+Value text(const std::string& s)
+{
+    return Value(s);
+}
+
+Value number(long long n)
+{
+    return Value(std::to_string(n));
+}
+
+Value date(long long unixTime)
+{
+    if (unixTime <= 0) {
+        return std::nullopt;
+    }
+    const auto t = static_cast<std::time_t>(unixTime);
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    char buf[16];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
+    return Value(std::string(buf));
+}
+
+long long unixTimeOf(const std::string& datetime)
+{
+    const std::string s = trim(datetime);
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int se = 0;
+    auto digits = [&](std::size_t at, std::size_t n, int& out) {
+        if (s.size() < at + n) {
+            return false;
+        }
+        out = 0;
+        for (std::size_t i = at; i < at + n; ++i) {
+            if (std::isdigit(static_cast<unsigned char>(s[i])) == 0) {
+                return false;
+            }
+            out = (out * 10) + (s[i] - '0');
+        }
+        return true;
+    };
+    if (!digits(0, 4, y) || s.size() < 10 || s[4] != '-' || s[7] != '-' || !digits(5, 2, mo) || !digits(8, 2, d) ||
+        mo < 1 || mo > 12 || d < 1 || d > 31) {
+        return 0;
+    }
+    if (s.size() >= 19 && (s[10] == ' ' || s[10] == 'T') && s[13] == ':' && s[16] == ':') {
+        if (!digits(11, 2, h) || !digits(14, 2, mi) || !digits(17, 2, se)) {
+            return 0;
+        }
+    }
+    // days from 1970-01-01 in the proleptic Gregorian calendar (H. Hinnant's days_from_civil)
+    const int yy = y - (mo <= 2 ? 1 : 0);
+    const int era = (yy >= 0 ? yy : yy - 399) / 400;
+    const int yoe = yy - (era * 400);
+    const int doy = ((153 * (mo + (mo > 2 ? -3 : 9))) + 2) / 5 + d - 1;
+    const int doe = (yoe * 365) + (yoe / 4) - (yoe / 100) + doy;
+    const long long days = (static_cast<long long>(era) * 146097) + doe - 719468;
+    return (days * 86400) + (h * 3600LL) + (mi * 60LL) + se;
+}
+
+// ---- text: Windows-1252, the client's code page (3.1) -------------------------------------------------------------
+
+namespace {
+
+// The Windows-1252 byte of a code point, or -1.
+int cp1252Of(unsigned code)
+{
+    if (code < 0x80 || (code >= 0xA0 && code <= 0xFF)) {
+        return static_cast<int>(code);
+    }
+    static const std::pair<unsigned, int> specials[] = {
+        {0x20AC, 0x80}, {0x201A, 0x82}, {0x0192, 0x83}, {0x201E, 0x84}, {0x2026, 0x85}, {0x2020, 0x86}, {0x2021, 0x87},
+        {0x02C6, 0x88}, {0x2030, 0x89}, {0x0160, 0x8A}, {0x2039, 0x8B}, {0x0152, 0x8C}, {0x017D, 0x8E}, {0x2018, 0x91},
+        {0x2019, 0x92}, {0x201C, 0x93}, {0x201D, 0x94}, {0x2022, 0x95}, {0x2013, 0x96}, {0x2014, 0x97}, {0x02DC, 0x98},
+        {0x2122, 0x99}, {0x0161, 0x9A}, {0x203A, 0x9B}, {0x0153, 0x9C}, {0x017E, 0x9E}, {0x0178, 0x9F}};
+    for (const auto& [u, b] : specials) {
+        if (u == code) {
+            return b;
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+std::string fromUtf8(const std::string& s, bool& unmappable)
+{
+    std::string out;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        unsigned code = 0;
+        std::size_t len = 0;
+        if (b < 0x80) {
+            code = b;
+            len = 1;
+        } else if ((b & 0xE0U) == 0xC0U) {
+            code = b & 0x1FU;
+            len = 2;
+        } else if ((b & 0xF0U) == 0xE0U) {
+            code = b & 0x0FU;
+            len = 3;
+        } else if ((b & 0xF8U) == 0xF0U) {
+            code = b & 0x07U;
+            len = 4;
+        }
+        bool ok = len > 0 && i + len <= s.size();
+        for (std::size_t k = 1; ok && k < len; ++k) {
+            const auto c = static_cast<unsigned char>(s[i + k]);
+            ok = (c & 0xC0U) == 0x80U;
+            code = (code << 6U) | (c & 0x3FU);
+        }
+        const int mapped = ok ? cp1252Of(code) : -1;
+        if (mapped < 0) {
+            out += '?';
+            unmappable = true;
+            i += ok ? len : 1;
+            continue;
+        }
+        out += static_cast<char>(mapped);
+        i += len;
+    }
+    return out;
+}
+
+// ---- the base ----------------------------------------------------------------------------------------------------
+
+std::string ConverterBase::clientText(const Value& v, const std::string& table, const std::string& key,
+                                      const std::string& field)
+{
+    std::string s = toText(v);
+    if (utf8_) {
+        bool unmappable = false;
+        s = fromUtf8(s, unmappable);
+        if (unmappable) {
+            issue("text_unmappable", table, key, field, "a character with no Windows-1252 form became '?'");
+        }
+    }
+    return s;
+}
+
+std::string ConverterBase::fit(const std::string& s, std::size_t width, const std::string& table,
+                               const std::string& key, const std::string& field)
+{
+    if (s.size() <= width) {
+        return s;
+    }
+    issue("text_truncated", table, key, field,
+          std::to_string(s.size()) + " characters; the original's column holds " + std::to_string(width));
+    return s.substr(0, width);
+}
+
+long long ConverterBase::clamp(long long v, long long low, long long high, const std::string& table,
+                               const std::string& key, const std::string& field, const char* code)
+{
+    if (v >= low && v <= high) {
+        return v;
+    }
+    const long long used = v < low ? low : high;
+    issue(code, table, key, field, "source value " + std::to_string(v) + ", value used " + std::to_string(used));
+    return used;
+}
+
+void ConverterBase::issue(const std::string& code, const std::string& table, const std::string& key,
+                          const std::string& field, const std::string& detail, Entries lost)
+{
+    report_.add(Issue{code, table, key, field, detail, std::move(lost)});
+}
+
+void ConverterBase::checkId(long long id, const char* pub, const std::string& key, const std::string& field)
+{
+    const auto it = options_.world.pubCounts.find(pub);
+    if (id > 0 && it != options_.world.pubCounts.end() && id > it->second) {
+        issue("item_unknown", "characters", key, field,
+              "id " + std::to_string(id) + " is past the " + std::to_string(it->second) + " records of the " + pub +
+                  " pub: kept");
+    }
+}
+
+std::pair<std::string, std::string> ConverterBase::blob(const Entries& entries, const std::string& key,
+                                                        const char* field)
+{
+    Entries lost;
+    auto columns = OriginalBlob(entries, lost);
+    if (!lost.empty()) {
+        issue("blob_overflow", "characters", key, field,
+              std::to_string(entries.size()) + " entries; " + std::to_string(lost.size()) +
+                  " did not fit the original's two 255-byte columns",
+              lost);
+    }
+    return columns;
+}
+
+void ConverterBase::reportBaseStats(std::size_t written)
+{
+    // hp_max, mp_max and sp_max are in no source's table: they are replayed from the level (LevelBase), and the
+    // original drew one of each level's points with random(2), so they are an estimate.
+    if (written > 0) {
+        issue("base_stats_estimated", "characters", "", "level",
+              "hp_max, mp_max and sp_max of " + std::to_string(written) +
+                  " character(s) are replayed from the level: from hp 10, tp 10, sp 20 at level 0, each level adds "
+                  "hp 2 + r + level/10, tp 2 + r and sp 1 + level/20, with r = 1 on even levels (the original drew "
+                  "r with random(2)), each at most 64000; a character's real values may differ by a few points");
+    }
+}
+
+void ConverterBase::notCarriedTables(const std::set<std::string>& read)
+{
+    for (const auto& [name, table] : source_.tables) {
+        if (read.count(name) != 0 || table.rows.empty()) {
+            continue;
+        }
+        issue("table_not_carried", "", "table=" + name, "",
+              std::to_string(table.rows.size()) + " rows: the original has no such table");
+    }
+}
+
+} // namespace verity::import::detail

@@ -55,14 +55,16 @@ if(TARGET verity_vcl)
     endif()
     gtest_discover_tests(server_tests DISCOVERY_TIMEOUT 60)
 
-    # The import from EOSERV and etheos (docs/server/EOSERV_IMPORT.md): each mapping, the carried password, the report.
-    add_executable(import_tests db/import_eoserv_test.cpp db/import_command_test.cpp db/import_load_test.cpp
-        db/setup_test.cpp security/import_password_test.cpp
+    # The import from EOSERV, etheos and REOSERV (docs/server/EOSERV_IMPORT.md): each mapping, the carried password,
+    # the report.
+    add_executable(import_tests db/import_eoserv_test.cpp db/import_reoserv_test.cpp db/import_command_test.cpp
+        db/import_load_test.cpp db/setup_test.cpp security/import_password_test.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)
     target_link_libraries(import_tests PRIVATE verity_import verity_vcl verity_schema GTest::gtest GTest::gtest_main)
     target_compile_definitions(import_tests PRIVATE
         VERITY_IMPORT_REPORT_SCHEMA="${PROJECT_SOURCE_DIR}/docs/server/import-report.schema.json"
-        VERITY_ACCEPT_LOSS_SCHEMA="${PROJECT_SOURCE_DIR}/docs/server/accept-loss.schema.json")
+        VERITY_ACCEPT_LOSS_SCHEMA="${PROJECT_SOURCE_DIR}/docs/server/accept-loss.schema.json"
+        VERITY_IMPORT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/import/db")
     verity_strict_warnings(import_tests)
     verity_semantics(import_tests)
     gtest_discover_tests(import_tests DISCOVERY_TIMEOUT 60)

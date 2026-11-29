@@ -123,7 +123,13 @@ TEST(ImportCommand, AnUnusableCommandLineIsExitTwo)
     EXPECT_EQ(op.import({"--check", "--dry-run"}).code, imp::kExitUsage);
     EXPECT_EQ(op.import({"--report", "xml"}).code, imp::kExitUsage);
     EXPECT_EQ(op.import({"--frobnicate"}).code, imp::kExitUsage);
-    EXPECT_EQ(op.run(imp::ImportEoserv, {"--from", "sqlite:x", "--to", "y"}).code, imp::kExitUsage); // no salt
+    // no salt: --source eoserv needs one before anything is read; without --source, an EOSERV source needs one
+    EXPECT_EQ(op.run(imp::ImportEoserv, {"--from", "sqlite:x", "--to", "y", "--source", "eoserv"}).code,
+              imp::kExitUsage);
+    EXPECT_EQ(op.run(imp::ImportEoserv,
+                     {"--from", "sqlite:" + (op.dir() / "database.sdb").string(), "--to", op.target().string()})
+                  .code,
+              imp::kExitUsage);
 }
 
 TEST(ImportCommand, ATargetThatIsNotReadyIsExitFour)

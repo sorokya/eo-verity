@@ -208,7 +208,7 @@ from.
   - A dump that does have token rows (an export by 1.0.0 or 1.0.1, or a mysqldump) still imports: the table is made
     with the server's own schema and the rows go in. The server deletes the expired ones when it starts.
   - `verity-dbtool upgrade-schema`, `migrate-passwords` and `restore-accounts`: see [security] below.
-  - `verity-dbtool setup --sqlite <db.sqlite>` makes a new database for an import from EOSERV or etheos: the
+  - `verity-dbtool setup --sqlite <db.sqlite>` makes a new database for an import from EOSERV, etheos or REOSERV: the
     original's tables, the `password_hash` column and the import tables (SCHEMA.md). With `--check` it only
     reports what is there.
   - `verity-dbtool setup --mysql --user <name> [--host 127.0.0.1] [--port 3306] [--database endless_db]
@@ -230,9 +230,11 @@ from.
       the settings file, only those that are missing; a key with another value is left as it is, with a warning.
     - Names that go into SQL (`--database`, `--user`, `--admin-user`) must be 1 to 32 of A-Z, a-z, 0-9 and `_`.
   - `verity-dbtool import-eoserv --from sqlite:<database.sdb> --to <db.sqlite> [--source-dir <folder>]
-    [--world-map <world-map.json>]` (or `--from dump:<file.sql>`) fills that database from an EOSERV or etheos one.
-    `--source-dir` is the source server's folder, read for `PasswordSalt` and `SeoseCompat` (or give the salt with
-    `--salt-file`). `--check` reports and `--dry-run` converts into a scratch copy; neither writes the target.
+    [--world-map <world-map.json>]` (or `--from dump:<file.sql>`) fills that database from an EOSERV, etheos or
+    REOSERV one. `--source-dir` is an EOSERV or etheos server's folder, read for `PasswordSalt` and `SeoseCompat` (or
+    give the salt with `--salt-file`); a REOSERV source needs neither, since REOSERV hashes with no salt. A REOSERV
+    database must be one its own migrations have brought up to date (start REOSERV once); its ids are kept, its text
+    is encoded to Windows-1252, and its quest progress is carried through `--world-map`'s `source_states`. `--check` reports and `--dry-run` converts into a scratch copy; neither writes the target.
     Every run that would lose data stops with exit code 3 unless given `--accept-loss`, or `--accept-loss-file
     <file.json>` listing the losses accepted (docs/server/accept-loss.schema.json; the run goes on only when the list
     covers every loss, and otherwise names what it leaves out); `--report json` prints the

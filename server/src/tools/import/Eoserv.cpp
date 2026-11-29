@@ -2,11 +2,11 @@
 
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
+#include "tools/import/Convert.h"
 #include "tools/import/Json.h"
 
 #include <algorithm>
 #include <cctype>
-#include <ctime>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -16,150 +16,22 @@ namespace verity::import {
 
 namespace {
 
-// ---- values ------------------------------------------------------------------------------------------------------
+using detail::ConverterBase;
+using detail::date;
+using detail::lower;
+using detail::nameKey;
+using detail::number;
+using detail::text;
+using detail::toInt;
+using detail::toText;
+using detail::trim;
 
-std::string lower(std::string s)
-{
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
+// ---- the conversion: EOSERV and etheos ---------------------------------------------------------------------------
 
-std::string trim(const std::string& s)
-{
-    const std::size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) {
-        return "";
-    }
-    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
-}
-
-// The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
-std::string nameKey(const std::string& s)
-{
-    std::string k = lower(s);
-    while (!k.empty() && k.back() == ' ') {
-        k.pop_back();
-    }
-    return k;
-}
-
-long long toInt(const Value& v, long long otherwise = 0)
-{
-    if (!v || v->empty()) {
-        return otherwise;
-    }
-    try {
-        std::size_t used = 0;
-        const long long n = std::stoll(*v, &used);
-        return n;
-    } catch (const std::exception&) {
-        return otherwise;
-    }
-}
-
-std::string toText(const Value& v)
-{
-    return v ? *v : std::string();
-}
-
-Value text(const std::string& s)
-{
-    return Value(s);
-}
-
-Value number(long long n)
-{
-    return Value(std::to_string(n));
-}
-
-// A Unix time as the DATE the original writes ("YYYY-MM-DD", UTC).
-Value date(long long unixTime)
-{
-    if (unixTime <= 0) {
-        return std::nullopt;
-    }
-    const auto t = static_cast<std::time_t>(unixTime);
-    std::tm tm{};
-#if defined(_WIN32)
-    gmtime_s(&tm, &t);
-#else
-    gmtime_r(&t, &tm);
-#endif
-    char buf[16];
-    std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
-    return Value(std::string(buf));
-}
-
-// ---- text: Windows-1252, the client's code page (3.1) -------------------------------------------------------------
-
-// The Windows-1252 byte of a code point, or -1.
-int cp1252Of(unsigned code)
-{
-    if (code < 0x80 || (code >= 0xA0 && code <= 0xFF)) {
-        return static_cast<int>(code);
-    }
-    static const std::pair<unsigned, int> specials[] = {
-        {0x20AC, 0x80}, {0x201A, 0x82}, {0x0192, 0x83}, {0x201E, 0x84}, {0x2026, 0x85}, {0x2020, 0x86}, {0x2021, 0x87},
-        {0x02C6, 0x88}, {0x2030, 0x89}, {0x0160, 0x8A}, {0x2039, 0x8B}, {0x0152, 0x8C}, {0x017D, 0x8E}, {0x2018, 0x91},
-        {0x2019, 0x92}, {0x201C, 0x93}, {0x201D, 0x94}, {0x2022, 0x95}, {0x2013, 0x96}, {0x2014, 0x97}, {0x02DC, 0x98},
-        {0x2122, 0x99}, {0x0161, 0x9A}, {0x203A, 0x9B}, {0x0153, 0x9C}, {0x017E, 0x9E}, {0x0178, 0x9F}};
-    for (const auto& [u, b] : specials) {
-        if (u == code) {
-            return b;
-        }
-    }
-    return -1;
-}
-
-// UTF-8 to Windows-1252; a character with no Windows-1252 form (or a broken sequence) becomes '?'.
-std::string fromUtf8(const std::string& s, bool& unmappable)
-{
-    std::string out;
-    std::size_t i = 0;
-    while (i < s.size()) {
-        const auto b = static_cast<unsigned char>(s[i]);
-        unsigned code = 0;
-        std::size_t len = 0;
-        if (b < 0x80) {
-            code = b;
-            len = 1;
-        } else if ((b & 0xE0U) == 0xC0U) {
-            code = b & 0x1FU;
-            len = 2;
-        } else if ((b & 0xF0U) == 0xE0U) {
-            code = b & 0x0FU;
-            len = 3;
-        } else if ((b & 0xF8U) == 0xF0U) {
-            code = b & 0x07U;
-            len = 4;
-        }
-        bool ok = len > 0 && i + len <= s.size();
-        for (std::size_t k = 1; ok && k < len; ++k) {
-            const auto c = static_cast<unsigned char>(s[i + k]);
-            ok = (c & 0xC0U) == 0x80U;
-            code = (code << 6U) | (c & 0x3FU);
-        }
-        const int mapped = ok ? cp1252Of(code) : -1;
-        if (mapped < 0) {
-            out += '?';
-            unmappable = true;
-            i += ok ? len : 1;
-            continue;
-        }
-        out += static_cast<char>(mapped);
-        i += len;
-    }
-    return out;
-}
-
-// ---- the conversion ----------------------------------------------------------------------------------------------
-
-class Converter {
+class Converter : ConverterBase {
 public:
     Converter(const Source& source, const Options& options, Report& report)
-        : source_(source), options_(options), report_(report)
+        : ConverterBase(source, options, report, source.textEncoding == "utf-8")
     {
     }
 
@@ -169,59 +41,11 @@ public:
         accounts();
         bans();
         characters();
-        notCarriedTables();
+        notCarriedTables({"accounts", "characters", "guilds", "bans"});
         return std::move(out_);
     }
 
 private:
-    // A source text in the client's code page; `table`/`key`/`field` name it in an issue.
-    std::string clientText(const Value& v, const std::string& table, const std::string& key, const std::string& field)
-    {
-        std::string s = toText(v);
-        if (source_.textEncoding == "utf-8") {
-            bool unmappable = false;
-            s = fromUtf8(s, unmappable);
-            if (unmappable) {
-                issue("text_unmappable", table, key, field, "a character with no Windows-1252 form became '?'");
-            }
-        }
-        return s;
-    }
-
-    // `s` held to the original's column width; a longer value is cut and reported.
-    std::string fit(const std::string& s, std::size_t width, const std::string& table, const std::string& key,
-                    const std::string& field)
-    {
-        if (s.size() <= width) {
-            return s;
-        }
-        issue("text_truncated", table, key, field,
-              std::to_string(s.size()) + " characters; the original's column holds " + std::to_string(width));
-        return s.substr(0, width);
-    }
-
-    long long clamp(long long v, long long low, long long high, const std::string& table, const std::string& key,
-                    const std::string& field, const char* code = "value_clamped")
-    {
-        if (v >= low && v <= high) {
-            return v;
-        }
-        const long long used = v < low ? low : high;
-        issue(code, table, key, field, "source value " + std::to_string(v) + ", value used " + std::to_string(used));
-        return used;
-    }
-
-    void issue(const std::string& code, const std::string& table, const std::string& key, const std::string& field,
-               const std::string& detail, std::vector<std::pair<long long, long long>> lost = {})
-    {
-        report_.add(Issue{code, table, key, field, detail, std::move(lost)});
-    }
-
-    static Value get(const Table& t, const Row& r, const char* column)
-    {
-        return t.has(column) ? r[t.index(column)] : std::nullopt;
-    }
-
     // -- guilds (1.4)
     void guilds()
     {
@@ -517,15 +341,7 @@ private:
             out_.characters.push_back(std::move(row));
             ++count.written;
         }
-        // hp_max, mp_max and sp_max are not in EOSERV's table: they are replayed from the level (LevelBase), and the
-        // original drew one of each level's points with random(2), so they are an estimate.
-        if (count.written > 0) {
-            issue("base_stats_estimated", "characters", "", "level",
-                  "hp_max, mp_max and sp_max of " + std::to_string(count.written) +
-                      " character(s) are replayed from the level: from hp 10, tp 10, sp 20 at level 0, each level adds "
-                      "hp 2 + r + level/10, tp 2 + r and sp 1 + level/20, with r = 1 on even levels (the original drew "
-                      "r with random(2)), each at most 64000; a character's real values may differ by a few points");
-        }
+        reportBaseStats(count.written);
     }
 
     void character(const Table& t, const Row& r, const std::string& key, TargetRow& row)
@@ -601,28 +417,13 @@ private:
         put("stat_constitution", number(clamp(intOf("con"), 0, 64000, table, key, "con")));
         put("stat_charisma", number(clamp(intOf("cha"), 0, 64000, table, key, "cha")));
         paperdoll(t, r, key, row);
-        const auto inventory = list(t, r, key, "inventory", true, "eif");
-        std::vector<std::pair<long long, long long>> lost;
-        auto [inv1, inv2] = OriginalBlob(inventory, lost);
-        if (!lost.empty()) {
-            issue("blob_overflow", table, key, "inventory", overflow(inventory.size(), lost.size()), lost);
-        }
+        const auto [inv1, inv2] = blob(list(t, r, key, "inventory", true, "eif"), key, "inventory");
         put("invblob", text(inv1));
         put("invblob2", text(inv2));
-        const auto bank = list(t, r, key, "bank", false, "eif");
-        lost.clear();
-        auto [bank1, bank2] = OriginalBlob(bank, lost);
-        if (!lost.empty()) {
-            issue("blob_overflow", table, key, "bank", overflow(bank.size(), lost.size()), lost);
-        }
+        const auto [bank1, bank2] = blob(list(t, r, key, "bank", false, "eif"), key, "bank");
         put("invblob3", text(bank1));
         put("invblob4", text(bank2));
-        const auto spells = list(t, r, key, "spells", false, "esf");
-        lost.clear();
-        auto [skill1, skill2] = OriginalBlob(spells, lost);
-        if (!lost.empty()) {
-            issue("blob_overflow", table, key, "spells", overflow(spells.size(), lost.size()), lost);
-        }
+        const auto [skill1, skill2] = blob(list(t, r, key, "spells", false, "esf"), key, "spells");
         put("skillblob", text(skill1));
         put("skillblob2", text(skill2));
         put("skillblob3", text(""));
@@ -649,12 +450,6 @@ private:
         if (!trim(toText(get(t, r, "vars"))).empty()) {
             issue("field_dropped", table, key, "vars", "the original has no quest variables");
         }
-    }
-
-    static std::string overflow(std::size_t entries, std::size_t lostCount)
-    {
-        return std::to_string(entries) + " entries; " + std::to_string(lostCount) +
-               " did not fit the original's two 255-byte columns";
     }
 
     long long home(const Table& t, const Row& r, const std::string& key)
@@ -696,16 +491,6 @@ private:
         }
     }
 
-    void checkId(long long id, const char* pub, const std::string& key, const std::string& field)
-    {
-        const auto it = options_.world.pubCounts.find(pub);
-        if (id > 0 && it != options_.world.pubCounts.end() && id > it->second) {
-            issue("item_unknown", "characters", key, field,
-                  "id " + std::to_string(id) + " is past the " + std::to_string(it->second) + " records of the " + pub +
-                      " pub: kept");
-        }
-    }
-
     // EOSERV ItemUnserialize / SpellUnserialize: "id,n;" each; an entry EOSERV itself discards (an id outside
     // 1..65535, an amount under 1) is left out the same way.
     std::vector<std::pair<long long, long long>> list(const Table& t, const Row& r, const std::string& key,
@@ -735,22 +520,6 @@ private:
         return entries;
     }
 
-    void notCarriedTables()
-    {
-        static const std::set<std::string> read = {"accounts", "characters", "guilds", "bans"};
-        for (const auto& [name, table] : source_.tables) {
-            if (read.count(name) != 0 || table.rows.empty()) {
-                continue;
-            }
-            issue("table_not_carried", "", "table=" + name, "",
-                  std::to_string(table.rows.size()) + " rows: the original has no such table");
-        }
-    }
-
-    const Source& source_;
-    const Options& options_;
-    Report& report_;
-    Converted out_;
     std::map<std::string, std::string> guildNames_; // tag key -> the name written
     std::map<std::string, long long> accountIdent_; // name key -> ident
     std::map<long long, long long> accountCreated_; // ident -> created
@@ -761,6 +530,59 @@ private:
 } // namespace
 
 // ---- public ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// One entry of world-map.json's quests (14.1): {"id", "version", "states", "counters"[, "source_states"]}.
+WorldQuest readQuest(const std::string& path, const std::string& where, const JsonValue& entry)
+{
+    auto bad = [&](const std::string& what) { return SourceError(path + ": " + where + what); };
+    if (entry.kind != JsonValue::Kind::Object) {
+        throw bad(" is not an object");
+    }
+    WorldQuest quest;
+    auto numberOf = [&](const char* key, long long& out) {
+        const JsonValue* v = entry.find(key);
+        if (v == nullptr || v->kind != JsonValue::Kind::Number) {
+            throw bad(std::string(".") + key + " is not a number");
+        }
+        out = v->number;
+    };
+    numberOf("id", quest.id);
+    numberOf("version", quest.version);
+    auto indexes = [&](const char* key, std::map<std::string, int>& out) {
+        const JsonValue* v = entry.find(key);
+        if (v == nullptr) {
+            return;
+        }
+        if (v->kind != JsonValue::Kind::Object) {
+            throw bad(std::string(".") + key + " is not an object");
+        }
+        for (const auto& [name, index] : v->members) {
+            if (index.kind != JsonValue::Kind::Number) {
+                throw bad(std::string(".") + key + "." + name + " is not a number");
+            }
+            out[lower(name)] = static_cast<int>(index.number);
+        }
+    };
+    indexes("states", quest.states);
+    indexes("counters", quest.counters);
+    if (const JsonValue* order = entry.find("source_states"); order != nullptr) {
+        if (order->kind != JsonValue::Kind::Array) {
+            throw bad(".source_states is not a list");
+        }
+        quest.hasSourceStates = true;
+        for (const JsonValue& name : order->items) {
+            if (name.kind != JsonValue::Kind::String) {
+                throw bad(".source_states holds something other than a state name");
+            }
+            quest.sourceStates.push_back(lower(name.text));
+        }
+    }
+    return quest;
+}
+
+} // namespace
 
 WorldMap ReadWorldMap(const std::string& path)
 {
@@ -795,6 +617,19 @@ WorldMap ReadWorldMap(const std::string& path)
     }
     if (const JsonValue* quests = doc.find("quests"); quests != nullptr && quests->kind == JsonValue::Kind::Object) {
         map.quests = quests->members.size();
+        for (const auto& [sourceId, entry] : quests->members) {
+            long long id = 0;
+            try {
+                std::size_t used = 0;
+                id = std::stoll(sourceId, &used);
+                if (used != sourceId.size()) {
+                    throw std::invalid_argument(sourceId);
+                }
+            } catch (const std::exception&) {
+                throw SourceError(path + ": quests." + sourceId + " is not a quest id");
+            }
+            map.questMap[id] = readQuest(path, "quests." + sourceId, entry);
+        }
     }
     if (const JsonValue* pubs = doc.find("pub_counts"); pubs != nullptr && pubs->kind == JsonValue::Kind::Object) {
         for (const auto& [kind, n] : pubs->members) {
@@ -812,9 +647,7 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
     const Table* characters = source.table("characters");
     if (source.table("account") != nullptr ||
         (accounts != nullptr && (accounts->has("password_hash") || accounts->has("name")))) {
-        report.sourceKind = "reoserv";
-        report.note = "this is a REOSERV database: its import comes in a later step (D2)";
-        return false;
+        return detail::DetectReoserv(source, requestedKind, report);
     }
     if (accounts == nullptr || characters == nullptr) {
         report.add(Issue{"schema_unknown",
@@ -868,6 +701,9 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
 
 Converted Convert(const Source& source, const Options& options, Report& report)
 {
+    if (report.sourceKind == "reoserv") {
+        return ConvertReoserv(source, options, report);
+    }
     return Converter(source, options, report).run();
 }
 

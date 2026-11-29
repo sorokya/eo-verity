@@ -10,8 +10,8 @@
 //   and checked with the vendored crypt_blowfish. bcrypt reads only the first 72 bytes of its input, so an account
 //   whose salt and name fill them was open to any password at the source: it is not carried (BcryptCarries).
 // reoserv-argon2id: REOSERV stores Argon2id(name + password) as a PHC string (RustCrypto's argon2, its defaults), the
-//   name as REOSERV keeps it. It is kept as it is; `salt` holds that name, so the check does not depend on how the
-//   original's CHAR(16) column stores it.
+//   name as REOSERV keeps it and the password as UTF-8. It is kept as it is; `salt` holds that name, so the check does
+//   not depend on how the original's CHAR(16) column stores it.
 #pragma once
 
 #include "security/Password.h"
@@ -46,6 +46,9 @@ bool BcryptCarries(const std::string& salt, const std::string& name);
 
 // bcrypt(`input`) under `stored`'s settings equals `stored`, compared in constant time.
 bool VerifyBcrypt(const std::string& stored, const std::string& input);
+
+// The client's Windows-1252 bytes as UTF-8, as REOSERV's eolib decodes them (WHATWG windows-1252).
+std::string Cp1252ToUtf8(const std::string& bytes);
 
 // True when `value` is an Argon2id PHC string libsodium reads ($argon2id$v=19$m=...,t=...,p=...$salt$hash).
 bool IsArgon2idPhc(const std::string& value);

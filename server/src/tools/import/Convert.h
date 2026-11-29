@@ -1,0 +1,76 @@
+// What the EOSERV/etheos and REOSERV conversions share (docs/server/EOSERV_IMPORT.md, sections 1 and 3): the value
+// helpers, Windows-1252 text, and a base class that holds the run's source, options, report and rows and puts each
+// issue into the report. Internal to verity-dbtool import-eoserv.
+#pragma once
+
+#include "tools/import/Eoserv.h"
+
+#include <cstdint>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace verity::import::detail {
+
+std::string lower(std::string s);
+std::string trim(const std::string& s);
+// The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
+std::string nameKey(const std::string& s);
+long long toInt(const Value& v, long long otherwise = 0);
+std::string toText(const Value& v);
+Value text(const std::string& s);
+Value number(long long n);
+// A Unix time as the DATE the original writes ("YYYY-MM-DD", UTC); NULL for 0 or less.
+Value date(long long unixTime);
+// "YYYY-MM-DD[ HH:MM:SS]" (a SQL DATETIME, UTC) as Unix time; 0 when it is none.
+long long unixTimeOf(const std::string& datetime);
+// UTF-8 to Windows-1252; a character with no Windows-1252 form (or a broken sequence) becomes '?' and sets
+// `unmappable`.
+std::string fromUtf8(const std::string& s, bool& unmappable);
+
+using Entries = std::vector<std::pair<long long, long long>>;
+
+// DetectSchema for a database with REOSERV's tables (Reoserv.cpp): fills report.sourceKind and sourceSchema; false for
+// a legacy REOSERV database, one missing a table or column the import reads, or another --source than reoserv.
+bool DetectReoserv(const Source& source, const std::string& requestedKind, Report& report);
+
+class ConverterBase {
+protected:
+    ConverterBase(const Source& source, const Options& options, Report& report, bool utf8)
+        : source_(source), options_(options), report_(report), utf8_(utf8)
+    {
+    }
+
+    // A source text in the client's code page; `table`/`key`/`field` name it in an issue.
+    std::string clientText(const Value& v, const std::string& table, const std::string& key, const std::string& field);
+    // `s` held to the original's column width; a longer value is cut and reported.
+    std::string fit(const std::string& s, std::size_t width, const std::string& table, const std::string& key,
+                    const std::string& field);
+    long long clamp(long long v, long long low, long long high, const std::string& table, const std::string& key,
+                    const std::string& field, const char* code = "value_clamped");
+    void issue(const std::string& code, const std::string& table, const std::string& key, const std::string& field,
+               const std::string& detail, Entries lost = {});
+    static Value get(const Table& t, const Row& r, const char* column)
+    {
+        return t.has(column) ? r[t.index(column)] : std::nullopt;
+    }
+    // An id past the imported pub's records (world-map.json pub_counts): a warning, kept.
+    void checkId(long long id, const char* pub, const std::string& key, const std::string& field);
+    // The two 255-byte columns of a list; what does not fit is reported as blob_overflow.
+    std::pair<std::string, std::string> blob(const Entries& entries, const std::string& key, const char* field);
+    // hp_max, mp_max and sp_max replayed from the level (LevelBase), reported once for `written` characters.
+    void reportBaseStats(std::size_t written);
+    // The source's tables with rows that the conversion did not read.
+    void notCarriedTables(const std::set<std::string>& read);
+
+    const Source& source_;
+    const Options& options_;
+    Report& report_;
+    Converted out_;
+
+private:
+    bool utf8_;
+};
+
+} // namespace verity::import::detail
