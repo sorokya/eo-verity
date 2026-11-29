@@ -8,6 +8,9 @@ package's page. They run on Windows, Linux and macOS and need only Python 3.10 o
 
 - `assets.py`, `soundfont.py`, `startup-assets.json`: the asset step. `egfpatch.py` and
   `startup-assets-0.3.29k.json`: the same step for the 0.3.29K client (below).
+- `verity_worldtool.py` and `worldimport/`: the world tool. `import` moves an EOSERV or etheos server's world (pubs,
+  maps, shops, skill masters, drops, homes, news) into a new copy of your 0.0.28 GameServer folder, and `verify`
+  checks a server folder as the original reads it. `python3 verity_worldtool.py --help` lists the options.
 - `fonts/`: the client's two faces, MS Sans Serif and Arial, drawn from freely licensed fonts (Wine's MS Sans Serif
   replacement, LGPL 2.1 or later, and Liberation Sans, SIL Open Font License 1.1; `fonts/README.txt`, which says what
   was changed, and the licence files beside it; `fonts/source/` holds the MS Sans Serif face's source and the

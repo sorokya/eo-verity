@@ -11,7 +11,8 @@ Builds, then packs, into out/release/ (or --out):
   eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, egfpatch.py, soundfont.py,
                                              startup-assets.json, startup-assets-0.3.29k.json) with the
                                              client's faces drawn from freely licensed fonts
-                                             (tools/release/fonts.py), for any OS with Python
+                                             (tools/release/fonts.py), and the world tool
+                                             (verity_worldtool.py, worldimport/), for any OS with Python
   SHA256SUMS                                 the packages' SHA-256
 Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
 LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time. The presets/ folder's
@@ -128,6 +129,9 @@ WEB_SITE = ("site/index.html", "site/verity_client.js", "site/verity_client.wasm
             "site/verity-build.js", "site/verity-site.json", "site/verity-version.json")
 # 1.1.0 (docs/VERSIONS_PLAN.md): the 0.3 graphics updates' module, 0.3.29K's start-up list, and the presets.
 TOOLS_SINCE_1_1 = ("egfpatch.py", "startup-assets-0.3.29k.json")
+# 1.3.0: the world tool (docs/server/EOSERV_IMPORT.md 8.1), its package of modules beside it.
+WORLD_MODULES = ("__init__.py", "eo.py", "eoserv.py", "eoserv_config.py", "pubs.py", "report.py", "serverpubs.py")
+TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for name in WORLD_MODULES)
 # 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
 # one client (3.3), and each page's verity-version.json is its own build's.
 SITE_0329K = "site-0.3.29k"
@@ -168,10 +172,10 @@ PACKAGES = {
                    COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",),
                    (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2))),
     "tools": Package("tools", "zip",
-                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1
+                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1 + TOOLS_SINCE_1_3
                      + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
                      COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"),
-                     (("1.1.0", TOOLS_SINCE_1_1),)),
+                     (("1.1.0", TOOLS_SINCE_1_1), ("1.3.0", TOOLS_SINCE_1_3))),
 }
 
 
@@ -421,6 +425,8 @@ def music_licence() -> bytes:
 def tools_files(ver: str, fonts: dict[str, bytes]) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "tools" / "QUICKSTART.md")
     for name in ("assets.py", "egfpatch.py", "soundfont.py", "startup-assets.json", "startup-assets-0.3.29k.json"):
+        files[name] = read(REPO / "client" / "tools" / name)
+    for name in TOOLS_SINCE_1_3:
         files[name] = read(REPO / "client" / "tools" / name)
     files["LICENSE-GeneralUser-GS.txt"] = music_licence()
     files.update(fonts)

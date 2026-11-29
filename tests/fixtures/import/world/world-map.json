@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "source": "eoserv",
+  "default_home": 0,
+  "homes": {
+    "newbland": 0,
+    "aeven": 2,
+    "camp": 3
+  },
+  "quests": {},
+  "pub_counts": {
+    "eif": 1000,
+    "enf": 8,
+    "esf": 5,
+    "ecf": 3
+  }
+}

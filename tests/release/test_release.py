@@ -58,7 +58,7 @@ def web() -> dict[str, bytes]:
 
 def tools() -> dict[str, bytes]:
     files = common()
-    for path in release.TOOLS_FILES + release.TOOLS_SINCE_1_1:
+    for path in release.TOOLS_FILES + release.TOOLS_SINCE_1_1 + release.TOOLS_SINCE_1_3:
         files[path] = f"# {path}\n".encode()
     files.update(drawn_fonts())
     return files
@@ -324,6 +324,18 @@ class PresetsTest(unittest.TestCase):
             packed = release.tools_files("1.1.0", drawn_fonts())
         self.assertEqual(packed[name], (REPO / "client" / "tools" / name).read_bytes())
         self.assertIn("stages", json.loads(packed[name]))
+
+    def test_the_tools_package_ships_the_world_tool_from_1_3_0(self) -> None:
+        files = {path: data for path, data in tools().items() if path not in release.TOOLS_SINCE_1_3}
+        self.assertEqual(checked(release.PACKAGES["tools"], files, "1.2.0"), [])
+        self.assertEqual(sorted(checked(release.PACKAGES["tools"], files, "1.3.0")),
+                         sorted(f"{path}: required and missing" for path in release.TOOLS_SINCE_1_3))
+        on_disk = sorted(path.name for path in (REPO / "client" / "tools" / "worldimport").glob("*.py"))
+        self.assertEqual(on_disk, sorted(release.WORLD_MODULES))  # a new module is packed, or this fails
+        with mock.patch.object(release, "music_licence", return_value=b"licence"):
+            packed = release.tools_files("1.3.0", drawn_fonts())
+        for path in release.TOOLS_SINCE_1_3:
+            self.assertEqual(packed[path], (REPO / "client" / "tools" / path).read_bytes())
 
     def test_the_web_package_holds_0329ks_page_from_1_1_0(self) -> None:
         web_package = release.PACKAGES["web"]

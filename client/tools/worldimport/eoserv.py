@@ -1,0 +1,658 @@
+"""The import of an EOSERV or etheos world (EOSERV_IMPORT.md sections 4, 5 and 8.3; step B1).
+
+The source's own settings name its files (config.ini and what it includes, as EOSERV reads them, with EOSERV's
+defaults). Everything is converted in memory first (`convert`), with every issue recorded in the report; only then is
+anything written (`write`), into a new folder: a copy of the operator's 0.0.28 GameServer folder (--base) with the
+converted world laid over it.
+
+What the original needs and how it is made:
+  pub/ client pubs    re-split into 900-record parts (250 for classes), the header copied (pubs.py)
+  maps/               copied, NNNNN.emf, maps 1 to Maps
+  pub/dts001.esf      shops.ini; a trade's max amount is min(MaxShopBuy, 100), since the original bans a player who
+                      buys more than 100 at once [code: Packets.cpp AC_BUY]
+  pub/dsm001.emf      skills.ini
+  pub/dtd001.edf      drops.ini; odds as DropRateMode 3 gives them: one roll, at most one drop, in proportion
+  pub/din001.eid      home.ini; the default inn is record 0; an inn's record is its innkeeper's vendor id - 1
+  pub/ttd001.etf      empty: EOSERV has no npc talk (etheos's speech.ini is step B2)
+  config/news.ini     news.txt's news lines (its first line is the welcome message: joinmessage)
+  import/world-map.json, import/server.ini.proposed   for the database import, and the operator
+Quests are step B3: here every source quest is copied to quests-source/ and reported as not carried.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+
+from . import eo, pubs, serverpubs
+from .eoserv_config import Config, ConfigError, explode, read_file, to_float, to_int
+from .report import Report
+
+# EOSERV's defaults for the keys the import reads ([E] src/eoserv_config.cpp; etheos's are the same).
+DEFAULTS = {
+    "EIF": "./data/pub/dat001.eif", "ENF": "./data/pub/dtn001.enf", "ESF": "./data/pub/dsl001.esf",
+    "ECF": "./data/pub/dat001.ecf", "NewsFile": "./data/news.txt", "DropsFile": "./data/drops.ini",
+    "ShopsFile": "./data/shops.ini", "ArenasFile": "./data/arenas.ini", "FormulasFile": "./data/formulas.ini",
+    "HomeFile": "./data/home.ini", "SkillsFile": "./data/skills.ini", "SpeechFile": "./data/speech.ini",
+    "MapDir": "./data/maps/", "Maps": "278", "QuestDir": "./data/quests/", "Quests": "0", "StartMap": "0",
+    "StartX": "0", "StartY": "0", "JailMap": "76", "JailX": "6", "JailY": "7", "MaxShopBuy": "4",
+    "DropRateMode": "3",
+}
+# The keys the world import carries or reads to carry something.
+WORLD_KEYS = {"EIF", "ENF", "ESF", "ECF", "AutoSplitPubFiles", "NewsFile", "DropsFile", "ShopsFile", "ArenasFile",
+              "FormulasFile", "HomeFile", "SkillsFile", "SpeechFile", "MapDir", "Maps", "QuestDir", "Quests",
+              "ServerName", "Port", "MaxPlayers", "MaxConnections", "StartMap", "StartX", "StartY", "JailMap", "JailX",
+              "JailY", "MaxShopBuy", "DropRateMode", "DropRate"}
+# The keys the database import reads (lane A: the database, the password salt): not this report's to list.
+DATABASE_KEYS = {"DBType", "DBHost", "DBUser", "DBPass", "DBName", "DBPort", "PasswordSalt", "SeoseCompat",
+                 "SeoseCompatKey", "PasswordVersion", "BcryptWorkload"}
+
+MAX_BUY_AT_ONCE = 100  # the original bans a player who buys more than this at once [code: Packets.cpp AC_BUY]
+INT_MAX = 2 ** 31 - 1
+DROP_TOTAL = 64000  # the original rolls once in 64,000 [code: Npcvalues.cpp GetDrop]
+
+
+class SourceError(Exception):
+    """The source cannot be read as the kind given (exit 5)."""
+
+
+def _bytes(text: str) -> bytes:
+    return text.encode("latin-1")
+
+
+class WorldImport:
+    def __init__(self, kind: str, source: str, base: str, report: Report, quests: str = "skip",
+                 write_config: bool = False):
+        self.kind = kind  # eoserv or etheos
+        self.source = os.path.abspath(source)
+        self.base = os.path.abspath(base)
+        self.report = report
+        self.quests_mode = quests
+        self.write_config = write_config
+        self.files = {}  # path in the new folder -> bytes
+        self.copies = []  # (source path, path in the new folder)
+        self.used = set()  # source files read, for the fingerprint
+        self.proposed = {}  # server.ini key -> value (str)
+        self.world_map = {}
+
+    # -- reading --
+
+    def convert(self) -> None:
+        r = self.report
+        self.config = Config(self.source)
+        try:
+            self.config.read("config.ini", True)
+        except ConfigError as error:
+            raise SourceError(f"{self.source}: no EOSERV settings: {error}")
+        self.used.update(os.path.join(self.source, f) for f in self.config.files)
+        has_speech = "SpeechFile" in self.config.values or os.path.isfile(self._path("SpeechFile"))
+        schema = "etheos-0.7" if has_speech else "eoserv-0.7"
+        r.source = {"kind": self.kind, "schema": schema, "engine": "files", "path": self.source}
+        if self.kind == "eoserv" and has_speech:
+            r.add("schema_unknown", "the source has etheos's speech.ini: run with --source etheos")
+            return
+        if self.kind == "etheos" and not has_speech:
+            r.add("schema_unknown", "the source has no speech.ini (etheos has one): run with --source eoserv")
+            return
+        self.pubs = {}
+        for name, key in (("eif", "EIF"), ("enf", "ENF"), ("esf", "ESF"), ("ecf", "ECF")):
+            path = self._path(key)
+            try:
+                pub = pubs.read_source(pubs.KINDS[name], path)
+            except (OSError, pubs.PubError) as error:
+                r.add("source_unreadable", str(error), file=self._rel(path))
+                continue
+            self.used.update(pub.parts_read)
+            self.pubs[name] = pub
+        if len(self.pubs) < 4:
+            return
+        enf = self.pubs["enf"]
+        self.vendor_ids = {i + 1: enf.field(i, pubs.ENF_VENDOR) for i in range(len(enf.records))}
+        self.npc_types = {i + 1: self.pubs["enf"].field(i, pubs.ENF_TYPE) for i in range(len(self.pubs["enf"].records))}
+        self.convert_homes()
+        self.convert_shops()
+        self.convert_skills()
+        self.convert_drops()
+        self.convert_pubs()
+        self.convert_maps()
+        self.convert_news()
+        self.convert_quests()
+        self.report_not_carried()
+        self.propose_config()
+        self.world_map = {
+            "format": 1,
+            "source": self.kind,
+            "default_home": 0,
+            "homes": self.homes_index,
+            "quests": {},
+            "pub_counts": {name: self.real_count(pub) for name, pub in self.pubs.items()},
+        }
+        self.files["import/world-map.json"] = (json.dumps(self.world_map, indent=2) + "\n").encode("utf-8")
+        self.files["import/server.ini.proposed"] = self.proposed_text().encode("latin-1")
+        r.source["fingerprint"] = "sha256:" + self.fingerprint()
+
+    def _path(self, key: str) -> str:
+        return self.config.path(self.config.get(key, DEFAULTS.get(key, "")))
+
+    def _rel(self, path: str) -> str:
+        return os.path.relpath(path, self.source).replace(os.sep, "/")
+
+    def _ini(self, key: str):
+        """A world INI file named by `key`, or None when it is not there."""
+        path = self._path(key)
+        if not os.path.isfile(path):
+            return None
+        config = read_file(self.source, os.path.relpath(path, self.source))
+        self.used.update(os.path.join(self.source, f) for f in config.files)
+        return config
+
+    @staticmethod
+    def real_count(pub: pubs.Pub) -> int:
+        """The records the game has: a version-0 file's trailing "eof" record is not one ([E] eodata.cpp)."""
+        count = len(pub.records)
+        if count and pub.header[9:10] and eo.decode(pub.header[9:10]) < 1 and pub.name_of(count - 1) == b"eof":
+            count -= 1
+        return count
+
+    def clamp(self, value: int, width: int, what: str, file: str, key: str = None, low: int = 0, high: int = None):
+        """`value` kept within the field the original reads (and at most `high`); a change is value_clamped."""
+        top = eo.MAX[width] if high is None else min(high, eo.MAX[width])
+        used = min(max(value, low), top)
+        if used != value:
+            self.report.add("value_clamped", f"{what}: {value} does not fit the original's field; {used} is used",
+                            file=file, key=key, field=what, value=value, used=used)
+        return used
+
+    def text(self, value: str, what: str, file: str, key: str, limit: int = 252) -> bytes:
+        data = _bytes(value)
+        if len(data) > limit:
+            self.report.add("text_truncated", f"{what}: {len(data)} characters, the original holds {limit}",
+                            file=file, key=key, field=what)
+            data = data[:limit]
+        return data
+
+    # -- vendors --
+
+    def vendor_for(self, npc: int, wanted_type: int, file: str, taken: dict) -> int:
+        """Version 1 files name NPC ids: the vendor id the original finds that NPC's record by. An NPC with vendor 0,
+        or with one another NPC of the file already took, gets the next free vendor id (in the converted ENF too),
+        reported as vendor_id_assigned."""
+        if npc not in self.vendor_ids:
+            self.report.add("defaulted", f"NPC {npc} is not in the ENF; EOSERV uses no entry for it either", file=file,
+                            key=str(npc))
+            return 0
+        vendor = self.vendor_ids[npc]
+        if vendor >= 1 and taken.get(vendor, npc) == npc:
+            taken[vendor] = npc
+            return vendor
+        used = [v for n, v in self.vendor_ids.items() if self.npc_types.get(n) == wanted_type] + list(taken)
+        new = max(used + [1]) + 1
+        index = npc - 1
+        self.pubs["enf"].set_field(index, pubs.ENF_VENDOR, new)
+        self.vendor_ids[npc] = new
+        taken[new] = npc
+        self.report.add("vendor_id_assigned", f"NPC {npc} had vendor id {vendor}; it is given {new}", file=file,
+                        npc=npc, vendor=new)
+        return new
+
+    # -- shops, skill masters --
+
+    def keyed_entries(self, config: Config) -> dict:
+        """The numeric ids an INI file has keys for ("12.name", "12.trade" ...), in file order."""
+        ids = {}
+        for key in config.values:
+            head, dot, _tail = key.partition(".")
+            if dot and head.isdigit():
+                ids.setdefault(int(head), None)
+        return ids
+
+    def by_index(self, entries: dict, make_empty, write) -> list:
+        """The records in index order: vendor V at V - 1, an empty record wherever no vendor has one. The loaders
+        stop when 9 bytes or fewer are left, so a last record that small (a shop or master with no name and nothing
+        to sell or teach) would not be read: it carries nothing, and is left off."""
+        records = [entries.get(v) or make_empty(v) for v in range(1, max(entries, default=0) + 1)]
+        while records and len(write(records[-1:])) - 3 <= 9:
+            records.pop()
+        return records
+
+    def convert_shops(self) -> None:
+        config = self._ini("ShopsFile")
+        if config is None:
+            self.files["pub/" + serverpubs.SHOPS] = serverpubs.write_shops([])
+            return
+        file = config.files[0]
+        version = to_int(config.get("Version", "0"))
+        max_buy = to_int(self.config.get("MaxShopBuy", DEFAULTS["MaxShopBuy"]))
+        max_amount = self.clamp(max_buy, 1, "MaxShopBuy", self.config.where.get("MaxShopBuy", "config.ini"),
+                                key="MaxShopBuy", high=MAX_BUY_AT_ONCE)
+        shops = {}
+        taken = {}
+        for key_id in self.keyed_entries(config):
+            self.report.count("shops", read=1)
+            vendor = key_id if version >= 2 else self.vendor_for(key_id, pubs.NPC_SHOP, file, taken)
+            if vendor < 1 or vendor > eo.MAX[2]:
+                self.report.count("shops", skipped=1)
+                continue
+            shop = serverpubs.Shop(vendor, self.text(config.get(f"{key_id}.name", ""), "name", file, f"{key_id}.name"))
+            trade = explode(",", config.get(f"{key_id}.trade", ""))
+            craft = explode(",", config.get(f"{key_id}.craft", ""))
+            if (len(trade) > 1 and len(trade) % 3) or (len(craft) > 1 and len(craft) % 9):
+                self.report.add("defaulted", "the trade or craft list is not whole; EOSERV skips this shop too",
+                                file=file, key=str(key_id))
+                trade, craft = [], []
+            where = f"{key_id}.trade"
+            for i in range(0, len(trade) if len(trade) > 1 else 0, 3):
+                shop.trades.append(serverpubs.Trade(
+                    self.clamp(to_int(trade[i]), 2, "item", file, where),
+                    self.clamp(to_int(trade[i + 1]), 3, "buy price", file, where),
+                    self.clamp(to_int(trade[i + 2]), 3, "sell price", file, where), max_amount))
+            where = f"{key_id}.craft"
+            for i in range(0, len(craft) if len(craft) > 1 else 0, 9):
+                ingredients = [(self.clamp(to_int(craft[i + 1 + 2 * n]), 2, "ingredient", file, where),
+                                self.clamp(to_int(craft[i + 2 + 2 * n]), 1, "ingredient amount", file, where))
+                               for n in range(4)]
+                shop.crafts.append(serverpubs.Craft(self.clamp(to_int(craft[i]), 2, "item", file, where),
+                                                    ingredients))
+            if len(shop.trades) > eo.MAX[2] or len(shop.crafts) > eo.MAX[1]:
+                self.report.add("value_clamped", "more trades or crafts than the original's counts hold",
+                                file=file, key=str(key_id), field="trades", value=len(shop.trades),
+                                used=min(len(shop.trades), eo.MAX[2]))
+                shop.trades = shop.trades[:eo.MAX[2]]
+                shop.crafts = shop.crafts[:eo.MAX[1]]
+            shops[vendor] = shop
+            self.report.count("shops", written=1)
+        self.files["pub/" + serverpubs.SHOPS] = serverpubs.write_shops(
+            self.by_index(shops, serverpubs.Shop, serverpubs.write_shops))
+
+    def convert_skills(self) -> None:
+        config = self._ini("SkillsFile")
+        if config is None:
+            self.files["pub/" + serverpubs.MASTERS] = serverpubs.write_masters([])
+            return
+        file = config.files[0]
+        version = to_int(config.get("Version", "0"))
+        masters = {}
+        taken = {}
+        for key_id in self.keyed_entries(config):
+            self.report.count("skills", read=1)
+            vendor = key_id if version >= 2 else self.vendor_for(key_id, pubs.NPC_SKILLS, file, taken)
+            if vendor < 1 or vendor > eo.MAX[2]:
+                self.report.count("skills", skipped=1)
+                continue
+            master = serverpubs.Master(vendor, self.text(config.get(f"{key_id}.name", ""), "name", file,
+                                                         f"{key_id}.name"))
+            learn = explode(",", config.get(f"{key_id}.learn", ""))
+            if len(learn) > 1 and len(learn) % 14:
+                self.report.add("defaulted", "the learn list is not whole; EOSERV skips this skill master too",
+                                file=file, key=str(key_id))
+                learn = []
+            where = f"{key_id}.learn"
+            for i in range(0, len(learn) if len(learn) > 1 else 0, 14):
+                v = [to_int(x) for x in learn[i:i + 14]]
+                master.skills.append(serverpubs.Skill(
+                    self.clamp(v[0], 2, "spell", file, where), self.clamp(v[2], 1, "level", file, where),
+                    self.clamp(v[3], 1, "class", file, where), self.clamp(v[1], 4, "cost", file, where, high=INT_MAX),
+                    [self.clamp(x, 2, "spell required", file, where) for x in v[4:8]],
+                    [self.clamp(x, 2, "stat required", file, where) for x in v[8:14]]))
+            masters[vendor] = master
+            self.report.count("skills", written=1)
+        self.files["pub/" + serverpubs.MASTERS] = serverpubs.write_masters(
+            self.by_index(masters, serverpubs.Master, serverpubs.write_masters))
+
+    # -- drops --
+
+    def convert_drops(self) -> None:
+        config = self._ini("DropsFile")
+        drops = {}
+        mode = to_int(self.config.get("DropRateMode", DEFAULTS["DropRateMode"]))
+        file = config.files[0] if config else None
+        for npc in sorted(self.vendor_ids):
+            value = config.get(str(npc)) if config else None
+            if value is None:
+                continue
+            self.report.count("drops", read=1)
+            parts = explode(",", value)
+            if len(parts) <= 1:
+                continue
+            if len(parts) % 4:
+                self.report.add("defaulted", "the drop list is not whole; EOSERV skips it too", file=file,
+                                key=str(npc))
+                self.report.count("drops", skipped=1)
+                continue
+            where = str(npc)
+            rows = []
+            for i in range(0, len(parts), 4):
+                rows.append((self.clamp(to_int(parts[i]), 2, "item", file, where),
+                             self.clamp(to_int(parts[i + 1]), 3, "min amount", file, where),
+                             self.clamp(to_int(parts[i + 2]), 3, "max amount", file, where),
+                             max(to_float(parts[i + 3]), 0.0)))
+            rates = self.drop_rates(npc, [row[3] for row in rows], mode, file)
+            drops[npc] = [serverpubs.Drop(item, low, high, rate) for (item, low, high, _), rate in zip(rows, rates)]
+            self.report.count("drops", written=1)
+        if mode in (1, 2) and drops:
+            self.report.add("drop_odds_changed", f"DropRateMode {mode} rolls each drop on its own; the original rolls "
+                            "once and gives at most one drop, so the odds change for every npc with drops",
+                            file=self.config.where.get("DropRateMode"), key="DropRateMode")
+        self.files["pub/" + serverpubs.DROPS] = serverpubs.write_drops(drops)
+
+    def drop_rates(self, npc: int, chances: list, mode: int, file: str) -> list:
+        """The rates in 64,000 for an npc's drop chances (in %). As DropRateMode 3 rolls them ([E] npc.cpp): one roll
+        over max(100, the sum), each drop a share in proportion. Rounded so the shares sum exactly (largest
+        remainder), every non-zero chance at least 1; a rate moved by more than 1% is drop_odds_changed."""
+        total = sum(chances)
+        # EOSERV scales only a sum over 100.001% (npc_data.cpp LoadShopDrop); below that the roll is out of 100.
+        # Modes 1 and 2 roll each drop on its own, which the original cannot: their chances get mode 3's odds, and
+        # convert_drops reports that once for the whole file, not per drop.
+        scale = DROP_TOTAL / (total if total > 100.001 else 100.0)
+        quotas = [c * scale for c in chances]
+        rates = [max(int(q), 1) if q > 0 else 0 for q in quotas]
+        target = max(min(DROP_TOTAL, round(sum(quotas))), sum(1 for q in quotas if q > 0))
+        # Largest remainder: the shares the floors left over go to the largest fractions first; a sum over the
+        # target (from the minimum of 1) comes off the rates that rounding raised most, never below 1.
+        up = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (-(quotas[i] - rates[i]), i))
+        down = sorted((i for i, q in enumerate(quotas) if q > 0), key=lambda i: (rates[i] - quotas[i], i),
+                      reverse=True)
+        while sum(rates) < target and up:
+            for i in up:
+                if sum(rates) >= target:
+                    break
+                rates[i] += 1
+        while sum(rates) > target and any(rates[i] > 1 for i in down):
+            for i in down:
+                if sum(rates) <= target:
+                    break
+                if rates[i] > 1:
+                    rates[i] -= 1
+        for i, (q, rate) in enumerate(zip(quotas, rates)):
+            if mode not in (1, 2) and q > 0 and abs(rate - q) / q > 0.01:
+                self.report.add("drop_odds_changed", f"drop {i + 1}: {chances[i]}% becomes {rate} in 64,000 "
+                                f"({rate / 640:.4g}%), more than 1% off", file=file, key=str(npc), value=chances[i],
+                                used=rate)
+        return [self.clamp(rate, 2, "drop rate", file, str(npc)) for rate in rates]
+
+    # -- homes and inns --
+
+    def convert_homes(self) -> None:
+        r = self.report
+        config = self._ini("HomeFile")
+        file = config.files[0] if config else None
+        version = to_int(config.get("Version", "0")) if config else 0
+        homes = {}  # home id -> fields, in file order
+        tiers = []  # (level, home id), in file order
+        races = []
+        for key, value in (config.values.items() if config else []):
+            parts = explode(".", key)
+            if len(parts) < 2:
+                continue
+            if parts[0] == "level":
+                tiers.append((to_int(parts[1]), value))
+                homes.setdefault(value, {})
+                continue
+            if parts[0] == "race" and self.kind == "etheos":
+                races.append((parts[1], value))
+                homes.setdefault(value, {})
+                continue
+            homes.setdefault(parts[0], {})[parts[1]] = value
+        if races:
+            r.add("race_spawns_not_carried", f"{len(races)} race spawn line(s): an inn has one spawn and one "
+                  "alternate by level", file=file, lost=[f"race.{race} = {home}" for race, home in races])
+        for home_id in homes:
+            r.count("homes", read=1)
+
+        def place(home_id: str, field: str):
+            fields = homes.get(home_id, {})
+            if field not in fields:
+                return None
+            loc = explode(",", fields[field])
+            where = f"{home_id}.{field}"
+            return (self.clamp(to_int(loc[0]) if len(loc) >= 1 else 1, 2, "map", file, where),
+                    self.clamp(to_int(loc[1]) if len(loc) >= 2 else 0, 1, "x", file, where),
+                    self.clamp(to_int(loc[2]) if len(loc) >= 3 else 0, 1, "y", file, where))
+
+        def location(home_id: str):
+            return place(home_id, "location") or (1, 0, 0)  # EOSERV's Home(): map 1, 0, 0
+
+        # The default spawn (a character with no home): EOSERV takes the home of the highest level tier at or below
+        # the character's level, from homes with no tier (level -1) when no tier is low enough (World::GetHome).
+        tiers.sort(key=lambda t: t[0])
+        seen = set()
+        chain = [t for t in tiers if not (t[1] in seen or seen.add(t[1]))]
+        untiered = [h for h in homes if h not in seen]
+        lost_tiers = []
+        if chain and (chain[0][0] <= 0 or not untiered):
+            default_id, alternate = chain[0][1], chain[1] if len(chain) > 1 else None
+            lost_tiers = chain[2:]
+        elif chain:
+            default_id, alternate = untiered[0], chain[0]
+            lost_tiers = chain[1:]
+            r.add("defaulted", f"the lowest level tier is level {chain[0][0]}; below it EOSERV uses a home with no "
+                  f"tier, and {default_id} is taken", file=file)
+        elif homes:
+            default_id, alternate = next(iter(homes)), None
+            r.add("defaulted", f"no level tier: EOSERV picks any home for a character with none; {default_id} is "
+                  "taken", file=file)
+        else:
+            default_id, alternate = None, None
+            r.add("defaulted", "no home: the default inn spawns on map 1 at 0, 0, as EOSERV does", file=file)
+        if lost_tiers:
+            r.add("level_tiers_not_carried", f"{len(lost_tiers)} level tier(s) past the first two: an inn has one "
+                  "spawn and one alternate by level", file=file,
+                  lost=[f"level.{level} = {home}" for level, home in lost_tiers])
+
+        # Each inn's record: the innkeeper's vendor id - 1.
+        taken = {}
+        index_of = {}
+        for home_id in homes:
+            keeper = homes[home_id].get("innkeeper")
+            if keeper is None or to_int(keeper) < 1:
+                continue
+            if version >= 2:
+                vendor = to_int(keeper)
+            else:
+                vendor = self.vendor_for(to_int(keeper), pubs.NPC_INN, file, {})
+            if vendor < 1 or vendor > eo.MAX[2]:
+                continue
+            if vendor in taken:
+                r.add("inn_index_conflict", f"{home_id} and {taken[vendor]} both name vendor {vendor} as innkeeper; "
+                      f"{home_id} keeps no innkeeper", file=file, key=f"{home_id}.innkeeper")
+                continue
+            if vendor == 1 and home_id != default_id:
+                r.add("inn_index_conflict", f"{home_id}'s innkeeper has vendor id 1, whose inn is the default inn "
+                      f"(record 0); {home_id} keeps no innkeeper", file=file, key=f"{home_id}.innkeeper")
+                continue
+            taken[vendor] = home_id
+            index_of[home_id] = vendor - 1
+        inn_vendors = [v for n, v in self.vendor_ids.items() if self.npc_types.get(n) == pubs.NPC_INN]
+        after = max([i + 1 for i in index_of.values()] + inn_vendors + [1])
+        for home_id in homes:
+            if home_id == default_id and home_id not in index_of:
+                index_of[home_id] = 0
+            elif home_id not in index_of:
+                index_of[home_id] = after
+                after += 1
+        default_spawn = location(default_id) if default_id else (1, 0, 0)
+        records = {}
+        for home_id, index in index_of.items():
+            fields = homes[home_id]
+            inn = serverpubs.Inn(index + 1 if home_id in taken.values() else 0,
+                                 self.text(fields.get("name", home_id), "name", file, f"{home_id}.name"),
+                                 location(home_id), place(home_id, "sleep") or location(home_id))
+            for n in range(3):
+                inn.questions[n] = self.text(fields.get(f"question{n + 1}", ""), "question", file,
+                                             f"{home_id}.question{n + 1}")
+                inn.answers[n] = self.text(fields.get(f"answer{n + 1}", ""), "answer", file,
+                                           f"{home_id}.answer{n + 1}")
+            records[index] = inn
+            r.count("homes", written=1)
+        if 0 not in records:
+            name = homes.get(default_id, {}).get("name", default_id or "") if default_id else ""
+            records[0] = serverpubs.Inn(0, self.text(name, "name", file, f"{default_id}.name"), default_spawn,
+                                        default_spawn)
+        if alternate:
+            level, alt_id = alternate
+            records[0].alternate_level = self.clamp(level, 1, "level", file, f"level.{level}", low=1)
+            records[0].alternate = location(alt_id)
+        top = max(records)
+        inns = [records.get(i) or serverpubs.Inn(i + 1, b"", default_spawn, (0, 0, 0)) for i in range(top + 1)]
+        self.files["pub/" + serverpubs.INNS] = serverpubs.write_inns(inns)
+        self.homes_index = dict(index_of)
+
+    # -- pubs, maps, news, quests --
+
+    def convert_pubs(self) -> None:
+        for name, pub in self.pubs.items():
+            self.report.count(name, read=len(pub.records))
+            for number, data in enumerate(pubs.split(pub), start=1):
+                part = pub.kind.part_name(number)
+                self.files["pub/" + part] = data
+                if len(data) - pubs.HEADER > pubs.SEND_LIMIT:
+                    self.report.add("part_too_large_to_send", f"{len(data) - pubs.HEADER} bytes of records; a client "
+                                    "that lacks it cannot be sent it (the site's own copy still works)", file=part)
+            self.report.count(name, written=len(pub.records))
+
+    def convert_maps(self) -> None:
+        folder = self._path("MapDir")
+        count = to_int(self.config.get("Maps", DEFAULTS["Maps"]))
+        for map_id in range(1, max(count, 0) + 1):
+            name = f"{map_id:05d}.emf"
+            path = os.path.join(folder, name)
+            self.report.count("maps", read=1)
+            if not os.path.isfile(path):
+                self.report.count("maps", skipped=1)
+                continue
+            self.used.add(path)
+            self.copies.append((path, "maps/" + name))
+            self.report.count("maps", written=1)
+
+    def convert_news(self) -> None:
+        path = self._path("NewsFile")
+        if not os.path.isfile(path):
+            self.report.add("defaulted", "no news file: the base folder's config/news.ini is kept",
+                            file=self._rel(path))
+            return
+        self.used.add(path)
+        with open(path, "rb") as handle:
+            raw = handle.read().decode("latin-1").replace("\r\n", "\n")
+        # EOSERV sends nine lines: the first as the welcome message, the next eight as news ([E] handlers/Welcome.cpp),
+        # each trimmed and padded to two characters. The original sends server.ini's joinmessage and news.ini's
+        # first eight lines, after dropping lines of one character or less and lines that start with # (Newscontrol).
+        lines = raw.split("\n")
+        if raw.endswith("\n"):
+            lines.pop()
+        lines = [line.strip(" \t\r\n\v\f") for line in lines[:9]]
+        if lines:
+            self.proposed["joinmessage"] = lines[0]
+        news = []
+        for line in lines[1:]:
+            line = line.ljust(2)
+            if line.startswith("#"):
+                self.report.add("defaulted", "a news line starting with # would be dropped by the original; it "
+                                "starts with a space", file=self._rel(path))
+                line = " " + line
+            news.append(line)
+        self.files["config/news.ini"] = ("\r\n".join(news) + "\r\n").encode("latin-1") if news else b""
+        self.report.count("news", read=len(lines), written=len(news) + (1 if lines else 0))
+
+    def convert_quests(self) -> None:
+        folder = self._path("QuestDir")
+        if not os.path.isdir(folder):
+            return
+        for name in sorted(os.listdir(folder)):
+            if not name.lower().endswith(".eqf"):
+                continue
+            path = os.path.join(folder, name)
+            self.used.add(path)
+            self.copies.append((path, "quests-source/" + name))
+            self.report.quests["skipped"] += 1
+            self.report.add("quest_not_carried", "not translated (--quests skip); copied to quests-source/",
+                            file=self._rel(path))
+
+    def report_not_carried(self) -> None:
+        r = self.report
+        for key, code, what in (("ArenasFile", "arenas_not_carried", "arenas"),
+                                ("FormulasFile", "formulas_not_carried", "formulas")):
+            config = self._ini(key)
+            if config and config.values:
+                r.add(code, f"{len(config.values)} {what} setting(s): the original's {what} are built in",
+                      file=config.files[0], lost=sorted(config.values))
+        lost = sorted(k for k in self.config.values if k not in WORLD_KEYS and k not in DATABASE_KEYS)
+        if lost:
+            r.add("config_not_carried", f"{len(lost)} setting(s) have no counterpart in the original's server.ini",
+                  file="config.ini", lost=lost)
+
+    def propose_config(self) -> None:
+        c = self.config
+        if "ServerName" in c.values:
+            self.proposed["servername"] = c.values["ServerName"]
+        for key, ini in (("Port", "port"), ("MaxPlayers", "maxplayers"), ("MaxConnections", "maxconnections")):
+            if key in c.values:
+                self.proposed[ini] = str(to_int(c.values[key]))
+        self.proposed["maxmaps"] = str(to_int(c.get("Maps", DEFAULTS["Maps"])))
+        start = to_int(c.get("StartMap", "0"))
+        if start > 0:
+            self.proposed.update(startmap=str(start), startx=str(to_int(c.get("StartX", "0"))),
+                                 starty=str(to_int(c.get("StartY", "0"))))
+        self.proposed.update(jailmap=str(to_int(c.get("JailMap", DEFAULTS["JailMap"]))),
+                             jailx=str(to_int(c.get("JailX", DEFAULTS["JailX"]))),
+                             jaily=str(to_int(c.get("JailY", DEFAULTS["JailY"]))))
+
+    def proposed_text(self) -> str:
+        lines = ["# server.ini keys the EOSERV settings give (verity-worldtool import). --write-config writes them",
+                 "# into config/server.ini; without it, copy the ones you want."]
+        lines += [f"{key}={value}" for key, value in self.proposed.items()]
+        return "\r\n".join(lines) + "\r\n"
+
+    def fingerprint(self) -> str:
+        digest = hashlib.sha256()
+        for path in sorted(self.used):
+            digest.update(os.path.relpath(path, self.source).replace(os.sep, "/").encode("utf-8") + b"\0")
+            with open(path, "rb") as handle:
+                digest.update(handle.read())
+        digest.update(f"\0{self.report.version}\0{self.kind}\0{self.quests_mode}\0{self.write_config}".encode())
+        return digest.hexdigest()
+
+    # -- writing --
+
+    def write(self, to: str) -> None:
+        """The new folder: a copy of --base, its pub parts and maps replaced by the converted world."""
+        shutil.copytree(self.base, to, dirs_exist_ok=True)
+        pub_folder = os.path.join(to, "pub")
+        os.makedirs(pub_folder, exist_ok=True)
+        for kind in pubs.KINDS.values():
+            pubs.remove_parts(kind, pub_folder)
+        maps = os.path.join(to, "maps")
+        if os.path.isdir(maps):
+            for name in os.listdir(maps):
+                if name.lower().endswith(".emf"):
+                    os.remove(os.path.join(maps, name))
+        self.files["pub/" + serverpubs.TALK] = serverpubs.write_talk([])
+        for rel, data in self.files.items():
+            path = os.path.join(to, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write(data)
+        for source, rel in self.copies:
+            path = os.path.join(to, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copyfile(source, path)
+        if self.write_config:
+            write_server_ini(os.path.join(to, "config", "server.ini"), self.proposed)
+
+
+def write_server_ini(path: str, values: dict) -> None:
+    """Sets each key in the original's server.ini: the first line with that key (any case; the original reads the
+    first) gets the new value, and a key with no line is added at the end."""
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read().decode("latin-1").splitlines()
+    except OSError:
+        lines = []
+    done = set()
+    for i, line in enumerate(lines):
+        name = line.split("=", 1)[0].replace(" ", "").lower() if "=" in line else None
+        if name in values and name not in done:
+            lines[i] = f"{name}={values[name]}"
+            done.add(name)
+    lines += [f"{key}={value}" for key, value in values.items() if key not in done]
+    with open(path, "wb") as handle:
+        handle.write(("\r\n".join(lines) + "\r\n").encode("latin-1"))
