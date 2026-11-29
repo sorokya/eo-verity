@@ -24,12 +24,6 @@ long long Number(std::string_view data)
     return static_cast<long long>(tools::DecodeEoNumber(data.substr(0, std::min<std::size_t>(data.size(), 2))));
 }
 
-void Remove(const fs::path& file)
-{
-    std::error_code ignored;
-    fs::remove(file, ignored);
-}
-
 struct Options {
     fs::path exe;
     fs::path root;
@@ -50,18 +44,6 @@ std::pair<std::string, fs::path> NewDatabase(const Options& o, const std::string
         Dbtool(o.dbtool, {"upgrade-schema", Utf8(db)});
     }
     return {name, db};
-}
-
-// Runs `steps`, then `cleanup` whatever happened (a server's stop, a file's removal), as Python's try/finally.
-template <class Steps, class Cleanup> void Finally(Steps&& steps, Cleanup&& cleanup)
-{
-    try {
-        steps();
-    } catch (...) {
-        cleanup();
-        throw;
-    }
-    cleanup();
 }
 
 Json RunUpgrade(const Options& o)
@@ -231,23 +213,22 @@ Json Stored(const fs::path& db, const std::string& name)
     }
     const Row& row = rows.front();
     auto bytes = [&](const char* column) -> std::string {
-        const auto it = row.find(column);
-        if (it == row.end()) {
+        const Cell* cell = row.find(column);
+        if (cell == nullptr) {
             return {};
         }
-        switch (it->second.type) {
+        switch (cell->type) {
         case Cell::Type::Text:
         case Cell::Type::Blob:
-            return it->second.bytes;
+            return cell->bytes;
         case Cell::Type::Integer:
-            return it->second.integer == 0 ? std::string() : std::to_string(it->second.integer);
+            return cell->integer == 0 ? std::string() : std::to_string(cell->integer);
         default:
             return {};
         }
     };
-    const auto password = row.find("password");
-    const bool isBytes = password == row.end() || password->second.type == Cell::Type::Text ||
-                         password->second.type == Cell::Type::Blob || password->second.type == Cell::Type::Null;
+    const Cell* password = row.find("password");
+    const bool isBytes = password == nullptr || password->type != Cell::Type::Integer;
     Json out = Object({{"exists", Json::Bool(true)},
                        {"password_hex", Json::String(isBytes ? Hex(bytes("password")) : bytes("password"))}});
     const std::string hash = bytes("password_hash");
@@ -263,7 +244,8 @@ Json Stored(const fs::path& db, const std::string& name)
     return out;
 }
 
-Started Start(const fs::path& exe, const fs::path& root, const std::string& dbName, const std::string& scheme)
+Started Start(const fs::path& exe, const fs::path& root, const std::string& dbName, const std::string& scheme,
+              const std::map<std::string, std::string>& extra)
 {
     std::set<int> taken;
     Started started;
@@ -278,6 +260,9 @@ Started Start(const fs::path& exe, const fs::path& root, const std::string& dbNa
     };
     if (scheme != "legacy") {
         env["VERITY_SECURITY_PASSWORD_HASH"] = scheme;
+    }
+    for (const auto& [name, value] : extra) {
+        env[name] = value;
     }
     started.server = std::make_unique<Server>(exe, root, env);
     if (!started.server->WaitFor("listening:")) {

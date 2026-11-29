@@ -41,7 +41,9 @@ if(VERITY_BUILD_TESTS)
         release/tests/archive_test.cpp
         release/tests/fonts_test.cpp
         release/tests/release_test.cpp
-        flows/tests/eoclient_test.cpp)
+        flows/tests/eoclient_test.cpp
+        flows/tests/importsource_test.cpp
+        flows/tests/seededrandom_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
     # liblzma: the archive tests make an xz to read
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check

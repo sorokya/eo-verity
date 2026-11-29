@@ -11,7 +11,7 @@ or port. verity-test's server half runs it with the build's programs; alone:
    both listeners off, which the settings refuse (exit code 2, "nothing to listen on"), so the server stops before it
    opens a port; a file named logs stops it with its own message.
 
-The live flows (dbtool_flow.py and folder_flow.py, in verity-check --root) do the same with accounts and a token a
+The live flows (verity-flow dbtool and folder_flow.py, in verity-check --root) do the same with accounts and a token a
 running server made, and a server that starts and listens.
 """
 

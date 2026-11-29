@@ -25,6 +25,7 @@
 #include "Server.h"
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -53,14 +54,14 @@ void Settle();
 Json Stored(const std::filesystem::path& db, const std::string& name);
 
 // A server on 127.0.0.1 with its two listeners on free ports, on data/<dbName>; `scheme` "legacy" leaves the hash
-// setting as it is. Throws FlowError with its log when it does not start.
+// setting as it is; `extra`: more VERITY_* settings. Throws FlowError with its log when it does not start.
 struct Started {
     std::unique_ptr<Server> server;
     int tcp = 0;
     int ws = 0;
 };
 Started Start(const std::filesystem::path& exe, const std::filesystem::path& root, const std::string& dbName,
-              const std::string& scheme);
+              const std::string& scheme, const std::map<std::string, std::string>& extra = {});
 
 int AccountFlow(const std::vector<std::string>& args);
 std::string AccountUsage();
