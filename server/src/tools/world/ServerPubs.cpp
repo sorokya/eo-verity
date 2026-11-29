@@ -1,6 +1,6 @@
 #include "tools/world/ServerPubs.h"
 
-#include "tools/world/Number.h"
+#include "tools/world/Files.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -15,11 +15,11 @@ struct Field {
 };
 
 // Appends each field in order, as the Python writers' left-to-right sums encode them: the first that does not fit is
-// the one NumberRangeError names.
+// the one std::out_of_range names.
 void put(std::string& out, std::initializer_list<Field> fields)
 {
     for (const Field& field : fields) {
-        out += EncodeNumber(field.value, field.width);
+        out += EncodeField(field.value, field.width);
     }
 }
 
@@ -53,7 +53,7 @@ public:
         }
         return data_.substr(from, static_cast<std::size_t>(length));
     }
-    std::int64_t Num(std::int64_t start, std::int64_t length) const { return DecodeNumber(Sub(start, length)); }
+    std::int64_t Num(std::int64_t start, std::int64_t length) const { return DecodeField(Sub(start, length)); }
     void Delete(std::int64_t length) { data_.remove_prefix(std::min(data_.size(), static_cast<std::size_t>(length))); }
     std::size_t Left() const { return data_.size(); }
 

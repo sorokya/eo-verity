@@ -1,9 +1,9 @@
 #include "tools/world/Pubs.h"
 
-#include "tools/world/Number.h"
-#include "tools/world/Python.h"
+#include "tools/world/Files.h"
 
 #include <algorithm>
+#include <system_error>
 
 namespace verity::tools::world {
 
@@ -27,42 +27,21 @@ std::int64_t decodeAt(std::string_view data, std::size_t at, std::size_t width)
     if (at >= data.size()) {
         return 0;
     }
-    return DecodeNumber(data.substr(at, width));
+    return DecodeField(data.substr(at, width));
 }
 
-// str.lower() as far as a part name's test can tell: the letters a part name holds are ASCII, U+0130 lowers to two
-// code points (i and U+0307), U+212A to k; every other letter lowers to one code point that is neither ASCII nor a
-// digit, so it is kept as it is.
-std::u32string lowerForTest(std::string_view name)
+char asciiLower(char c)
 {
-    std::u32string out;
-    for (const char32_t code : py::CodePoints(name)) {
-        if (code >= U'A' && code <= U'Z') {
-            out += static_cast<char32_t>(code + (U'a' - U'A'));
-        } else if (code == 0x130) {
-            out += U'i';
-            out += static_cast<char32_t>(0x307);
-        } else if (code == 0x212A) {
-            out += U'k';
-        } else {
-            out += code;
-        }
-    }
-    return out;
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
-std::u32string ascii(std::string_view text)
-{
-    return std::u32string(text.begin(), text.end());
-}
-
-// _read: the file's bytes, or false when it cannot be read.
-bool readQuietly(const std::string& path, std::string& data)
+// The file's bytes, or false when it is not there or cannot be read (the check treats both as no file).
+bool readQuietly(const std::filesystem::path& path, std::string& data)
 {
     try {
-        data = py::ReadFile(path);
+        data = ReadBytes(path);
         return true;
-    } catch (const py::OsError&) {
+    } catch (const FileError&) {
         return false;
     }
 }
@@ -72,26 +51,23 @@ bool hasMagic(const PubKind& kind, const std::string& data)
     return data.size() >= kPubHeader && data.compare(0, 3, kind.Magic()) == 0;
 }
 
-std::string generic(std::string path)
+std::string generic(const std::filesystem::path& path)
 {
-    const std::string_view sep = py::Sep();
-    if (sep != "/") {
-        std::replace(path.begin(), path.end(), sep.front(), '/');
-    }
-    return path;
+    const std::u8string text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
 }
 
-std::vector<std::string> checkKind(const std::string& folder, const PubKind& kind)
+std::vector<std::string> checkKind(const std::filesystem::path& folder, const PubKind& kind)
 {
-    const std::string first = py::Join(folder, kind.PartName(1));
+    const std::filesystem::path first = folder / kind.PartName(1);
     std::string data;
     if (!readQuietly(first, data) || !hasMagic(kind, data)) {
         return {};
     }
-    const std::int64_t total = DecodeNumber(std::string_view(data).substr(7, 2));
-    std::vector<std::pair<std::string, std::size_t>> parts;
+    const std::int64_t total = DecodeField(std::string_view(data).substr(7, 2));
+    std::vector<std::pair<std::filesystem::path, std::size_t>> parts;
     for (int part = 1;; ++part) {
-        const std::string path = py::Join(folder, kind.PartName(part));
+        const std::filesystem::path path = folder / kind.PartName(part);
         if (part > 1 && (!readQuietly(path, data) || !hasMagic(kind, data))) {
             break;
         }
@@ -108,10 +84,7 @@ std::vector<std::string> checkKind(const std::string& folder, const PubKind& kin
         parts.emplace_back(path, records);
     }
     std::int64_t loaded = 0;
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-        if (loaded >= total) {
-            break;
-        }
+    for (std::size_t i = 0; i < parts.size() && loaded < total; ++i) {
         const auto& [path, records] = parts[i];
         const bool last = i + 1 == parts.size();
         if (records > kind.perPart || (!last && records != kind.perPart)) {
@@ -204,21 +177,25 @@ std::int64_t Pub::Field(std::size_t index, PubField at) const
 void Pub::SetField(std::size_t index, PubField at, std::int64_t value)
 {
     std::string& record = records.at(index);
-    const std::string bytes = EncodeNumber(value, static_cast<int>(at.width));
+    const std::string bytes = EncodeField(value, static_cast<int>(at.width));
     record.replace(record.size() - kind->fixed + at.offset, at.width, bytes);
 }
 
-std::vector<std::string> PubSourceParts(const std::string& first)
+std::vector<std::filesystem::path> PubSourceParts(const std::filesystem::path& first)
 {
-    const auto [folder, base] = py::Split(first);
-    const std::size_t at = base.find("001");
-    std::vector<std::string> parts{first};
-    if (at == std::string::npos) {
+    const std::u8string base = first.filename().u8string();
+    const std::size_t at = base.find(u8"001");
+    std::vector<std::filesystem::path> parts{first};
+    if (at == std::u8string::npos) {
         return parts;
     }
     for (int number = 2; number < 1000; ++number) {
-        const std::string path = py::Join(folder, base.substr(0, at) + threeDigits(number) + base.substr(at + 3));
-        if (!py::IsFile(path)) {
+        const std::string digits = threeDigits(number);
+        const std::u8string name =
+            base.substr(0, at) + std::u8string(digits.begin(), digits.end()) + base.substr(at + 3);
+        const std::filesystem::path path = first.parent_path() / name;
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(path, error)) {
             break;
         }
         parts.push_back(path);
@@ -226,18 +203,18 @@ std::vector<std::string> PubSourceParts(const std::string& first)
     return parts;
 }
 
-Pub ReadSourcePub(const PubKind& kind, const std::string& first)
+Pub ReadSourcePub(const PubKind& kind, const std::filesystem::path& first)
 {
-    const std::vector<std::string> paths = PubSourceParts(first);
+    const std::vector<std::filesystem::path> paths = PubSourceParts(first);
     Pub pub;
     pub.kind = &kind;
     bool haveHeader = false;
-    for (const std::string& path : paths) {
-        const std::string data = py::ReadFile(path);
+    for (const std::filesystem::path& path : paths) {
+        const std::string data = ReadBytes(path);
         if (!hasMagic(kind, data)) {
             if (!haveHeader) {
                 const std::string magic = kind.Magic();
-                throw PubError(path + ": not an " + magic + " file (no " + magic + " header)");
+                throw PubError(Shown(path) + ": not an " + magic + " file (no " + magic + " header)");
             }
             break;
         }
@@ -251,7 +228,7 @@ Pub ReadSourcePub(const PubKind& kind, const std::string& first)
         while (pub.records.size() < total && at < data.size()) {
             const std::size_t size = PubRecordSize(kind, data, at);
             if (size == 0) {
-                throw PubError(path + ": record " + std::to_string(pub.records.size() + 1) +
+                throw PubError(Shown(path) + ": record " + std::to_string(pub.records.size() + 1) +
                                " runs past the end of the file");
             }
             pub.records.push_back(data.substr(at, size));
@@ -263,8 +240,8 @@ Pub ReadSourcePub(const PubKind& kind, const std::string& first)
     }
     const auto total = static_cast<std::size_t>(pub.Count());
     if (pub.records.size() < total) {
-        throw PubError(paths.front() + ": the header counts " + std::to_string(total) + " records, the files hold " +
-                       std::to_string(pub.records.size()));
+        throw PubError(Shown(paths.front()) + ": the header counts " + std::to_string(total) +
+                       " records, the files hold " + std::to_string(pub.records.size()));
     }
     return pub;
 }
@@ -283,13 +260,13 @@ std::vector<std::string> SplitPub(const Pub& pub)
     return parts;
 }
 
-std::vector<std::pair<std::string, std::size_t>> WritePubParts(const Pub& pub, const std::string& folder)
+std::vector<std::pair<std::string, std::size_t>> WritePubParts(const Pub& pub, const std::filesystem::path& folder)
 {
     std::vector<std::pair<std::string, std::size_t>> written;
     int number = 1;
     for (const std::string& data : SplitPub(pub)) {
         const std::string name = pub.kind->PartName(number++);
-        py::WriteFile(py::Join(folder, name), data);
+        WriteBytes(folder / name, data);
         written.emplace_back(name, data.size() - kPubHeader);
     }
     return written;
@@ -297,43 +274,58 @@ std::vector<std::pair<std::string, std::size_t>> WritePubParts(const Pub& pub, c
 
 bool IsPubPart(const PubKind& kind, std::string_view name)
 {
-    const std::u32string lower = lowerForTest(name);
-    const std::u32string prefix = ascii(kind.prefix);
-    const std::u32string suffix = U"." + ascii(kind.name);
-    if (lower.size() != prefix.size() + 7 || lower.compare(0, prefix.size(), prefix) != 0 ||
-        lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) != 0) {
+    const std::string_view prefix = kind.prefix;
+    const std::string suffix = std::string(".") + kind.name;
+    if (name.size() != prefix.size() + 3 + suffix.size()) {
         return false;
     }
-    for (std::size_t i = prefix.size(); i < prefix.size() + 3; ++i) {
-        if (!py::IsDigit(lower[i])) {
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = asciiLower(name[i]);
+        bool fits = false;
+        if (i < prefix.size()) {
+            fits = c == prefix[i];
+        } else if (i < prefix.size() + 3) {
+            fits = c >= '0' && c <= '9';
+        } else {
+            fits = c == suffix[i - prefix.size() - 3];
+        }
+        if (!fits) {
             return false;
         }
     }
     return true;
 }
 
-std::vector<std::string> PubPartFiles(const PubKind& kind, const std::string& folder)
+std::vector<std::filesystem::path> PubPartFiles(const PubKind& kind, const std::filesystem::path& folder)
 {
-    std::vector<std::string> files;
-    if (!py::IsDir(folder)) {
+    std::vector<std::filesystem::path> files;
+    std::error_code error;
+    if (!std::filesystem::is_directory(folder, error)) {
         return files;
     }
-    for (const std::string& name : py::ListDirSorted(folder)) {
-        if (IsPubPart(kind, name)) {
-            files.push_back(py::Join(folder, name));
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        const std::u8string name = entry.path().filename().u8string();
+        if (IsPubPart(kind, std::string(name.begin(), name.end()))) {
+            files.push_back(entry.path());
         }
     }
+    std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
+        return a.filename().u8string() < b.filename().u8string();
+    });
     return files;
 }
 
-void RemovePubParts(const PubKind& kind, const std::string& folder)
+void RemovePubParts(const PubKind& kind, const std::filesystem::path& folder)
 {
-    for (const std::string& path : PubPartFiles(kind, folder)) {
-        py::RemoveFile(path);
+    for (const std::filesystem::path& path : PubPartFiles(kind, folder)) {
+        std::error_code error;
+        if (std::filesystem::is_directory(path, error) || !std::filesystem::remove(path, error)) {
+            throw FileError(Shown(path) + ": cannot be removed" + (error ? " (" + error.message() + ")" : ""));
+        }
     }
 }
 
-std::vector<std::string> CheckPubParts(const std::string& folder)
+std::vector<std::string> CheckPubParts(const std::filesystem::path& folder)
 {
     std::vector<std::string> problems;
     for (const PubKind& kind : kKinds) {

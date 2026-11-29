@@ -120,7 +120,7 @@ struct Talk {
     bool operator==(const Talk&) const = default;
 };
 
-// The writers throw NumberRangeError for a value that does not fit its field.
+// The writers throw std::out_of_range for a value that does not fit its field.
 std::string WriteShops(const std::vector<Shop>& shops);
 std::string WriteMasters(const std::vector<Master>& masters);
 std::string WriteInns(const std::vector<Inn>& inns);

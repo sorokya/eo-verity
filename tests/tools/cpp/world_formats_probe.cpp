@@ -1,21 +1,23 @@
 // The probe the formats parity harness drives (tests/tools/parity/formats_parity.py): world_formats_probe JOBS OUT
 // runs each line of JOBS (a command, then its arguments, each "x" and its hex) through server/src/tools/world and
 // writes what it gives to OUT, a block of lines for each job ending with ".". The harness runs the same jobs through
-// the Python world tool's modules and requires the same blocks.
-#include "tools/world/Number.h"
+// the Python world tool's modules and compares the blocks (free text through its normaliser). Paths in the jobs are
+// UTF-8; paths in the output are UTF-8 with '/' between folders.
+#include "tools/world/Files.h"
 #include "tools/world/Pubs.h"
-#include "tools/world/Python.h"
 #include "tools/world/ServerPubs.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <exception>
-#include <stdexcept>
+#include <filesystem>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+namespace fs = std::filesystem;
 namespace w = verity::tools::world;
-namespace py = verity::tools::world::py;
 
 namespace {
 
@@ -38,6 +40,17 @@ std::string unhex(const std::string& text)
         out += static_cast<char>(std::stoi(text.substr(i, 2), nullptr, 16));
     }
     return out;
+}
+
+fs::path path(const std::string& utf8)
+{
+    return fs::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
+std::string generic(const fs::path& p)
+{
+    const std::u8string text = p.generic_u8string();
+    return std::string(text.begin(), text.end());
 }
 
 std::string num(std::int64_t value)
@@ -130,16 +143,16 @@ void serverPub(const std::string& data, bool eolib, Read read, Dump dump, Write 
     dump(*value, out);
     try {
         out += "written " + hex(write(*value)) + "\n";
-    } catch (const w::NumberRangeError& error) {
-        out += std::string("ValueError: ") + error.what() + "\n";
+    } catch (const std::out_of_range& error) {
+        out += std::string("RangeError: ") + error.what() + "\n";
     }
 }
 
 void dumpPub(const w::Pub& pub, std::string& out)
 {
     out += "header " + hex(pub.header) + " count " + num(pub.Count()) + "\n";
-    for (const std::string& part : pub.partsRead) {
-        out += "read " + hex(part) + "\n";
+    for (const fs::path& part : pub.partsRead) {
+        out += "read " + hex(generic(part)) + "\n";
     }
     for (std::size_t i = 0; i < pub.records.size(); ++i) {
         out += "record " + hex(pub.records[i]) + " name " + hex(pub.NameOf(i)) + " fixed " + hex(pub.FixedOf(i));
@@ -154,53 +167,63 @@ void run(const std::vector<std::string>& a, std::string& out)
 {
     const std::string& cmd = a.at(0);
     if (cmd == "enc") {
-        out += hex(w::EncodeNumber(std::stoll(a.at(1)), std::stoi(a.at(2)))) + "\n";
+        out += hex(w::EncodeField(std::stoll(a.at(1)), std::stoi(a.at(2)))) + "\n";
     } else if (cmd == "dec") {
-        out += num(w::DecodeNumber(a.at(1))) + "\n";
+        out += num(w::DecodeField(a.at(1))) + "\n";
     } else if (cmd == "size") {
         out += num(static_cast<std::int64_t>(w::PubRecordSize(w::PubKindNamed(a.at(1)), a.at(2),
                                                               static_cast<std::size_t>(std::stoll(a.at(3)))))) +
                "\n";
     } else if (cmd == "srcparts") {
-        for (const std::string& path : w::PubSourceParts(a.at(1))) {
-            out += hex(path) + "\n";
+        for (const fs::path& part : w::PubSourceParts(path(a.at(1)))) {
+            out += hex(generic(part)) + "\n";
         }
     } else if (cmd == "pub") {
         const w::PubKind& kind = w::PubKindNamed(a.at(1));
-        const w::Pub pub = w::ReadSourcePub(kind, a.at(2));
+        const w::Pub pub = w::ReadSourcePub(kind, path(a.at(2)));
         dumpPub(pub, out);
         for (const std::string& part : w::SplitPub(pub)) {
             out += "split " + hex(part) + "\n";
         }
         if (a.size() > 3) {
-            for (const auto& [name, size] : w::WritePubParts(pub, a.at(3))) {
+            for (const auto& [name, size] : w::WritePubParts(pub, path(a.at(3)))) {
                 out += "wrote " + name + " " + num(static_cast<std::int64_t>(size)) + "\n";
             }
         }
     } else if (cmd == "setfield") {
-        w::Pub pub = w::ReadSourcePub(w::PubKindNamed(a.at(1)), a.at(2));
+        w::Pub pub = w::ReadSourcePub(w::PubKindNamed(a.at(1)), path(a.at(2)));
+        if (static_cast<std::size_t>(std::stoll(a.at(3))) >= pub.records.size()) {
+            out += "no such record\n";
+            return;
+        }
         pub.SetField(static_cast<std::size_t>(std::stoll(a.at(3))),
                      w::PubField{static_cast<std::size_t>(std::stoll(a.at(4))),
                                  static_cast<std::size_t>(std::stoll(a.at(5)))},
                      std::stoll(a.at(6)));
         dumpPub(pub, out);
     } else if (cmd == "check") {
-        for (const std::string& problem : w::CheckPubParts(a.at(1))) {
+        for (const std::string& problem : w::CheckPubParts(path(a.at(1)))) {
             out += hex(problem) + "\n";
         }
     } else if (cmd == "parts") {
-        for (const std::string& path : w::PubPartFiles(w::PubKindNamed(a.at(1)), a.at(2))) {
-            out += hex(path) + "\n";
+        for (const fs::path& part : w::PubPartFiles(w::PubKindNamed(a.at(1)), path(a.at(2)))) {
+            out += hex(generic(part)) + "\n";
         }
     } else if (cmd == "rmparts") {
-        w::RemovePubParts(w::PubKindNamed(a.at(1)), a.at(2));
-        for (const std::string& name : py::ListDirSorted(a.at(2))) {
+        w::RemovePubParts(w::PubKindNamed(a.at(1)), path(a.at(2)));
+        std::vector<std::string> names;
+        for (const auto& entry : fs::directory_iterator(path(a.at(2)))) {
+            const std::u8string name = entry.path().filename().u8string();
+            names.emplace_back(name.begin(), name.end());
+        }
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
             out += hex(name) + "\n";
         }
     } else if (cmd == "ispart") {
         out += std::string(w::IsPubPart(w::PubKindNamed(a.at(1)), a.at(2)) ? "True" : "False") + "\n";
     } else if (cmd == "srv") {
-        const std::string data = py::ReadFile(a.at(2));
+        const std::string data = w::ReadBytes(path(a.at(2)));
         const bool eolib = a.at(3) == "1";
         const std::string& kind = a.at(1);
         if (kind == "shops") {
@@ -214,16 +237,6 @@ void run(const std::vector<std::string>& a, std::string& out)
         } else {
             serverPub(data, eolib, w::ReadTalk, dumpTalk, w::WriteTalk, out);
         }
-    } else if (cmd == "join") {
-        out += hex(py::Join(a.at(1), a.at(2))) + "\n";
-    } else if (cmd == "split") {
-        const auto [head, tail] = py::Split(a.at(1));
-        out += hex(head) + " " + hex(tail) + "\n";
-    } else if (cmd == "repr") {
-        out += hex(py::Repr(a.at(1))) + "\n";
-    } else if (cmd == "isdigit") {
-        const std::u32string codes = py::CodePoints(a.at(1));
-        out += std::string(codes.size() == 1 && py::IsDigit(codes[0]) ? "True" : "False") + "\n";
     } else {
         out += "unknown command\n";
     }
@@ -237,7 +250,7 @@ int main(int argc, char** argv)
         std::fputs("usage: world_formats_probe JOBS OUT\n", stderr);
         return 2;
     }
-    std::istringstream jobs(py::ReadFile(argv[1]));
+    std::istringstream jobs(w::ReadBytes(argv[1]));
     std::string out;
     std::string line;
     while (std::getline(jobs, line)) {
@@ -255,19 +268,17 @@ int main(int argc, char** argv)
         }
         try {
             run(args, out);
-        } catch (const w::NumberRangeError& error) {
-            out += std::string("ValueError: ") + error.what() + "\n";
+        } catch (const std::out_of_range& error) {
+            out += std::string("RangeError: ") + error.what() + "\n";
         } catch (const w::PubError& error) {
             out += std::string("PubError: ") + error.what() + "\n";
-        } catch (const py::OsError& error) {
-            out += std::string("OSError: ") + error.what() + "\n";
-        } catch (const std::out_of_range&) {
-            out += "IndexError\n"; // a record past the end, as a Python list's index
+        } catch (const w::FileError& error) {
+            out += std::string("FileError: ") + error.what() + "\n";
         } catch (const std::exception& error) {
             out += std::string("C++ exception: ") + error.what() + "\n";
         }
         out += ".\n";
     }
-    py::WriteFile(argv[2], out);
+    w::WriteBytes(argv[2], out);
     return 0;
 }

@@ -61,17 +61,19 @@ add_subdirectory(compat/core)
 # before server/ and client/, whose tools link verity_toollib
 if(VERITY_BUILD_TOOLS)
     add_subdirectory(tools)
+    # verity-worldtool, the world tool the server packages ship (docs/server/EOSERV_IMPORT.md), and its tests.
+    add_subdirectory(server/src/tools/world)
+    if(VERITY_BUILD_TESTS)
+        add_subdirectory(tests/tools/cpp)
+    endif()
 elseif(VERITY_BUILD_SERVER)
     message(FATAL_ERROR "VERITY_BUILD_SERVER needs VERITY_BUILD_TOOLS: verity-dbtool links verity_toollib")
 endif()
 
 if(VERITY_BUILD_SERVER)
     add_subdirectory(server)
-    # verity-worldtool, the world tool the server packages ship (docs/server/EOSERV_IMPORT.md).
-    add_subdirectory(server/src/tools/world)
     if(VERITY_BUILD_TESTS)
         add_subdirectory(tests/server)
-        add_subdirectory(tests/tools/cpp)
     endif()
 endif()
 

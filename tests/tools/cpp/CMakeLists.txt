@@ -4,8 +4,7 @@ find_package(GTest CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(worldtool_tests
-    world_formats_test.cpp
-    $<TARGET_OBJECTS:verity_test_no_dialogs>)
+    world_formats_test.cpp)
 target_link_libraries(worldtool_tests PRIVATE verity_world GTest::gtest GTest::gtest_main)
 verity_strict_warnings(worldtool_tests)
 verity_semantics(worldtool_tests)
