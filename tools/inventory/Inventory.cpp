@@ -15,9 +15,9 @@
 namespace verity::inventory {
 
 namespace fs = std::filesystem;
-using tools::IsLatin1Space;
-using tools::IsLatin1Word;
-using tools::StripLatin1;
+using tools::IsBlank;
+using tools::IsIdentifierChar;
+using tools::StripBlanks;
 
 namespace {
 
@@ -35,7 +35,7 @@ bool StartsWith(std::string_view text, std::string_view prefix)
 
 bool IsWordAt(std::string_view text, std::size_t pos)
 {
-    return pos < text.size() && IsLatin1Word(static_cast<unsigned char>(text[pos]));
+    return pos < text.size() && IsIdentifierChar(static_cast<unsigned char>(text[pos]));
 }
 
 std::size_t WordEnd(std::string_view text, std::size_t pos)
@@ -213,7 +213,7 @@ std::vector<fs::path> SortedByName(std::vector<fs::path> files)
 
 std::vector<std::string> Lines(const fs::path& path)
 {
-    return tools::SplitLinesLatin1(Read(path));
+    return tools::SplitLines(Read(path));
 }
 
 // ---- Borland constructs ----
@@ -366,7 +366,7 @@ std::optional<std::string> ActionBranch(std::string_view line)
 std::optional<std::string> LetterCommand(std::string_view line)
 {
     std::size_t pos = 0;
-    while (pos < line.size() && IsLatin1Space(static_cast<unsigned char>(line[pos]))) {
+    while (pos < line.size() && IsBlank(static_cast<unsigned char>(line[pos]))) {
         ++pos;
     }
     if (pos == 0 || !At(line, pos, "if (")) {
@@ -439,10 +439,10 @@ std::size_t FindLine(const std::vector<std::string>& lines, std::size_t from,
     throw std::runtime_error(std::string("Packets.cpp: ") + what);
 }
 
-// The line before `i`; the last line for the first, as a list's index -1 is.
-const std::string& LineBefore(const std::vector<std::string>& lines, std::size_t i)
+// The line before `i` (none before the first).
+std::string LineBefore(const std::vector<std::string>& lines, std::size_t i)
 {
-    return lines[i == 0 ? lines.size() - 1 : i - 1];
+    return i == 0 ? std::string() : lines[i - 1];
 }
 
 // ---- the SQL ----
@@ -471,7 +471,7 @@ std::string JoinContinuedLiterals(std::string_view text)
         if (text[pos] == '"') {
             std::size_t end = pos + 1;
             bool lineBreak = false;
-            while (end < text.size() && IsLatin1Space(static_cast<unsigned char>(text[end]))) {
+            while (end < text.size() && IsBlank(static_cast<unsigned char>(text[end]))) {
                 lineBreak = lineBreak || text[end] == '\n';
                 ++end;
             }
@@ -546,7 +546,7 @@ std::vector<std::string> Source::units() const
         std::string comment;
         if (fs::exists(h)) {
             const std::string text = Read(h);
-            headerLines = tools::SplitLinesLatin1(text).size();
+            headerLines = tools::SplitLines(text).size();
             for (const std::string& line : Split(text, "\n")) {
                 if (line.size() > 3 && StartsWith(line, "// ")) {
                     comment = line.substr(3);
@@ -599,12 +599,12 @@ std::vector<Handler> Source::handlers() const
 
     auto commentBefore = [&](std::size_t i) {
         std::size_t j = i - 1;
-        while (j > start && StartsWith(StripLatin1(lines[j]), "//")) {
+        while (j > start && StartsWith(StripBlanks(lines[j]), "//")) {
             --j;
         }
         std::vector<std::string> block;
         for (std::size_t k = j + 1; k < i; ++k) {
-            block.push_back(StripLatin1(LstripDots(StripLatin1(From(StripLatin1(lines[k]), 2)))));
+            block.push_back(StripBlanks(LstripDots(StripBlanks(From(StripBlanks(lines[k]), 2)))));
         }
         return Join(block, " ");
     };
@@ -651,13 +651,13 @@ std::vector<Command> Source::commands() const
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const std::string& line = lines[i];
         if (const auto condition = LetterCommand(line)) {
-            const std::string before = StripLatin1(LineBefore(lines, i));
+            const std::string before = StripBlanks(LineBefore(lines, i));
             if (StartsWith(before, "// ..")) {
                 std::vector<std::string> letters;
                 for (const std::string& letter : QuotedLetters(*condition)) {
                     letters.push_back("$" + letter);
                 }
-                out.push_back({Join(letters, "/"), i + 1, StripLatin1(From(before, 5))});
+                out.push_back({Join(letters, "/"), i + 1, StripBlanks(From(before, 5))});
             }
         }
         if (!PrefixedWords(line, "#", "data == \"", "\"").empty()) {
@@ -673,9 +673,9 @@ std::vector<Callback> Source::callbacks() const
     std::vector<Callback> out;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (const auto type = CallbackBranch(lines[i])) {
-            const std::string before = StripLatin1(LineBefore(lines, i));
+            const std::string before = StripBlanks(LineBefore(lines, i));
             const std::string description =
-                StartsWith(before, "//") ? StripLatin1(LstripDots(StripLatin1(From(before, 2)))) : std::string();
+                StartsWith(before, "//") ? StripBlanks(LstripDots(StripBlanks(From(before, 2)))) : std::string();
             out.push_back({*type, i + 1, description});
         }
     }
@@ -693,9 +693,9 @@ std::vector<std::string> Source::sql() const
             }
             std::vector<std::string> parts;
             for (std::size_t k = i; k < std::min(i + 4, lines.size()); ++k) {
-                parts.push_back(StripLatin1(lines[k]));
+                parts.push_back(StripBlanks(lines[k]));
             }
-            std::string statement = tools::CollapseLatin1Blanks(Join(parts, " ")).substr(0, 230);
+            std::string statement = tools::CollapseBlanks(Join(parts, " ")).substr(0, 230);
             rows.push_back("| " + NameOf(f) + ":" + std::to_string(i + 1) + " | `" +
                            ReplaceAll(std::move(statement), "|", "/") + "` |");
         }
@@ -731,7 +731,7 @@ std::map<std::string, std::set<std::string>> Source::columns() const
         }
         auto& columns = tables[std::string(text.substr(tableStart, tableEnd - tableStart))];
         for (const std::string& c : Split(text.substr(tableEnd + 2, close - tableEnd - 2), ",")) {
-            columns.insert(StripLatin1(c));
+            columns.insert(StripBlanks(c));
         }
         return close + 1;
     });
@@ -751,7 +751,7 @@ std::map<std::string, std::set<std::string>> Source::columns() const
                     // a table is listed once a plain column of it is found ("SELECT * FROM" names none)
                     const std::string table(text.substr(tableStart, tableEnd - tableStart));
                     for (const std::string& part : Split(text.substr(listStart, listEnd - listStart), ",")) {
-                        const std::string c = Split(StripLatin1(part), " as ")[0];
+                        const std::string c = Split(StripBlanks(part), " as ")[0];
                         if (!c.empty() && ColumnCharsEnd(c, 0) == c.size()) {
                             tables[table].insert(c);
                         }
@@ -789,7 +789,7 @@ std::map<std::string, std::set<std::string>> Source::columns() const
             if (next < text.size() && text[next] == ',') {
                 ++next;
             }
-            while (next < text.size() && IsLatin1Space(static_cast<unsigned char>(text[next]))) {
+            while (next < text.size() && IsBlank(static_cast<unsigned char>(text[next]))) {
                 ++next;
             }
             setEnd = next;
@@ -831,13 +831,13 @@ std::map<std::string, std::set<std::string>> Source::columns() const
             return std::nullopt;
         }
         at = valueEnd + 4;
-        while (at < text.size() && IsLatin1Space(static_cast<unsigned char>(text[at]))) {
+        while (at < text.size() && IsBlank(static_cast<unsigned char>(text[at]))) {
             ++at;
         }
         if (At(text, at, ",")) {
             ++at;
         }
-        while (at < text.size() && IsLatin1Space(static_cast<unsigned char>(text[at]))) {
+        while (at < text.size() && IsBlank(static_cast<unsigned char>(text[at]))) {
             ++at;
         }
         const std::size_t nameEnd = ColumnCharsEnd(text, at);
@@ -1025,7 +1025,7 @@ std::string WriteDocs(const Source& source, const fs::path& docs)
     std::map<std::string, std::string> status;
     const fs::path statusFile = docs / "features_status.tsv";
     if (fs::exists(statusFile)) {
-        for (const std::string& line : tools::SplitLinesUtf8(ReadUtf8Text(statusFile))) {
+        for (const std::string& line : tools::SplitLines(ReadUtf8Text(statusFile))) {
             if (!line.empty() && line[0] != '#') {
                 const std::size_t tab = line.find('\t');
                 status[line.substr(0, tab)] = tab == std::string::npos ? std::string() : line.substr(tab + 1);

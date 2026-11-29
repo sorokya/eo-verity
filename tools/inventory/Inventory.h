@@ -2,7 +2,8 @@
 // its packet handlers, chat commands and database callbacks, its SQL and the columns it uses, its settings keys, the
 // runtime files it names and the archive's QUIRKS headings (docs/server/INVENTORY.md, docs/server/FEATURES.md).
 //
-// The source is Latin-1, read with its line breaks normalised; every text here is Latin-1, one byte per character.
+// The source is Latin-1 text, read with its line ends normalised (verity/tools/TextLines.h: lines, ASCII blanks, C++
+// identifiers); every text here is Latin-1 and becomes UTF-8 where it is written out.
 #pragma once
 
 #include <filesystem>

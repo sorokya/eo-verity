@@ -39,7 +39,7 @@ struct Table {
     std::vector<std::string> primaryKey; // the last PRIMARY KEY line's columns
 };
 
-// The tables of an install script: Latin-1 text with LF line breaks.
+// The tables of an install script: text with LF line ends (its bytes as they are; names are ASCII identifiers).
 std::vector<Table> Parse(std::string_view script);
 
 // The SQLite schema (server/sql/schema.sqlite.sql); throws std::runtime_error for a column type it has no rule for.

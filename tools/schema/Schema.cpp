@@ -1,5 +1,6 @@
 #include "Schema.h"
 
+#include "verity/tools/Text.h"
 #include "verity/tools/TextLines.h"
 
 #include <cstddef>
@@ -8,9 +9,9 @@
 
 namespace verity::schema {
 
+using tools::IsBlank;
 using tools::IsDigit;
-using tools::IsLatin1Space;
-using tools::IsLatin1Word;
+using tools::IsIdentifierChar;
 
 namespace {
 
@@ -22,22 +23,10 @@ bool At(std::string_view text, std::size_t pos, std::string_view literal)
 // The end of the run of word characters starting at `pos` (`pos` itself when there is none).
 std::size_t WordEnd(std::string_view text, std::size_t pos)
 {
-    while (pos < text.size() && IsLatin1Word(static_cast<unsigned char>(text[pos]))) {
+    while (pos < text.size() && IsIdentifierChar(static_cast<unsigned char>(text[pos]))) {
         ++pos;
     }
     return pos;
-}
-
-// Latin-1 letters lowered (the accented capitals too, as a type name is compared in lower case).
-std::string LowerLatin1(std::string s)
-{
-    for (char& c : s) {
-        const auto b = static_cast<unsigned char>(c);
-        if ((b >= 'A' && b <= 'Z') || (b >= 0xC0 && b <= 0xDE && b != 0xD7)) {
-            c = static_cast<char>(b + 0x20);
-        }
-    }
-    return s;
 }
 
 // A number's digits without their leading zeros ("0" for zero).
@@ -102,7 +91,7 @@ std::optional<Column> ColumnOf(std::string_view line)
     }
     Column c;
     c.name = std::string(line.substr(1, nameEnd - 1));
-    c.type = LowerLatin1(std::string(line.substr(typeStart, typeEnd - typeStart)));
+    c.type = tools::Lower(std::string(line.substr(typeStart, typeEnd - typeStart)));
     std::size_t pos = typeEnd;
     if (pos < line.size() && line[pos] == '(') {
         std::size_t digitsEnd = pos + 1;
@@ -134,7 +123,7 @@ std::optional<std::vector<std::string>> PrimaryKeyOf(std::string_view line)
     }
     std::size_t pos = kPrimary.size();
     const std::size_t blanks = pos;
-    while (pos < line.size() && IsLatin1Space(static_cast<unsigned char>(line[pos]))) {
+    while (pos < line.size() && IsBlank(static_cast<unsigned char>(line[pos]))) {
         ++pos;
     }
     if (pos == blanks || pos >= line.size() || line[pos] != '(') {
@@ -153,7 +142,7 @@ Table TableOf(std::string name, std::string_view body)
     std::size_t start = 0;
     while (true) {
         const std::size_t end = body.find('\n', start);
-        std::string line = tools::StripLatin1(body.substr(start, end == std::string_view::npos ? end : end - start));
+        std::string line = tools::StripBlanks(body.substr(start, end == std::string_view::npos ? end : end - start));
         line.erase(line.find_last_not_of(',') + 1);
         if (auto column = ColumnOf(line)) {
             table.columns.push_back(std::move(*column));
@@ -178,7 +167,7 @@ std::optional<std::pair<Table, std::size_t>> CreateTableAt(std::string_view text
     }
     pos += kCreate.size();
     const std::size_t blanks = pos;
-    while (pos < text.size() && IsLatin1Space(static_cast<unsigned char>(text[pos]))) {
+    while (pos < text.size() && IsBlank(static_cast<unsigned char>(text[pos]))) {
         ++pos;
     }
     if (pos == blanks || pos >= text.size() || text[pos] != '`') {
@@ -208,16 +197,6 @@ bool IsInteger(const std::string& type)
     return type == "int" || type == "tinyint" || type == "smallint";
 }
 
-std::string Upper(std::string s)
-{
-    for (char& c : s) {
-        if (c >= 'a' && c <= 'z') {
-            c = static_cast<char>(c - 'a' + 'A');
-        }
-    }
-    return s;
-}
-
 // The range MySQL clamps an integer type to.
 std::pair<std::string_view, std::string_view> RangeOf(const std::string& type, bool isUnsigned)
 {
@@ -240,7 +219,7 @@ std::string SqliteColumn(const Column& c, bool singleAutoKey)
     std::string decl;
     if (IsInteger(c.type)) {
         // SQLite: the type's words before the size
-        decl = std::string(c.isUnsigned ? "UNSIGNED " : "") + Upper(c.type) + "(" + SizeText(c) + ")";
+        decl = std::string(c.isUnsigned ? "UNSIGNED " : "") + tools::Upper(c.type) + "(" + SizeText(c) + ")";
         if (c.autoIncrement && singleAutoKey) {
             return "  " + c.name + " INTEGER PRIMARY KEY AUTOINCREMENT";
         }

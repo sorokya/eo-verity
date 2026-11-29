@@ -1,7 +1,6 @@
-// Text read as lines, the way the developer tools have always read the archive and the repository's own files: a
-// file's line breaks normalised (CRLF and CR to LF), then lines, blanks and word characters as Python's str sees them.
-// The archive's source is Latin-1, one byte per character, so a byte is a character there; the repository's
-// documents are UTF-8.
+// Text as lines, for the developer tools that read the archive's sources and the repository's documents: a line
+// ends at LF, CRLF or a lone CR; a blank is ASCII white space; a word character is one of a C++ identifier's, ASCII
+// letters, digits and '_'. Every other byte, a non-ASCII one included, is an ordinary character.
 #pragma once
 
 #include <filesystem>
@@ -17,27 +16,23 @@ std::string UnixNewlines(std::string_view text);
 // The bytes of the file at `path` with UnixNewlines; throws as ReadFile does.
 std::string ReadTextFile(const std::filesystem::path& path);
 
-// A blank of Latin-1 text: tab, LF, VT, FF, CR, 0x1C to 0x1F, space, NEL (0x85) and the no-break space (0xA0).
-bool IsLatin1Space(unsigned char c);
+// ASCII white space: space, tab, LF, VT, FF and CR.
+bool IsBlank(unsigned char c);
 
-// A word character of Latin-1 text: '_' and the letters and digits of Latin-1, ASCII's and the accented letters, the
-// ordinals, the superscripts, the fractions and the micro sign.
-bool IsLatin1Word(unsigned char c);
+// An ASCII letter, digit or '_': a character of a C++ identifier.
+bool IsIdentifierChar(unsigned char c);
 
-// An ASCII digit; the only decimal digits Latin-1 has.
+// An ASCII digit.
 bool IsDigit(unsigned char c);
 
-// `text` without the Latin-1 blanks at either end.
-std::string StripLatin1(std::string_view text);
+// `text` without the blanks at either end.
+std::string StripBlanks(std::string_view text);
 
-// `text` with every run of Latin-1 blanks as one space.
-std::string CollapseLatin1Blanks(std::string_view text);
+// `text` with every run of blanks as one space.
+std::string CollapseBlanks(std::string_view text);
 
-// The lines of Latin-1 text, without their breaks: a break is LF, CR, CRLF, VT, FF, 0x1C, 0x1D, 0x1E or NEL. A
-// break at the very end starts no further line; empty text has none.
-std::vector<std::string> SplitLinesLatin1(std::string_view text);
-
-// The same for UTF-8 text, where NEL is U+0085 (C2 85) and U+2028 and U+2029 break lines too.
-std::vector<std::string> SplitLinesUtf8(std::string_view text);
+// The lines of `text`, without their ends (LF, CRLF or a lone CR). An end at the very end of the text starts no
+// further line; empty text has none.
+std::vector<std::string> SplitLines(std::string_view text);
 
 } // namespace verity::tools
