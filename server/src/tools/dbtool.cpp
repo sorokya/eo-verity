@@ -90,7 +90,7 @@ std::vector<std::string> insertColumns(const std::string& s)
 
 std::vector<Row> insertRows(const std::string& s)
 {
-    return verity::import::InsertRows(s);
+    return verity::import::InsertRows(s, verity::import::EmptyValues::Kept);
 }
 
 // A file or database a command needs is not there: the exit codes import-eoserv gives a missing input

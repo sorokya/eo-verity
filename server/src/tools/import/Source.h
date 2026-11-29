@@ -67,7 +67,10 @@ bool StartsWithWord(const std::string& statement, const char* word);
 // The table an INSERT writes, its column list (empty when it has none), and its VALUES tuples.
 std::string InsertTable(const std::string& statement);
 std::vector<std::string> InsertColumns(const std::string& statement);
-std::vector<Row> InsertRows(const std::string& statement);
+// An empty unquoted value ("(1,,2)") is an error for a source dump; verity-dbtool import and verify, reading the
+// dumps verity-dbtool export writes, take it as "" (EmptyValues::Kept), as their own parser did.
+enum class EmptyValues { Refused, Kept };
+std::vector<Row> InsertRows(const std::string& statement, EmptyValues empty = EmptyValues::Refused);
 // The columns of a CREATE TABLE, in order.
 std::vector<std::string> CreateColumns(const std::string& statement);
 

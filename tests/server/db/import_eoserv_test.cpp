@@ -907,6 +907,17 @@ TEST(ImportEoserv, ADumpIsReadByItsWordsAndWhatItCannotReadWholeIsRefused)
     EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
 }
 
+// verity-dbtool import and verify read verity-dbtool's own dumps, and take an empty unquoted value as "", as their
+// parser did before it was shared with import-eoserv, which refuses it
+TEST(ImportEoserv, AnEmptyUnquotedValueIsKeptOnlyWhereAsked)
+{
+    const std::string insert = "INSERT INTO `t` VALUES (1,,2)";
+    const auto rows = imp::InsertRows(insert, imp::EmptyValues::Kept);
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows[0], (imp::Row{std::string("1"), std::string(), std::string("2")}));
+    EXPECT_THROW(imp::InsertRows(insert), imp::SourceError);
+}
+
 // A number column holding text that is no whole number is reported, never read silently
 TEST(ImportEoserv, ANumberThatIsNotWholeIsReported)
 {

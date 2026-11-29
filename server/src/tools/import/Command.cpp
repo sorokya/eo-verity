@@ -80,11 +80,9 @@ std::string sqlPath(const std::string& path)
     return db::MysqlLiteral(path, db::FieldKind::Text);
 }
 
-bool yes(std::string v)
+bool yes(const std::string& value)
 {
-    for (char& c : v) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
+    const std::string v = tools::Lower(value);
     return v == "yes" || v == "true" || v == "on" || v == "1" || v == "enabled";
 }
 
@@ -516,11 +514,12 @@ std::optional<std::string> Secret(const Context& context, const std::string& nam
     if (!file || file->empty()) {
         return std::nullopt;
     }
-    std::ifstream in(*file, std::ios::binary);
-    if (!in) {
+    std::string value;
+    try {
+        value = tools::ReadFile(*file);
+    } catch (const std::runtime_error&) {
         throw std::runtime_error(name + "_FILE: cannot read " + *file);
     }
-    std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string raw = value;
     if (!value.empty() && value.back() == '\n') {
         value.pop_back();

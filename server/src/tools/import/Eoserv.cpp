@@ -701,15 +701,15 @@ WorldQuest readQuest(const std::string& path, const std::string& where, const Js
 
 WorldMap ReadWorldMap(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::string text;
+    try {
+        text = tools::ReadFile(path);
+    } catch (const std::runtime_error&) {
         throw SourceError("cannot read the world map " + path);
     }
-    std::ostringstream s;
-    s << in.rdbuf();
     JsonValue doc;
     try {
-        doc = ParseJson(s.str());
+        doc = ParseJson(text);
     } catch (const JsonError& e) {
         throw SourceError(path + ": " + e.what());
     }

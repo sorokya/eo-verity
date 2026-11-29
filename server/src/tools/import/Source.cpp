@@ -559,7 +559,7 @@ std::vector<std::string> InsertColumns(const std::string& s)
     return columns;
 }
 
-std::vector<Row> InsertRows(const std::string& s)
+std::vector<Row> InsertRows(const std::string& s, EmptyValues empty)
 {
     std::vector<Row> rows;
     std::size_t i = findWord(s, "VALUES");
@@ -635,10 +635,10 @@ std::vector<Row> InsertRows(const std::string& s)
                     v += s[i++];
                 }
                 v = tools::Trim(v);
-                if (v.empty()) {
+                if (v.empty() && empty == EmptyValues::Refused) {
                     throw SourceError("an empty value in VALUES");
                 }
-                if (v[0] == '_') {
+                if (!v.empty() && v[0] == '_') {
                     // _binary '...': a dump made without --hex-blob, whose binary bytes went through the connection's
                     // character set
                     throw SourceError("a value with a character set introducer (" + v.substr(0, v.find(' ')) +
@@ -726,11 +726,7 @@ std::vector<std::string> CreateColumns(const std::string& s)
             while (k < t.size() && (std::isalnum(static_cast<unsigned char>(t[k])) != 0 || t[k] == '_')) {
                 name += t[k++];
             }
-            std::string upper = name;
-            for (char& c : upper) {
-                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            }
-            if (notColumns.count(upper) != 0) {
+            if (notColumns.count(tools::Upper(name)) != 0) {
                 continue;
             }
         }

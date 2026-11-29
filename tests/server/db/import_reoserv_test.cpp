@@ -10,6 +10,7 @@
 #include "tools/import/Eoserv.h"
 #include "tools/import/Source.h"
 #include "verity/tools/Json.h"
+#include "verity/tools/Text.h"
 
 #include <sqlite3.h>
 
@@ -312,7 +313,7 @@ TEST(ImportReoserv, ThePasswordIsCheckedAsReoservDecodedTheClientsBytes)
     EXPECT_TRUE(security::VerifyImported("reoserv-argon2id", "alice", stored, "alice",
                                          "S\x80"
                                          "cr\xE9t"));
-    EXPECT_EQ(security::Cp1252ToUtf8("\x81\x9F\xFF"), "\xC2\x81\xC5\xB8\xC3\xBF");
+    EXPECT_EQ(verity::tools::Cp1252ToUtf8("\x81\x9F\xFF"), "\xC2\x81\xC5\xB8\xC3\xBF");
 }
 
 TEST(ImportReoserv, TwoNamesTheOriginalWouldMergeAreAnError)

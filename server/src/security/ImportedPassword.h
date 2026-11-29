@@ -52,9 +52,6 @@ bool BcryptCarries(const std::string& salt, const std::string& name);
 // bcrypt(`input`) under `stored`'s settings equals `stored`, compared in constant time.
 bool VerifyBcrypt(const std::string& stored, const std::string& input);
 
-// The client's Windows-1252 bytes as UTF-8, as REOSERV's eolib decodes them (WHATWG windows-1252).
-std::string Cp1252ToUtf8(const std::string& bytes);
-
 // True when `value` is an Argon2id PHC string libsodium reads ($argon2id$v=19$m=...,t=...,p=...$salt$hash).
 bool IsArgon2idPhc(const std::string& value);
 
