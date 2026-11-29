@@ -98,10 +98,13 @@ if(VERITY_CLIENT_GAME)
         # page file alone relinks nothing, and must still reach the build folder and its id.
         set(_verity_page_copies "")
         foreach(_verity_page index.html verity-loader.js verity-present.js verity-touch.js verity-controls.js
-                verity-site.js verity-settings.js verity-sw.js verity-site.json)
+                verity-site.js verity-settings.js verity-sw.js verity-site.json verity.webmanifest)
             list(APPEND _verity_page_copies COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_LIST_DIR}/web/${_verity_page}" "$<TARGET_FILE_DIR:verity_client>/${_verity_page}")
         endforeach()
+        # The page's icons (branding/README.md).
+        list(APPEND _verity_page_copies COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_CURRENT_LIST_DIR}/web/icons" "$<TARGET_FILE_DIR:verity_client>/icons")
         add_custom_target(verity_client_page ALL
             ${_verity_page_copies}
             COMMAND ${CMAKE_COMMAND} "-DDIR=$<TARGET_FILE_DIR:verity_client>" "-DVERSION=${VERITY_VERSION}"
@@ -194,10 +197,12 @@ if(VERITY_CLIENT_GAME_0329K)
         # verity_client-0.3.29k.js), and its build id.
         set(_verity_page_copies_03 "")
         foreach(_verity_page index.html verity-loader.js verity-present.js verity-touch.js verity-controls.js
-                verity-site.js verity-settings.js verity-sw.js)
+                verity-site.js verity-settings.js verity-sw.js verity.webmanifest)
             list(APPEND _verity_page_copies_03 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_LIST_DIR}/web/${_verity_page}" "$<TARGET_FILE_DIR:verity_client_0329k>/${_verity_page}")
         endforeach()
+        list(APPEND _verity_page_copies_03 COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${CMAKE_CURRENT_LIST_DIR}/web/icons" "$<TARGET_FILE_DIR:verity_client_0329k>/icons")
         add_custom_target(verity_client_0329k_page ALL
             ${_verity_page_copies_03}
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

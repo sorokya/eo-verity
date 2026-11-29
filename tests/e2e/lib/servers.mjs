@@ -27,6 +27,9 @@ const MIME = {
   '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.data': 'application/octet-stream',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
 };
 
 // The ports Chromium refuses to load a page from or connect to (net::ERR_UNSAFE_PORT: its kRestrictedPorts). On a
