@@ -23,7 +23,7 @@ SQLite or MariaDB/MySQL              the original schema and SQL text
 
 - **The game code is the original's.** `client/game/` and `server/src/game/` are the archive's units. The ledgers
   hold every difference: `docs/client/ADAPTATIONS.md` (checked by `client/tools/source_diff.py`) and
-  `docs/server/ADAPTATIONS.md` (checked by `server/tools/source_ledger.py`). New behaviour lives outside those
+  `docs/server/ADAPTATIONS.md` (checked by `verity-source-ledger`, tools/ledger). New behaviour lives outside those
   folders (`client/adapt/`, `server/src/resume/`) and is called from the smallest possible recorded change.
 - **The stand-ins behave as the originals did.** Each one has the original's names and interfaces, and is tested
   against the behaviour the game relies on: the Borland RTL's `random`, `AnsiString`'s 1-based copy-on-write strings,

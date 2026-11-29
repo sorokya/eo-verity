@@ -8,6 +8,7 @@ find_package(tomlplusplus CONFIG REQUIRED)
 
 add_library(verity_toollib STATIC
     src/Config.cpp
+    src/Diff.cpp
     src/EoNumber.cpp
     src/Fingerprint.cpp
     src/Issues.cpp
@@ -35,6 +36,7 @@ if(VERITY_BUILD_TESTS)
     include(GoogleTest)
     add_executable(toollib_tests
         tests/config_test.cpp
+        tests/diff_test.cpp
         tests/eonumber_test.cpp
         tests/fingerprint_test.cpp
         tests/issues_test.cpp

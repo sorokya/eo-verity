@@ -4,8 +4,9 @@
         [--root SERVER_FOLDER [--oracle DIR] [--replays run,...] [--no-fuzz]]
 
 Steps, in order; the first failure stops the run with exit code 1:
-  1. clang-format --dry-run -Werror over new code (compat/, server/ outside src/game, tests/; not golden/).
-  2. source ledger: the ported units differ from the archive only by the hunks in docs/server/adaptations.ledger.
+  1. clang-format --dry-run -Werror over new code (compat/, server/ outside src/game, tests/, tools/; not golden/).
+  2. source ledger (verity-source-ledger, built first): the ported units differ from the archive only by the hunks in
+     docs/server/adaptations.ledger.
   3. for each preset: cmake configure, build, ctest. Default presets: windows-clang, windows-msvc, windows-mingw-gcc on
      Windows; linux-clang, linux-gcc on Linux; each in Debug and as its -release (RelWithDebInfo) preset.
      --sanitizers adds the clang asan and ubsan presets. --quick: the primary compiler only, Debug and release.
@@ -49,7 +50,7 @@ REPO = Path(__file__).resolve().parents[2]
 IS_WINDOWS = os.name == "nt"
 # Presets whose failure is reported, not fatal, until their known problem is fixed (docs/server/BUILD.md).
 KNOWN_PENDING: dict[str, str] = {}
-NEW_CODE_DIRS = ("compat", "server", "tests")
+NEW_CODE_DIRS = ("compat", "server", "tests", "tools")
 EXCLUDED_PARTS = ({"server", "src", "game"}, {"tests", "server", "golden"}, {"server", "src", "third_party"})
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp"}
 GAME_DATA = os.environ.get("VERITY_GAME_DATA")
@@ -195,7 +196,11 @@ def main() -> int:
         print(f"== check: ledger SKIPPED: {LEDGER_NEEDS}", flush=True)
         skipped.append("ledger")
     else:
-        run([sys.executable, "-I", str(REPO / "server/tools/source_ledger.py"), str(archive)], env)
+        # verity-source-ledger (tools/ledger), built first in the primary preset
+        run(["cmake", "--preset", primary], env)
+        run(["cmake", "--build", "--preset", primary, "--target", "verity-source-ledger"], env)
+        ledger = REPO / "build" / primary / "tools" / "ledger" / ("verity-source-ledger" + (".exe" if IS_WINDOWS else ""))
+        run([str(ledger), str(archive)], env)
 
     pending = []
     for preset in presets:

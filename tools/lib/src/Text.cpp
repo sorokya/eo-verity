@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace verity::tools {
@@ -26,8 +27,10 @@ std::string PathForMessage(const std::filesystem::path& path)
 
 std::string ReadFile(const std::filesystem::path& path)
 {
+    std::error_code ignored;
     std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    // a folder too: an ifstream opens one without an error on Linux, and then reads nothing
+    if (!in || std::filesystem::is_directory(path, ignored)) {
         throw std::runtime_error("cannot read " + PathForMessage(path));
     }
     std::ostringstream s;
