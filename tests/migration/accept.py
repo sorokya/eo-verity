@@ -222,7 +222,7 @@ def check_database(box: Path, results: Results) -> dict | None:
 
 
 def characters(database: Path, account: str) -> dict[str, dict]:
-    """The account's characters in an EO Verity database, by name: their level and quest cache."""
+    """The account's characters in an EO Verity database, by name: their level and quest columns."""
     import sqlite3  # noqa: PLC0415
 
     con = sqlite3.connect(str(database))
@@ -230,11 +230,42 @@ def characters(database: Path, account: str) -> dict[str, dict]:
     con.create_collation("MYSQL_CI", lambda x, y: (x.rstrip(" ").lower() > y.rstrip(" ").lower()) -
                          (x.rstrip(" ").lower() < y.rstrip(" ").lower()))
     try:
-        rows = con.execute("SELECT c.name, c.level, c.questcache FROM endl_characters c JOIN endl_accounts a "
-                           "ON c.ident_account = a.ident WHERE a.account = ?", (account,)).fetchall()
+        rows = con.execute("SELECT c.name, c.level, c.questcache, c.questblob FROM endl_characters c JOIN "
+                           "endl_accounts a ON c.ident_account = a.ident WHERE a.account = ?", (account,)).fetchall()
     finally:
         con.close()
-    return {str(name).strip(): {"level": level, "questcache": str(cache)} for name, level, cache in rows}
+    return {str(name).strip(): {"level": level, "questcache": str(cache or ""), "questblob": str(blob or "")}
+            for name, level, cache, blob in rows}
+
+
+def carried_quests(quest: str, world_map: dict) -> tuple[str, str, list[str]]:
+    """What the import makes of an EOSERV characters.quest value (EOSERV_IMPORT.md 6.3), through the new folder's
+    world-map.json: (questcache, questblob, the source ids it drops). Each entry is "id,state,{key=value,...};"; an
+    ended quest goes to questblob, `done` (a daily reset) to neither, any other state to questcache with its one
+    killednpcs count in the state's counter slot."""
+    cache, blob, dropped = "", "", []
+    for entry in (e.strip() for e in quest.split(";")):
+        if not entry:
+            continue
+        source_id, _, rest = entry.partition(",")
+        state, _, progress = rest.partition(",")
+        state = state.strip().lower()
+        quest_map = world_map.get("quests", {}).get(source_id.strip())
+        if quest_map is None or not state or state not in quest_map["states"]:
+            dropped.append(source_id.strip())
+            continue
+        target, version = quest_map["id"], quest_map["version"]
+        if state == "end":
+            blob += f"{target}:"
+        elif state != "done":
+            slots = [0] * 5
+            pairs = progress.strip()
+            pairs = pairs[1:-1] if pairs.startswith("{") and pairs.endswith("}") else ""
+            kills = [kv.split("=", 1) for kv in pairs.split(",") if kv.startswith("killednpcs/") and "=" in kv]
+            if len(kills) == 1 and state in quest_map.get("counters", {}):
+                slots[quest_map["counters"][state]] = int(kills[0][1])
+            cache += f"{target}:{quest_map['states'][state]}:{version}:" + "".join(f"{n}:" for n in slots)
+    return cache + "EOF", blob + "EOF", dropped
 
 
 def source_characters(box: Path, account: str) -> dict[str, dict]:
@@ -267,21 +298,33 @@ def login_checks(port: int, results: Results) -> None:
                   f"not listed: {', '.join(listed)}" if listed else "")
 
 
-def check_characters(box: Path, database: Path, report: dict | None, results: Results) -> None:
+def check_characters(box: Path, database: Path, report: dict | None, results: Results, new: Path) -> None:
     name = LOGIN[0]
     source, now = source_characters(box, name), characters(database, name)
     results.check("characters: hers are all there", sorted(now) == sorted(source), f"{sorted(now)} of {sorted(source)}")
     moved = [c for c in source if c in now and now[c]["level"] != source[c]["level"]]
     results.check("characters: each keeps its level", not moved, ", ".join(moved))
-    # EOSERV quest progress is carried from a later step (EOSERV_IMPORT.md 14, D3): until then each is dropped with
-    # its reason, and the character starts with no quest.
+    # EOSERV quest progress is carried through the new folder's world-map.json (EOSERV_IMPORT.md 6.3): each
+    # character's quest columns are what the map makes of its source column, and only what it cannot place is named.
+    world_map = json.loads((new / "import" / "world-map.json").read_text(encoding="utf-8"))
     with_quest = [c for c in source if source[c]["quest"].strip()]
-    dropped = {i.get("key", "") for i in (report or {}).get("issues", []) if i["code"] == "quest_progress_dropped"}
-    unnamed = [c for c in with_quest if not any(c in key for key in dropped)]
-    cached = [c for c in with_quest if c in now and now[c]["questcache"] not in ("", "EOF")]
-    results.check("quests: progress not carried is named, and none is half-carried",
-                  bool(with_quest) and not unnamed and not cached,
-                  f"{len(with_quest)} with progress; not named: {unnamed}; in questcache: {cached}")
+    quest_issues = [i for i in (report or {}).get("issues", []) if i.get("field") == "quest"
+                    or i["code"] in ("quest_progress_dropped", "quest_counter_reset")]
+    wrong, unnamed, extra = [], [], []
+    for c in with_quest:
+        cache, blob, dropped = carried_quests(source[c]["quest"], world_map)
+        got = now.get(c, {})
+        if (got.get("questcache"), got.get("questblob")) != (cache, blob):
+            wrong.append(f"{c}: {got.get('questcache')!r}/{got.get('questblob')!r}, want {cache!r}/{blob!r}")
+        named = [i for i in quest_issues if c in i.get("key", "")]
+        if dropped and not any(i["code"] == "quest_progress_dropped" for i in named):
+            unnamed.append(c)
+        if not dropped and named:
+            extra.append(f"{c}: {', '.join(i['code'] for i in named)}")
+    results.check("quests: each character's progress is carried through world-map.json",
+                  bool(with_quest) and not wrong, "; ".join(wrong) or f"{len(with_quest)} with progress")
+    results.check("quests: only progress the map cannot place is named", not unnamed and not extra,
+                  f"not named: {unnamed}; named though carried: {extra}" if unnamed or extra else "")
 
 
 def check_quests(new: Path, report: dict, results: Results) -> None:
@@ -345,7 +388,7 @@ def check_server(box: Path, new: Path, results: Results, imported: dict | None =
         results.check("server: stops cleanly", code == 0 and not errors,
                       f"exit {code}" + (f"; error.log: {errors.splitlines()[-1]}" if errors else ""))
         if imported:
-            check_characters(box, database, imported, results)
+            check_characters(box, database, imported, results, new)
 
 
 def check_site(box: Path, new: Path, results: Results) -> None:

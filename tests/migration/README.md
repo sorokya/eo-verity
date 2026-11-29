@@ -27,8 +27,8 @@ Both halves are in place:
   - a login over packets on 127.0.0.1: the carried password as typed is let in, the original's lowered form is
     refused, and the reply lists the account's characters;
   - each character keeps its name and level;
-  - quest progress: EOSERV's is not carried in 1.3.0, so each character with progress must be named in a
-    `quest_progress_dropped` loss and start with none.
+  - quest progress: each character's `questcache` and `questblob` are what the new folder's `world-map.json`
+    makes of its EOSERV `quest` column (EOSERV_IMPORT.md 6.3), and only progress the map cannot place is named.
 - **Every step:** every world-tool and `verity-dbtool` command must end with its `exit N` line, in the scripted run
   and in an agent's transcript.
 
