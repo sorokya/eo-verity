@@ -54,7 +54,7 @@ Where the three sources differ:
 |---|---|---|---|
 | `--source` | `eoserv` | `etheos` | `reoserv` |
 | `SOURCE_DIR` holds | `config.ini` and the files it names | `config.ini`, the files it names and `speech.ini` | `config/Config.toml` and `data/` |
-| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, or MySQL/MariaDB (SQL Server is not read in 1.3.0) | SQLite, or MySQL/MariaDB |
+| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, MySQL/MariaDB, or SQL Server (read from a CSV export, step 2) | SQLite, or MySQL/MariaDB |
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
@@ -99,6 +99,29 @@ Neither tool ever writes to the source, but keep a copy anyway: it is your way b
   drops that header), `--xml`, and `--no-create-info` (the import takes each table's columns from its
   `CREATE TABLE`). mysqldump's default multi-row `INSERT`s are fine. `--no-tablespaces` lets a user without the
   PROCESS privilege make the dump.
+- etheos on SQL Server: export each table to a CSV file. The database import reads the folder of files
+  (`--from csv:WORK_DIR/source-csv`, step 6). In PowerShell 7 with the `SqlServer` module, from inside a new, empty
+  folder `WORK_DIR/source-csv`, run the culture line once, then the export command after it for each table:
+  `accounts`, `characters`, `guilds`, `bans` and `reports`, changing the table's name in both places. Run both in
+  the same session or script. `HOST` is your SQL Server instance and `eoserv` its database:
+
+  ```powershell
+  [System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::InvariantCulture
+  Invoke-Sqlcmd -ServerInstance HOST -Database eoserv -Query "SELECT * FROM [accounts]" -MaxCharLength 2147483647 |
+    Export-Csv accounts.csv -NoTypeInformation -Encoding utf8BOM -UseQuotes AsNeeded
+  ```
+
+  Why each part is there:
+  - The culture line: `Export-Csv` writes numbers in the session's culture, and some cultures write a different
+    minus sign. The invariant culture writes them as SQL Server gives them.
+  - `-MaxCharLength 2147483647`: inventory, bank and quest are `VARCHAR(MAX)`, and `Invoke-Sqlcmd` otherwise cuts
+    every value at 4000 characters.
+  - `-Encoding utf8BOM`: a file that starts with the UTF-8 byte order mark is read as UTF-8 and converted to the
+    client's Windows-1252; a file without it is read as Windows-1252. `-NoTypeInformation` and
+    `-UseQuotes AsNeeded` keep the file plain.
+  - PowerShell 7, not Windows PowerShell 5.1: 5.1 writes ASCII and turns every other character into `?`.
+
+  This path is tested from `Export-Csv`'s output on, not against a running SQL Server.
 
 **Going back.** Until players play on the new server, start the source server again and nothing has changed for
 it.
@@ -255,6 +278,7 @@ From inside `NEW_DIR`. `--from` names the source database:
 | SQLite | `sqlite:SOURCE_DIR/database.sdb` (it is opened read only) |
 | a dump from step 2 | `dump:WORK_DIR/source.sql` (read as text, never run) |
 | MySQL or MariaDB | its dump from step 2: `dump:WORK_DIR/source.sql`. 1.3.0 does not connect to the source server |
+| etheos on SQL Server | its CSV export from step 2: `csv:WORK_DIR/source-csv`, with `--source etheos` and the salt (`--source-dir SOURCE_DIR`) |
 
 The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
 
@@ -286,7 +310,7 @@ Read the report ([Reading a report](#reading-a-report)).
 | 2 | fix the command; or the salt was not found: pass `--salt-file FILE`, a file holding the source's `PasswordSalt`; or the dump "has no character-set header (SET NAMES)" or "was made over the X character set": make it again with step 2's command. Nothing was written |
 | 3 | read the losses. If you can live with them, step 7 passes `--accept-loss` |
 | 4 | the target is not ready. It has rows: use a new database, or `--replace` (which backs it up, then empties it). `password_hash` is `legacy` or the column is missing: see step 5. MySQL 8: use MariaDB |
-| 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads |
+| 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads. A CSV folder that cannot be read (`source_unreadable`): the message names the file and line. Export that table again as step 2 shows |
 
 Without `--world-map`, every character's home becomes the default inn and all quest progress is dropped; the
 report says so.

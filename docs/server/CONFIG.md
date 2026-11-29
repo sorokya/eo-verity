@@ -214,6 +214,9 @@ from.
     it with the target field by field, and writes nothing. It exits 0 when the target matches, and 1 for a
     difference, each named on a `differs` line. For wrong arguments, a target or a source it cannot use, it gives
     `import-eoserv`'s own codes (2, 4, 5). It replaces the `--dry-run --compare` of the import's first design.
+  - An etheos database on SQL Server is read from a folder of CSV files (`--from csv:DIR`), for both
+    `import-eoserv` and `verify-import`, exported with PowerShell 7 as the guide's step 2 shows. A file that cannot
+    be read is exit 5, naming the file and line.
   - `import-eoserv --merge` adds a second server to a database that has rows. It loads the source after the
     target's rows, with every ident moved past the target's highest. A name the target has already (an account, a
     character, a guild's tag or name, ignoring case and trailing spaces) is `duplicate_name`: exit 4, before the

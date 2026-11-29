@@ -63,8 +63,19 @@ A legacy REOSERV database is refused, exit 5, with the note "this is a legacy RE
 Character ... tables): start REOSERV once so that its own migrations bring it up to date, then import it" ([R]
 `README.md`, "Database setup"). A REOSERV report's `source.schema` is `reoserv`, or `reoserv-<the newest migration>`
 when REOSERV's `migrations` table is there (`reoserv-0003-unique-character-name`). Without `--source`, the kind is
-told from the tables. SQL Server (etheos) is read through a CSV export in step D4
-([section 14](#14-delivery-steps)).
+told from the tables.
+
+**CSV folders.** An etheos database on SQL Server is read from a folder of CSV files, one `TABLE.csv` per table
+(`--from csv:DIR`; the table names match whatever their case), as PowerShell 7's `Export-Csv` writes them (the
+migration guide's step 2). Each file has a header row naming its columns, then RFC 4180 fields. An empty field
+without quotes is NULL, and `""` is the empty string. A file that starts with the UTF-8 byte order mark is read as
+UTF-8 and converted to Windows-1252; one without it is read as Windows-1252, SQL Server's default collation, which
+etheos's VARCHAR columns use. An empty file is a table of no rows (`Export-Csv` writes only the mark for one), and a
+first line starting with `#TYPE` (Windows PowerShell's type line) is skipped. These stop the import with exit 5,
+`source_unreadable`, naming the file and line: a file without the mark whose text reads as UTF-8 (it cannot be told
+apart from Windows-1252), files of the folder in different encodings, a record whose field count does not match the
+header, a misplaced quote, a missing folder and a folder with no `.csv` file. The path is tested from `Export-Csv`'s
+output on, not against a running SQL Server.
 
 **Row order.** An EOSERV table has no row id: SQLite gives its rows in the order they were made, a mysqldump in
 primary-key order. So that the same data always imports the same way (the same idents, the same character over the
@@ -442,7 +453,7 @@ etheos forked EOSERV at revision 535, shortly after 0.7.0 ([T] `CHANGELOG.md`). 
 | difference | effect on the import |
 |---|---|
 | `accounts.password_version` (1 SHA-256, 2 bcrypt) | the scheme per row (2.1) |
-| SQL Server backend | read through a CSV export (step D4) |
+| SQL Server backend | read from a folder of CSV files (`--from csv:DIR`, 1.1) |
 | `speech.ini` | `ttd001.etf` (5) |
 | `home.ini` `race.N` and `name.sleep` | sleep points map; race spawns are lost (5) |
 | weddings, inn sleep costs, timed quakes, `command_audit` | config only, or no counterpart: reported |
@@ -499,7 +510,7 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
 | flag | meaning |
 |---|---|
 | `--source` | which reader and which checks; without it, the kind is told from the source's tables |
-| `--from` | `sqlite:PATH` (opened read-only, `mode=ro`) or `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`). A MySQL or MariaDB source is read from its dump: 1.3.0 does not connect to a source server |
+| `--from` | `sqlite:PATH` (opened read-only, `mode=ro`), `csv:DIR` (an etheos SQL Server database exported as CSV files, 1.1) or `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`). A MySQL or MariaDB source is read from its dump: 1.3.0 does not connect to a source server |
 | `--source-dir` | EOSERV and etheos: the source server's folder, for the salt and `home.ini`. A REOSERV source needs neither it nor `--salt-file`. With `--source eoserv` or `etheos` and no salt, exit 2 before anything is read |
 | `--to` / `--config` | the target, as the other subcommands take it |
 | `--check` | reads the source and the target, and runs the conversion without hashing: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty), and the same losses a dry run lists (exit 3 when there are any). Writes nothing. Without `--config` the report gives `target.password_hash` as `unknown`: the tool cannot see the server's setting |
@@ -685,7 +696,7 @@ exit 3
 ### 8.8 verity-dbtool verify-import
 
 ```
-verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)
+verity-dbtool verify-import --from sqlite:PATH|dump:PATH|csv:DIR (--source-dir DIR | --salt-file FILE)
                             (--to DB.sqlite | --config config/verity.ini) [--source eoserv|etheos|reoserv]
                             [--world-map FILE] [--merge]
 ```
@@ -1021,7 +1032,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
+| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder (done: 1.1); REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 
