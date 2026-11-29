@@ -49,6 +49,62 @@ class GuideCommandsTest(unittest.TestCase):
                 self.assertEqual(verify.get(flag), imported.get(flag))
         self.assertFalse({"--accept-loss", "--report", "--report-file"} & set(verify))  # flags it does not take
 
+    def test_a_second_server_merges_with_step_6_and_7s_flags(self) -> None:
+        section = GUIDE.split("## Adding a second server\n", 1)[1].split("\n## ", 1)[0]
+        commands = scripted.guide_commands("## Step 99. the section\n" + section).get(99, [])
+        self.assertEqual(len(commands), 3)
+        steps = scripted.guide_commands(GUIDE)
+        # step 8 of the merge: verify-import --merge with the merge's own source, salt and target flags
+        verify, merge = commands[2], commands[1]
+        self.assertEqual(verify[:2], ["SERVER/verity-dbtool", "verify-import"])
+        self.assertIn("--merge", verify)
+        for flag in ("--source", "--from", "--source-dir", "--to"):
+            self.assertEqual(verify[verify.index(flag) + 1], merge[merge.index(flag) + 1], flag)
+        self.assertEqual("--world-map" in verify, "--world-map" in merge)
+        self.assertFalse({"--accept-loss", "--report", "--report-file", "--dry-run"} & set(verify))
+        pairs = ((commands[0], steps[6][1], "--dry-run"), (commands[1], steps[7][0], "--accept-loss"))
+        for command, step, mode in pairs:
+            with self.subTest(mode=mode):
+                self.assertEqual(command[:2], ["SERVER/verity-dbtool", "import-eoserv"])
+                self.assertIn("--merge", command)
+                self.assertIn(mode, command)
+                self.assertNotIn("--world-map", command)  # the commands are for another world: the safe default
+                self.assertNotIn("--replace", command)
+                for flag in ("--source", "--from", "--source-dir", "--to"):
+                    self.assertEqual(command[command.index(flag) + 1], step[step.index(flag) + 1], flag)
+                # its own report file, so the first import's stays
+                self.assertNotEqual(command[command.index("--report-file") + 1], step[step.index("--report-file") + 1])
+        # The one case for the map: the same world as the first. The guide names step 7's own map for it, and says
+        # how to tell whether the worlds match.
+        same_world = section.split("**The same world as the first**", 1)[1].split("\n- ", 1)[0]
+        world_map = steps[7][0][steps[7][0].index("--world-map") + 1]
+        self.assertIn(f"`--world-map {world_map}`", same_world)
+        self.assertIn("sha256sum", section)
+        self.assertIn("**Any other world:** leave `--world-map` out", section)
+
+    def test_step_2_exports_sql_server_as_the_csv_reader_takes_it(self) -> None:
+        step_2 = GUIDE.split("## Step 2. ", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"^ *```powershell\n(.*?)^ *```", step_2, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(blocks), 1)
+        lines = [line.strip() for line in blocks[0].splitlines()]
+        self.assertEqual(len(lines), 3)  # the culture line, then one command over two lines
+        self.assertEqual(lines[0], "[System.Threading.Thread]::CurrentThread.CurrentCulture = "
+                                   "[cultureinfo]::InvariantCulture")
+        export = " ".join(lines[1:]).split()
+        self.assertEqual(export[0], "Invoke-Sqlcmd")
+        self.assertEqual(export[export.index("-MaxCharLength") + 1], "2147483647")  # VARCHAR(MAX), not 4000
+        self.assertIn('"SELECT * FROM [accounts]"', " ".join(lines[1:]))
+        at = export.index("Export-Csv")
+        self.assertEqual(export[at + 1], "accounts.csv")  # the table's own name, which the reader matches
+        self.assertEqual(export[export.index("-Encoding") + 1], "utf8BOM")  # the mark says UTF-8
+        self.assertEqual(export[export.index("-UseQuotes") + 1], "AsNeeded")
+        self.assertIn("-NoTypeInformation", export)
+        self.assertIn("PowerShell 7", step_2)
+        # step 6 reads the folder step 2 fills
+        self.assertIn("`WORK_DIR/source-csv`", step_2)
+        step_6 = GUIDE.split("## Step 6. ", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`csv:WORK_DIR/source-csv`, with `--source etheos`", step_6)
+
     def test_no_step_is_a_placeholder(self) -> None:
         self.assertNotIn("Placeholder", GUIDE)
         self.assertNotIn("placeholders", GUIDE)

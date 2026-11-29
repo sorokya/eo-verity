@@ -54,7 +54,7 @@ Where the three sources differ:
 |---|---|---|---|
 | `--source` | `eoserv` | `etheos` | `reoserv` |
 | `SOURCE_DIR` holds | `config.ini` and the files it names | `config.ini`, the files it names and `speech.ini` | `config/Config.toml` and `data/` |
-| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, or MySQL/MariaDB (SQL Server is not read in 1.3.0) | SQLite, or MySQL/MariaDB |
+| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, MySQL/MariaDB, or SQL Server (read from a CSV export, step 2) | SQLite, or MySQL/MariaDB |
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
@@ -69,7 +69,7 @@ the `exit N` line ends standard error, after the summary; `--version` prints onl
 | 2 | a wrong argument: read the message and fix the command | the same, or a wrong setting |
 | 3 | losses found and not accepted: no `--accept-loss`, or an `--accept-loss-file` that does not list them all. Read the report (below) | the same |
 | 4 | `--to` is not empty | the target database is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
-| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads | the source database is not recognised, or its schema version is not supported |
+| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads; or REOSERV on a Python older than 3.11 | the source database is not recognised, or its schema version is not supported |
 | 6 | | a MariaDB load was interrupted: run the same command again with `--resume` |
 
 ## Step 1. Stop the source server
@@ -99,6 +99,29 @@ Neither tool ever writes to the source, but keep a copy anyway: it is your way b
   drops that header), `--xml`, and `--no-create-info` (the import takes each table's columns from its
   `CREATE TABLE`). mysqldump's default multi-row `INSERT`s are fine. `--no-tablespaces` lets a user without the
   PROCESS privilege make the dump.
+- etheos on SQL Server: export each table to a CSV file. The database import reads the folder of files
+  (`--from csv:WORK_DIR/source-csv`, step 6). In PowerShell 7 with the `SqlServer` module, from inside a new, empty
+  folder `WORK_DIR/source-csv`, run the culture line once, then the export command after it for each table:
+  `accounts`, `characters`, `guilds`, `bans` and `reports`, changing the table's name in both places. Run both in
+  the same session or script. `HOST` is your SQL Server instance and `eoserv` its database:
+
+  ```powershell
+  [System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::InvariantCulture
+  Invoke-Sqlcmd -ServerInstance HOST -Database eoserv -Query "SELECT * FROM [accounts]" -MaxCharLength 2147483647 |
+    Export-Csv accounts.csv -NoTypeInformation -Encoding utf8BOM -UseQuotes AsNeeded
+  ```
+
+  Why each part is there:
+  - The culture line: `Export-Csv` writes numbers in the session's culture, and some cultures write a different
+    minus sign. The invariant culture writes them as SQL Server gives them.
+  - `-MaxCharLength 2147483647`: inventory, bank and quest are `VARCHAR(MAX)`, and `Invoke-Sqlcmd` otherwise cuts
+    every value at 4000 characters.
+  - `-Encoding utf8BOM`: a file that starts with the UTF-8 byte order mark is read as UTF-8 and converted to the
+    client's Windows-1252; a file without it is read as Windows-1252. `-NoTypeInformation` and
+    `-UseQuotes AsNeeded` keep the file plain.
+  - PowerShell 7, not Windows PowerShell 5.1: 5.1 writes ASCII and turns every other character into `?`.
+
+  This path is tested from `Export-Csv`'s output on, not against a running SQL Server.
 
 **Going back.** Until players play on the new server, start the source server again and nothing has changed for
 it.
@@ -121,7 +144,7 @@ python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --
 | 2 | fix the command. A common one: `--base` must be a 0.0.28 GameServer folder, with `config/server.ini` and `pub/` |
 | 3 | read the losses in the report. If you can live with them, go on; step 4 passes `--accept-loss` |
 | 4 | `NEW_DIR` exists and is not empty. Choose a new path. The tool never writes into an existing folder |
-| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder |
+| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder. REOSERV only: "needs Python 3.11 or later" means this Python is older: run the tool with 3.11 or newer |
 
 ## Step 4. Convert the world
 
@@ -255,6 +278,7 @@ From inside `NEW_DIR`. `--from` names the source database:
 | SQLite | `sqlite:SOURCE_DIR/database.sdb` (it is opened read only) |
 | a dump from step 2 | `dump:WORK_DIR/source.sql` (read as text, never run) |
 | MySQL or MariaDB | its dump from step 2: `dump:WORK_DIR/source.sql`. 1.3.0 does not connect to the source server |
+| etheos on SQL Server | its CSV export from step 2: `csv:WORK_DIR/source-csv`, with `--source etheos` and the salt (`--source-dir SOURCE_DIR`) |
 
 The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
 
@@ -262,6 +286,14 @@ REOSERV: leave out `--source-dir SOURCE_DIR` in this step, and in steps 7 and 8.
 homes and quests come from `import/world-map.json`. A REOSERV database from before its own migrations (`Account`,
 `Character` ... tables) is refused with exit 5: start REOSERV once, so it brings its database up to date, then run
 the import again.
+
+REOSERV's message boards: add `--boards-to pub/dbb001.ebf` (the new folder's, `NEW_DIR/pub/dbb001.ebf`) and
+`--source-dir SOURCE_DIR` to step 7, so that the import reads which board is the admin board. Run it after the
+world tool (step 4) and before the new server has ever started. Each board keeps its newest 28 posts; the admin
+board's posts are staff-only, so they are not carried. Both are `board_post_dropped` losses in the report. The
+import refuses (exit 4) to write over a boards file that holds posts. If your 0.0.28 folder's own boards hold posts,
+choose which to keep first: to keep REOSERV's, delete `NEW_DIR/pub/dbb001.ebf` before step 7; to keep your folder's,
+leave out `--boards-to`.
 
 ```
 SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
@@ -286,7 +318,7 @@ Read the report ([Reading a report](#reading-a-report)).
 | 2 | fix the command; or the salt was not found: pass `--salt-file FILE`, a file holding the source's `PasswordSalt`; or the dump "has no character-set header (SET NAMES)" or "was made over the X character set": make it again with step 2's command. Nothing was written |
 | 3 | read the losses. If you can live with them, step 7 passes `--accept-loss` |
 | 4 | the target is not ready. It has rows: use a new database, or `--replace` (which backs it up, then empties it). `password_hash` is `legacy` or the column is missing: see step 5. MySQL 8: use MariaDB |
-| 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads |
+| 5 | `--source` names the wrong kind, or the source's schema version is not one the import reads. A CSV folder that cannot be read (`source_unreadable`): the message names the file and line. Export that table again as step 2 shows |
 
 Without `--world-map`, every character's home becomes the default inn and all quest progress is dropped; the
 report says so.
@@ -437,6 +469,69 @@ Also tell them, from the reports:
 - **Anything else the reports list that a player would notice**, such as a title cut short (`text_truncated`), or
   bank items that did not fit (`blob_overflow`). Each entry names the character.
 
+## Adding a second server
+
+`--merge` adds a second source server's accounts, characters, guilds and bans to the database the first import
+made, so that the players of both play on the one new server. The world stays the first server's.
+
+For the second server, do steps 1, 2 and 6 to 9, with `SOURCE_DIR` naming its folder. Leave out steps 3 to 5,
+which made the world and the database.
+
+In steps 6 and 7, add `--merge`. Whether to give `--world-map` depends on the second server's world:
+
+- **The same world as the first** (shards of one server, or its test server: the same pub, quest and home files):
+  give the first server's map, `--world-map import/world-map.json`, as step 7 does. Homes and quest progress then
+  carry as they did for the first server.
+- **Any other world:** leave `--world-map` out, as the commands below do. The second server's characters start at
+  the default inn with no quest progress, and the report names each one. The first server's map would be wrong for
+  them without any warning: a quest id that both worlds use for different quests would carry its progress into the
+  first world's quest of that id.
+
+To tell whether the two worlds are the same, run this in each source folder. The same checksum means the same
+world:
+
+```sh
+cd SOURCE_DIR && find data/pub data/quests data/home.ini -type f | LC_ALL=C sort | xargs sha256sum | sha256sum
+```
+
+These are EOSERV's and etheos's default places. If `config.ini` names others (`EIF`, `ENF`, `ESF`, `ECF`,
+`QuestDir`, `HomeFile`), use those. REOSERV keeps its inns in `data/pub`, so leave out `data/home.ini`. On macOS,
+type `shasum -a 256` for `sha256sum`; on Windows, run it in Git Bash.
+
+Give the reports their own names, so that the first import's stay:
+
+```
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge --dry-run --report json --report-file WORK_DIR/db-merge-dry-run.json
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge --accept-loss --report json --report-file WORK_DIR/db-merge.json
+```
+
+Then step 8, right after the merge and before any ban or login. Give `verify-import` the merge's own flags and
+`--merge` (and `--world-map` too, if the merge had it):
+
+```
+SERVER/verity-dbtool verify-import --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge
+```
+
+It compares only the rows the merge added, and counts the target's other rows on a `not compared` line. Exit 0:
+they are as the merge maps the source. Exit 1: read the `differs` lines, as in step 8. Exit 4: the target holds no
+finished merge of this source with these flags; give it exactly the merge's. Without `--merge`, `verify-import`
+checks an import into an empty target, so on a merged target it lists the first server's rows as differences.
+
+- **The first server's rows stay as they are.** The second's go in after them. Each ident moves past the target's
+  highest, and each account keeps its characters and its password.
+- **No name may be in both.** An account, a character, or a guild's tag or name that the target has already
+  (compared ignoring case and trailing spaces, as the original compares them) is `duplicate_name`. `--check`,
+  `--dry-run` and the import all stop on it with exit 4, before the backup, and write nothing; the report lists
+  each one. Rename them in the second server's database (or in the target), then run again.
+- `--merge` with `--replace` is exit 2: one keeps the target's rows, the other empties them.
+- Running the same merge again finds it done, and exits 0.
+- **MariaDB:** an interrupted merge (exit 6) resumes only with `--merge --resume`, from the staging file beside the
+  backup. If that file is gone, `--resume` refuses and names the backup: restore the target from it, then merge
+  again.
+
 ## Reading a report
 
 `--report json` prints the report on standard output and the summary on standard error. `--report-file FILE` also
@@ -472,6 +567,7 @@ in plain words. The losses you are most likely to see:
 | `source_missing` | a file the source's own settings count but do not have, such as a map past the last one in its maps folder; that map is empty in the new world | add the file to the source and run again, or accept it |
 | `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 9 |
 | `character_orphaned` | a character whose account does not exist in the source | none: it has no account to log in to |
+| `duplicate_name` (an error) | with `--merge`: a name the target has already | rename it in one of them ([Adding a second server](#adding-a-second-server)) |
 | `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 12) |
 
 Every code is in EOSERV_IMPORT.md, sections 8.5 and 13.

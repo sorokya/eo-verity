@@ -63,8 +63,19 @@ A legacy REOSERV database is refused, exit 5, with the note "this is a legacy RE
 Character ... tables): start REOSERV once so that its own migrations bring it up to date, then import it" ([R]
 `README.md`, "Database setup"). A REOSERV report's `source.schema` is `reoserv`, or `reoserv-<the newest migration>`
 when REOSERV's `migrations` table is there (`reoserv-0003-unique-character-name`). Without `--source`, the kind is
-told from the tables. SQL Server (etheos) is read through a CSV export in step D4
-([section 14](#14-delivery-steps)).
+told from the tables.
+
+**CSV folders.** An etheos database on SQL Server is read from a folder of CSV files, one `TABLE.csv` per table
+(`--from csv:DIR`; the table names match whatever their case), as PowerShell 7's `Export-Csv` writes them (the
+migration guide's step 2). Each file has a header row naming its columns, then RFC 4180 fields. An empty field
+without quotes is NULL, and `""` is the empty string. A file that starts with the UTF-8 byte order mark is read as
+UTF-8 and converted to Windows-1252; one without it is read as Windows-1252, SQL Server's default collation, which
+etheos's VARCHAR columns use. An empty file is a table of no rows (`Export-Csv` writes only the mark for one), and a
+first line starting with `#TYPE` (Windows PowerShell's type line) is skipped. These stop the import with exit 5,
+`source_unreadable`, naming the file and line: a file without the mark whose text reads as UTF-8 (it cannot be told
+apart from Windows-1252), files of the folder in different encodings, a record whose field count does not match the
+header, a misplaced quote, a missing folder and a folder with no `.csv` file. The path is tested from `Export-Csv`'s
+output on, not against a running SQL Server.
 
 **Row order.** An EOSERV table has no row id: SQLite gives its rows in the order they were made, a mysqldump in
 primary-key order. So that the same data always imports the same way (the same idents, the same character over the
@@ -175,7 +186,7 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 | EOSERV | `reports` | no table in the original |
 | etheos | `command_audit` | the same |
 | REOSERV | `account_sessions`, `history`, `character_auto_pickup` (`table_not_carried`) | the same; sessions are session state, as EO Verity's resume tokens are |
-| REOSERV | `board_posts` (`table_not_carried`) | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]; carried in step D4 |
+| REOSERV | `board_posts` (`table_not_carried` without `--boards-to`) | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]. With `--boards-to FILE` (8.2) they go there: `board_id` 1 to 8 is the original's board of that number, newest first, at most 28 a board; the subject cut to 32 and the message to 1200 (`text_truncated`), the text in Windows-1252 with a NUL or 0xFF made `?` (`text_unmappable`). What does not go is `board_post_dropped` (8.5) |
 | REOSERV | `migrations` | REOSERV's own bookkeeping; skipped without an issue |
 | all | `endl_resume_tokens` | the target's table stays empty; the server makes it at start-up (SCHEMA.md) |
 
@@ -374,10 +385,12 @@ The original reads a fixed set of files [code: Settings.cpp:211-252, the loaders
 | formulas.ini, Formulas.ron | (none) | the original's formulas are fixed (Gamecontrol.cpp, Player.cpp:163-190) | the whole file |
 | admin.ini, GlobalDrops.ron, Commands.ron, rates, PK settings | (none) | | the whole file |
 | REOSERV `dtd001.edf`, `din001.eid`, `dsm001.emf`, `dts001.esf`, `ttd001.etf` | the same files | copied ([R] `src/utils/load_*_file.rs`) | none |
-| REOSERV JSON pubs (`generate_pub = true`) | the pubs | read only if no binary pub is there; step W3 | |
+| REOSERV JSON pubs (`generate_pub = true`) | the pubs | read only if no binary pub is there | |
 
 A file the original also needs but no source has (`pub/dbb001.ebf`, `config/serial.ini`, `pub/dvf001.evf`,
-`cache/`) comes from the operator's own 0.0.28 GameServer folder (`--base`). The import never writes them.
+`cache/`) comes from the operator's own 0.0.28 GameServer folder (`--base`). The world import never writes them.
+One exception, from the database import: `verity-dbtool import-eoserv --boards-to FILE` writes a REOSERV source's
+message boards as `pub/dbb001.ebf` (1.7, 8.2).
 
 ## 6. Quests
 
@@ -442,7 +455,7 @@ etheos forked EOSERV at revision 535, shortly after 0.7.0 ([T] `CHANGELOG.md`). 
 | difference | effect on the import |
 |---|---|
 | `accounts.password_version` (1 SHA-256, 2 bcrypt) | the scheme per row (2.1) |
-| SQL Server backend | read through a CSV export (step D4) |
+| SQL Server backend | read from a folder of CSV files (`--from csv:DIR`, 1.1) |
 | `speech.ini` | `ttd001.etf` (5) |
 | `home.ini` `race.N` and `name.sleep` | sleep points map; race spawns are lost (5) |
 | weddings, inn sleep costs, timed quakes, `command_audit` | config only, or no counterpart: reported |
@@ -493,22 +506,25 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
                             (--to DB.sqlite | --config config/verity.ini)
                             [--world-map FILE] [--salt-file FILE]
                             [--check | --dry-run] [--report json] [--report-file FILE]
-                            [--backup FILE] [--replace] [--accept-loss] [--resume]
+                            [--backup FILE] [--replace | --merge] [--accept-loss] [--resume]
+                            [--boards-to FILE]
 ```
 
 | flag | meaning |
 |---|---|
 | `--source` | which reader and which checks; without it, the kind is told from the source's tables |
-| `--from` | `sqlite:PATH` (opened read-only, `mode=ro`) or `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`). A MySQL or MariaDB source is read from its dump: 1.3.0 does not connect to a source server |
+| `--from` | `sqlite:PATH` (opened read-only, `mode=ro`), `csv:DIR` (an etheos SQL Server database exported as CSV files, 1.1) or `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`). A MySQL or MariaDB source is read from its dump: 1.3.0 does not connect to a source server |
 | `--source-dir` | EOSERV and etheos: the source server's folder, for the salt and `home.ini`. A REOSERV source needs neither it nor `--salt-file`. With `--source eoserv` or `etheos` and no salt, exit 2 before anything is read |
 | `--to` / `--config` | the target, as the other subcommands take it |
 | `--check` | reads the source and the target, and runs the conversion without hashing: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty), and the same losses a dry run lists (exit 3 when there are any). Writes nothing. Without `--config` the report gives `target.password_hash` as `unknown`: the tool cannot see the server's setting |
 | `--dry-run` | the whole conversion into a scratch SQLite database, then deleted; reports every row-level issue. Exit 3 for losses not accepted, 0 with `--accept-loss` (or a file covering them all). Writes nothing |
 | `--report json` | the report (8.5) on stdout; the human summary goes to stderr |
 | `--backup` | where the target is backed up before any write; default `backups/import-<UTC time>.sqlite` or `.sql`; must not exist |
-| `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it a non-empty target is exit 4 |
+| `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it, or `--merge`, a non-empty target is exit 4 |
+| `--merge` | adds the source to a target that has rows. The target's rows stay; the source's go in after them, every ident moved past the target's highest, each account's characters and carried password with it. A name the target has already (an account, a character, a guild's tag or name, compared ignoring case and trailing spaces, as the original's columns compare) is `duplicate_name`: exit 4 before the backup, nothing written, in `--check` and `--dry-run` too. With `--replace`, exit 2 |
 | `--accept-loss` | allows the losses the dry run listed. Without it any loss is exit 3, before anything is written |
 | `--accept-loss-file` | allows only the losses an operator's file lists (8.5, "Accepting losses"); any other is exit 3, before anything is written |
+| `--boards-to` | REOSERV only (with EOSERV or etheos, exit 2), and only a real import: writes the source's `board_posts` as the original's message boards file, normally the new folder's `pub/dbb001.ebf` (1.7). The admin board is not carried, for privacy: its posts are staff-only reports and requests that any player could read in the original. Its number is `[board] admin_board` in `config/Config.toml`, then `config/Config.local.toml`, under `--source-dir`; without it, REOSERV's default 5. The file goes to `FILE.partial` and is renamed once the target is written. Exit 4, before anything is written, when FILE holds posts (only the original's own empty boards file is replaced), when FILE's folder is missing, or when the server folder's `logs/` changed in the last 10 minutes. The same import again with `--boards-to` is exit 4, and the note says to give `--replace` |
 | `--resume` | MariaDB: continues an interrupted load (8.4) |
 
 ### 8.3 verity-worldtool
@@ -547,16 +563,24 @@ python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 |---|---|
 | target empty | import |
 | target holds this same import (same source fingerprint, tool version and options; kept in `endl_import_runs`) | nothing to do, exit 0 |
-| target holds anything else | exit 4, unless `--replace` |
+| target holds anything else | exit 4, unless `--replace`, or `--merge` (below) |
+| `--merge` into a target with rows | the source after the target's rows, refused on a name clash (8.2). The fingerprint carries the merge, so the same merge again is nothing to do, exit 0 |
 | SQLite target | one transaction: all or nothing, so there is nothing to resume |
 | MariaDB target | the original's tables are MyISAM (`server/sql/schema.mysql.sql`), without transactions. The import builds a complete SQLite staging file first, then loads it in batches by `ident` range, recording each finished batch in `endl_import_runs`. A batch is deleted and inserted again by range, so loading it twice gives the same rows. After a crash, `--resume` continues from the last finished batch; without it the command stops with exit 6 |
 
 The fingerprint is SHA-256 over the source's rows in key order, plus the tool version and the options that change
-output.
+output (`--merge` among them). A `--merge` run also records the target's highest ident of each table before it
+(the four `merge_` columns, NULL for any other run), which `verify-import --merge` maps the source by (8.8).
+
+An interrupted MariaDB merge resumes only with `--merge --resume`, from its staging file beside the backup: that
+file holds the rows as they were moved against the target as it was, and the batch load never deletes below its
+first key, where the target's own rows are. Without the file, `--resume` is refused and the report names the backup:
+restore the target from it, then merge again.
 
 ```
 CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64),
-  phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
+  phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT, merge_accounts INT,
+  merge_characters INT, merge_guilds INT, merge_banlist INT)
 ```
 
 The server reads `endl_import_passwords` once, at start-up, and never reads `endl_import_runs`.
@@ -611,8 +635,8 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 
 | code | severity | |
 |---|---|---|
-| `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run |
-| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
+| `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run (a `--merge` name clash with exit 4) |
+| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, `board_post_dropped`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
 | `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated`, `drop_odds_kept` | info | |
 
@@ -654,7 +678,7 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
 | 1 | a runtime failure (a file, the database); nothing was written, or the backup is named |
 | 2 | wrong arguments or settings (as `verity-server`, CONFIG.md "Start-up checks") |
 | 3 | losses found and `--accept-loss` not given; check and dry run return it too, so a script or agent sees it |
-| 4 | the target is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
+| 4 | the target is not ready: it has rows (without `--replace` or `--merge`), `password_hash` is `legacy`, the column is missing, or the server is MySQL 8; or a `--merge` name clash (`duplicate_name`) |
 | 5 | the source is not recognised, or its schema version is not supported |
 | 6 | an interrupted MariaDB load is waiting: rerun with `--resume` |
 
@@ -676,9 +700,9 @@ exit 3
 ### 8.8 verity-dbtool verify-import
 
 ```
-verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)
+verity-dbtool verify-import --from sqlite:PATH|dump:PATH|csv:DIR (--source-dir DIR | --salt-file FILE)
                             (--to DB.sqlite | --config config/verity.ini) [--source eoserv|etheos|reoserv]
-                            [--world-map FILE]
+                            [--world-map FILE] [--merge]
 ```
 
 It takes the source, salt and world map the import was given (a REOSERV source needs no salt), maps the source
@@ -693,9 +717,17 @@ replaces the `--dry-run --compare` of this design's first draft.
 |---|---|
 | 0 | no difference: the target holds the source's rows as the import maps them, and every difference from the source is an issue in the report |
 | 1 | a difference the report does not explain (the target is not this source's import, or it changed afterwards: a login, for one, sets `password_hash`), or a runtime failure |
-| 2, 4, 5 | as `import-eoserv` (8.6): wrong arguments, a target it cannot read, a source it does not recognise |
+| 2, 4, 5 | as `import-eoserv` (8.6): wrong arguments, a target it cannot read, a source it does not recognise. With `--merge`, 4 also when the target holds no finished `--merge` of this source with these options |
 
-The migration guide runs it right after the import (its step 8), before a ban or a login changes the target.
+Plain `verify-import` is for an import into an empty target: on a merged target it lists the target's own rows as
+differences. `verify-import --merge` checks a merge instead. Each `import-eoserv --merge` records, in
+`endl_import_runs`, the target's highest ident of each table before it ran (SCHEMA.md). Given the same source,
+salt, world map and options, `--merge` finds that merge by its fingerprint and moves the source's rows by those
+idents. It compares only the rows the merge added, and counts the target's other rows on one `not compared` line:
+the target's own rows, from before the merge or after it.
+
+The migration guide runs it right after the import (its step 8), and right after a merge ("Adding a second
+server"), before a ban or a login changes the target.
 
 ## 9. Database setup and Docker
 
@@ -812,6 +844,9 @@ No real player data and no licensed game data, ever.
 field by field. Every difference must be one the report named. It runs in the developer suite
 (`import_command_test`: an empty target, the import, a changed field, a password, an extra row) and in
 `server/tools/dbtool_flow.py`, from SQLite and dump sources; the MariaDB half runs with `VERITY_TEST_MYSQL`.
+`verify-import --merge` is tested the same way: with no record of a merge, a merge that matches, a changed merged
+field named, a change to the target's own rows not compared, and plain `verify-import` on the merged target exit 1;
+a resumed MariaDB merge verifies, and `dbtool_flow.py` verifies its merge.
 
 For the world: the parts joined again equal the source's records; each server pub parsed by its loader's layout
 equals the INI it came from; each translated quest, loaded by the original's quest engine inside the in-process
@@ -1001,7 +1036,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
+| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder (done: 1.1); REOSERV boards into `pub/dbb001.ebf` (done: 1.7, 8.2) (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 

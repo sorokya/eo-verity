@@ -269,6 +269,22 @@ from.
     account as the original's permanent ban does (`endl_accounts.banned = 1`: the login refuses it), and
     `unban-account` lifts it. An unknown account is an error that names it. Stop the server first: both refuse
     while a character is online, as the import does.
+  - An etheos database on SQL Server is read from a folder of CSV files (`--from csv:DIR`), for both
+    `import-eoserv` and `verify-import`, exported with PowerShell 7 as the guide's step 2 shows. A file that cannot
+    be read is exit 5, naming the file and line.
+  - `import-eoserv --boards-to FILE` carries a REOSERV source's message boards into the original's
+    `pub/dbb001.ebf`: boards 1 to 8, each board's newest 28 posts. The admin board's posts are not carried, for
+    privacy. Posts that are not carried are `board_post_dropped` losses. The file is never written over existing
+    posts, into a missing folder or into a running server's folder (exit 4).
+  - `import-eoserv --merge` adds a second server to a database that has rows. It loads the source after the
+    target's rows, with every ident moved past the target's highest. A name the target has already (an account, a
+    character, a guild's tag or name, ignoring case and trailing spaces) is `duplicate_name`: exit 4, before the
+    backup, with nothing written. It cannot be combined with `--replace` (exit 2). On MariaDB an interrupted merge
+    resumes only with `--merge --resume`, from the staging file beside the backup; without that file, restore the
+    target from the backup and merge again. `verify-import --merge`, with the merge's own flags, then checks only
+    the rows that merge added: exit 0 when they match, 1 for a difference, 4 when the target holds no finished
+    merge of that source with those options. Plain `verify-import` is for an import into an empty target. The
+    guide's "Adding a second server" has the steps.
   - Every `verity-dbtool` command ends with the line `exit N` (`--version` prints only the version). A missing input
     is named on standard error and nothing is made:
     - exit 5 when a file the command reads is missing: `import`'s dump, `export`'s and `verify`'s database,
