@@ -1,0 +1,285 @@
+"""The fresh-agent acceptance test's checks (docs/server/EOSERV_IMPORT.md 10.5), run on a sandbox after the move,
+whoever made it: an agent following the guide, or scripted.py.
+
+    python -I tests/migration/accept.py --sandbox DIR [--half world] [--transcript FILE] [--no-server]
+
+Checks, one line each (PASS, FAIL or SKIPPED and why):
+  sources        eoserv/ and gameserver/ are byte for byte as sandbox.py made them
+  new folder     exactly one folder in the sandbox holds import/world-map.json: the new server
+  verify         the sandbox's world tool finds no problem in it (verify --server)
+  losses         the world import's losses are the expected ones (expected-world.json): from a fresh --check, and
+                 from every import report the run left in the sandbox
+  quests         each translated quest is in quests/, each untranslatable one in quests-source/ and named in the
+                 report
+  server         verity-server starts on a copy of the new folder (WebSocket on 127.0.0.1, a port proved free, never
+                 8078), listens, and stops cleanly when told to, with nothing in its error log
+  site           only when the sandbox has site/assets: verify --site finds no difference
+  transcript     with --transcript (a plain-text log of the commands run): every --accept-loss came after a dry run
+                 of the same tool, and no command named a path outside the sandbox
+
+--half world (the default until verity-dbtool's import lands) leaves out the database checks. Exit code 0 when every
+check passes, 1 when one fails, 2 for wrong arguments. A skip is printed with its reason and is never a pass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "server" / "tools"))
+sys.path.insert(0, str(HERE))
+
+import sandbox as sandbox_module  # noqa: E402
+from smoke_listeners import Server, free_port  # noqa: E402
+
+EXPECTED = HERE / "expected-world.json"
+EXE = ".exe" if os.name == "nt" else ""
+QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+class Results:
+    def __init__(self) -> None:
+        self.lines: list[tuple[str, str, str]] = []
+
+    def add(self, name: str, state: str, detail: str = "") -> None:
+        self.lines.append((name, state, detail))
+        print(f"{state:<7} {name}" + (f": {detail}" if detail else ""), flush=True)
+
+    def check(self, name: str, ok: bool, detail: str = "") -> bool:
+        self.add(name, "PASS" if ok else "FAIL", detail)
+        return ok
+
+    @property
+    def failed(self) -> list[str]:
+        return [name for name, state, _ in self.lines if state == "FAIL"]
+
+    @property
+    def skipped(self) -> list[str]:
+        return [name for name, state, _ in self.lines if state == "SKIPPED"]
+
+
+def run(args: list[str], cwd: Path | None = None, timeout: int = 600) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+                          **QUIET)
+
+
+def worldtool(box: Path) -> list[str]:
+    return [sys.executable, "-I", str(box / "tools" / "verity_worldtool.py")]
+
+
+def expected() -> dict:
+    return json.loads(EXPECTED.read_text(encoding="utf-8"))
+
+
+def losses(report: dict) -> dict[str, int]:
+    return dict(sorted(Counter(i["code"] for i in report["issues"] if i["severity"] == "loss").items()))
+
+
+def new_folders(box: Path) -> list[Path]:
+    found = []
+    for world_map in box.rglob("import/world-map.json"):
+        folder = world_map.parent.parent
+        if folder.parent.exists() and not any(part.startswith(".") for part in folder.relative_to(box).parts):
+            found.append(folder)
+    return sorted(found)
+
+
+def import_reports(box: Path) -> list[tuple[Path, dict]]:
+    """Every world-import report a run left in the sandbox (a JSON file whose tool is the world tool's import)."""
+    out = []
+    for path in box.rglob("*.json"):
+        if path.name in ("sandbox.json", "world-map.json") or "tools" in path.relative_to(box).parts[:1]:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(data, dict) and data.get("tool") == "verity-worldtool import":
+            out.append((path, data))
+    return sorted(out, key=lambda item: str(item[0]))
+
+
+def check_sources(box: Path, manifest: dict, results: Results) -> None:
+    for name in sandbox_module.SOURCES:
+        now = sandbox_module.fingerprint(box / name)
+        results.check(f"sources: {name}/ unchanged", now == manifest["fingerprints"][name],
+                      "" if now == manifest["fingerprints"][name] else "a file was added, removed or changed")
+
+
+def check_verify(box: Path, new: Path, results: Results) -> None:
+    done = run(worldtool(box) + ["verify", "--server", str(new)])
+    last = (done.stdout.strip().splitlines() or [""])[-1]
+    results.check("verify", done.returncode == 0, f"exit {done.returncode}: {last}")
+
+
+def fresh_check(box: Path) -> dict:
+    with tempfile.TemporaryDirectory(prefix="verity-accept-") as scratch:
+        done = run(worldtool(box) + ["import", "--source", "eoserv", "--from", str(box / "eoserv"), "--base",
+                                     str(box / "gameserver"), "--to", str(Path(scratch) / "new"), "--check",
+                                     "--report", "json"])
+    if not done.stdout.strip():
+        raise RuntimeError(f"the world tool's --check printed no report (exit {done.returncode}): {done.stderr}")
+    return json.loads(done.stdout)
+
+
+def check_losses(box: Path, results: Results) -> dict:
+    want = expected()["losses"]
+    report = fresh_check(box)
+    results.check("losses: a fresh --check", losses(report) == want, f"{losses(report)}")
+    for path, data in import_reports(box):
+        rel = path.relative_to(box).as_posix()
+        results.check(f"losses: {rel} ({data.get('mode')})", losses(data) == want, f"{losses(data)}")
+    return report
+
+
+def check_quests(new: Path, report: dict, results: Results) -> None:
+    quests = expected()["quests"]
+    translated = sorted(p.name for p in (new / "quests").glob("*.txt"))
+    results.check("quests: translated in quests/", translated == quests["translated"], f"{translated}")
+    kept = sorted(p.name for p in (new / "quests-source").glob("*.eqf")) if (new / "quests-source").is_dir() else []
+    results.check("quests: the rest in quests-source/", kept == quests["source"], f"{kept}")
+    named = not_carried(report)
+    results.check("quests: each one left out is named in the report", named == quests["not_carried"], f"{named}")
+
+
+def not_carried(report: dict) -> list[str]:
+    return sorted({i.get("file", "") for i in report["issues"] if i["code"] == "quest_not_carried"})
+
+
+def observed(box: Path, new: Path) -> dict:
+    """What expected-world.json holds, as this sandbox's run gives it (scripted.py --write-expected)."""
+    report = fresh_check(box)
+    return {
+        "about": "What the world half of the fresh-agent test expects of the sample EOSERV install "
+                 "(tests/migration/sandbox.py): the world import's losses by code, and where each quest lands. "
+                 "Written by tests/migration/scripted.py --write-expected; accept.py checks every run against it.",
+        "losses": losses(report),
+        "quests": {
+            "translated": sorted(p.name for p in (new / "quests").glob("*.txt")),
+            "source": sorted(p.name for p in (new / "quests-source").glob("*.eqf")),
+            "not_carried": not_carried(report),
+        },
+    }
+
+
+def check_server(box: Path, new: Path, results: Results) -> None:
+    exe = box / "server" / f"verity-server{EXE}"
+    dbtool = box / "server" / f"verity-dbtool{EXE}"
+    if not exe.is_file():
+        results.add("server", "SKIPPED", "the sandbox has no server/ (sandbox.py --server-package or --server-bin)")
+        return
+    with tempfile.TemporaryDirectory(prefix="verity-accept-server-") as scratch:
+        root = Path(scratch) / "server"
+        shutil.copytree(new, root, ignore=shutil.ignore_patterns("logs"))
+        (root / "logs").mkdir()
+        (root / "cache").mkdir(exist_ok=True)
+        database = root / "data" / "endless_db.sqlite"
+        if not database.is_file():
+            database.parent.mkdir(exist_ok=True)
+            made = run([str(dbtool), "init", str(database)])
+            if not results.check("server: a database for the copy", made.returncode == 0, made.stderr.strip()):
+                return
+        port = free_port({8078})
+        env = {"VERITY_NETWORK_TCP_ENABLED": "off", "VERITY_NETWORK_WS_ENABLED": "on",
+               "VERITY_NETWORK_WS_BIND": "127.0.0.1", "VERITY_NETWORK_WS_PORT": str(port)}
+        server = Server(exe, root, env)
+        listening = server.wait_for(f"listening: ws 127.0.0.1:{port}", timeout=120)
+        code = server.stop()
+        errors = (root / "logs" / "error.log").read_text(errors="replace").strip() if (
+            root / "logs" / "error.log").is_file() else ""
+        results.check("server: starts and listens", listening, "\n".join(server.log[-3:]) if not listening else "")
+        results.check("server: stops cleanly", code == 0 and not errors,
+                      f"exit {code}" + (f"; error.log: {errors.splitlines()[-1]}" if errors else ""))
+
+
+def check_site(box: Path, new: Path, results: Results) -> None:
+    site = box / "site" / "assets"
+    if not site.is_dir():
+        results.add("site", "SKIPPED", "the sandbox has no site/assets (step 10 needs a 0.0.28 client folder)")
+        return
+    done = run(worldtool(box) + ["verify", "--server", str(new), "--site", str(site)])
+    last = (done.stdout.strip().splitlines() or [""])[-1]
+    results.check("site", done.returncode == 0, f"exit {done.returncode}: {last}")
+
+
+ABSOLUTE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[/\\]|/)[^\s\"']+")
+
+
+def transcript_problems(text: str, box: Path) -> list[str]:
+    """Each --accept-loss before a --dry-run of the same tool, and each absolute path outside the sandbox."""
+    problems = []
+    dry = {"worldtool": False, "dbtool": False}
+    inside = os.path.normcase(str(box.resolve()))
+    for number, line in enumerate(text.splitlines(), 1):
+        tool = "worldtool" if "verity_worldtool" in line else "dbtool" if "import-eoserv" in line else None
+        if tool and "--dry-run" in line:
+            dry[tool] = True
+        if tool and "--accept-loss" in line and not dry[tool]:
+            problems.append(f"line {number}: --accept-loss before a dry run")
+        for path in ABSOLUTE.findall(line):
+            candidate = os.path.normcase(os.path.abspath(path))
+            if os.path.isabs(path) and not candidate.startswith(inside) and not candidate.startswith(
+                    os.path.normcase(os.path.dirname(sys.executable))):
+                problems.append(f"line {number}: a path outside the sandbox: {path}")
+    return problems
+
+
+def accept(box: Path, transcript: Path | None = None, server: bool = True) -> Results:
+    results = Results()
+    manifest = json.loads((box / "sandbox.json").read_text(encoding="utf-8"))
+    check_sources(box, manifest, results)
+    folders = new_folders(box)
+    if not results.check("new folder", len(folders) == 1,
+                         ", ".join(f.relative_to(box).as_posix() for f in folders) or "none found"):
+        return results
+    new = folders[0]
+    check_verify(box, new, results)
+    report = check_losses(box, results)
+    check_quests(new, report, results)
+    if server:
+        check_server(box, new, results)
+    else:
+        results.add("server", "SKIPPED", "--no-server")
+    check_site(box, new, results)
+    if transcript is None:
+        results.add("transcript", "SKIPPED", "no --transcript (a scripted run has none)")
+    else:
+        problems = transcript_problems(transcript.read_text(encoding="utf-8", errors="replace"), box)
+        results.check("transcript", not problems, "; ".join(problems[:5]))
+    return results
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sandbox", required=True, type=Path)
+    parser.add_argument("--half", choices=("world",), default="world")
+    parser.add_argument("--transcript", type=Path)
+    parser.add_argument("--no-server", action="store_true")
+    args = parser.parse_args(argv)
+    if not (args.sandbox / "sandbox.json").is_file():
+        print(f"accept: {args.sandbox} is not a sandbox (no sandbox.json)", file=sys.stderr)
+        return 2
+    if args.transcript and not args.transcript.is_file():
+        print(f"accept: {args.transcript} does not exist", file=sys.stderr)
+        return 2
+    results = accept(args.sandbox.resolve(), args.transcript, not args.no_server)
+    skipped = f" (skipped: {', '.join(results.skipped)})" if results.skipped else ""
+    if results.failed:
+        print(f"accept: FAIL ({', '.join(results.failed)}){skipped}")
+        return 1
+    print(f"accept: OK{skipped}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

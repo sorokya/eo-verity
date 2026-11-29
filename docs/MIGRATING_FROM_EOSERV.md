@@ -146,7 +146,8 @@ from `import/server.ini.proposed` by hand.
 
 ## Step 5. Settings and the database
 
-> Placeholder: `verity-dbtool setup` (EOSERV_IMPORT.md, section 9.1).
+> Placeholder: `verity-dbtool setup` (EOSERV_IMPORT.md, section 9.1). For SQLite it does what
+> `verity-dbtool init data/endless_db.sqlite` does today: use that while your `verity-dbtool` has no `setup`.
 
 From inside `NEW_DIR`:
 

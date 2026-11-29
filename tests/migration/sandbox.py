@@ -1,0 +1,158 @@
+"""Makes the sandbox of the fresh-agent acceptance test (docs/server/EOSERV_IMPORT.md 10.5): the release's tools and
+server, a sample EOSERV install, a stand-in 0.0.28 GameServer folder, and the documents an agent may read. Nothing in
+it comes from the licensed game data: the world is the world tool's test fixtures (tests/tools/import_fixtures/).
+
+    python -I tests/migration/sandbox.py --out DIR [--tools-package ZIP] [--server-package ZIP | --server-bin DIR]
+
+  DIR/AGENTS.md, DIR/docs/          the only instructions: the migration guide and the documents it links to
+  DIR/eoserv/                       the sample EOSERV install (its world; its database joins with verity-dbtool's
+                                    import-eoserv)
+  DIR/gameserver/                   the stand-in 0.0.28 GameServer folder, with a config/verity.ini whose WebSocket
+                                    listener is on 127.0.0.1 and a port proved free when the sandbox was made, and no
+                                    TCP listener: a server started in the sandbox never listens beyond this machine
+  DIR/tools/                        the tools package (unpacked from --tools-package, or the same files from this
+                                    checkout)
+  DIR/server/                       the server package (unpacked from --server-package, or the two programs from
+                                    --server-bin and the package's other files from this checkout); left out when
+                                    neither is given
+  DIR/sandbox.json                  for accept.py: what the sandbox holds and the sources' fingerprints
+
+DIR must not exist, or be empty. Exit code 0 when the sandbox is made, 2 for wrong arguments.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tests" / "tools" / "import_fixtures"))
+sys.path.insert(0, str(REPO / "server" / "tools"))
+
+import world  # noqa: E402
+from smoke_listeners import free_port  # noqa: E402
+
+FORMAT = 1
+# The documents an agent may read: the guide, what it links to, and AGENTS.md.
+DOCS = ("docs/MIGRATING_FROM_EOSERV.md", "docs/OPERATING.md", "docs/server/EOSERV_IMPORT.md", "docs/server/CONFIG.md")
+TOOLS_FROM_CHECKOUT = ("assets.py", "soundfont.py", "startup-assets.json", "verity_worldtool.py")
+SOURCES = ("eoserv", "gameserver")
+
+
+def fingerprint(folder: Path) -> str:
+    """SHA-256 over every file's relative path and bytes, in path order: accept.py checks the sources are unchanged."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(folder).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def unpack(archive: Path, into: Path) -> None:
+    """A release package's files, without its top folder (eo-verity-VERSION-NAME/)."""
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                parts = Path(info.filename).parts
+                if info.is_dir() or len(parts) < 2 or ".." in parts:
+                    continue
+                target = into.joinpath(*parts[1:])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(z.read(info))
+    else:
+        raise SystemExit(f"sandbox: {archive}: only the .zip packages are unpacked here")
+
+
+def tools_from_checkout(into: Path) -> None:
+    source = REPO / "client" / "tools"
+    for name in TOOLS_FROM_CHECKOUT:
+        shutil.copyfile(source / name, into / name)
+    shutil.copytree(source / "worldimport", into / "worldimport", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(REPO / "docs" / "MIGRATING_FROM_EOSERV.md", into / "MIGRATING_FROM_EOSERV.md")
+    shutil.copyfile(REPO / "VERSION", into / "VERSION")
+
+
+def server_from_build(binaries: Path, into: Path) -> None:
+    suffix = ".exe" if os.name == "nt" else ""
+    for name in ("verity-server", "verity-dbtool"):
+        shutil.copy2(binaries / f"{name}{suffix}", into / f"{name}{suffix}")
+    (into / "config").mkdir()
+    shutil.copyfile(REPO / "server" / "config" / "verity.example.ini", into / "config" / "verity.example.ini")
+    (into / "sql").mkdir()
+    for schema in ("schema.sqlite.sql", "schema.mysql.sql"):
+        shutil.copyfile(REPO / "server" / "sql" / schema, into / "sql" / schema)
+    shutil.copyfile(REPO / "docs" / "MIGRATING_FROM_EOSERV.md", into / "MIGRATING_FROM_EOSERV.md")
+
+
+def sandbox_ini(port: int) -> str:
+    """The stand-in GameServer folder's settings: loopback only, the port proved free, argon2id as the import needs."""
+    return ("; The sandbox's settings (tests/migration/sandbox.py): the game listens on this machine only.\n"
+            "[network]\ntcp_enabled = off\nws_enabled = on\nws_bind = 127.0.0.1\n"
+            f"ws_port = {port}\nws_path = /\nforbid_ports = 8078\n"
+            "[database]\nbackend = sqlite\nsqlite_path = ./data/endless_db.sqlite\n"
+            "[security]\npassword_hash = argon2id\n")
+
+
+def make(out: Path, tools_package: Path | None = None, server_package: Path | None = None,
+         server_bin: Path | None = None) -> dict:
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"sandbox: {out} is not empty")
+    out.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO / "AGENTS.md", out / "AGENTS.md")
+    for rel in DOCS:
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / rel, out / rel)
+    world.make_eoserv(str(out / "eoserv"))
+    world.make_base(str(out / "gameserver"))
+    port = free_port({8078})
+    (out / "gameserver" / "config" / "verity.ini").write_text(sandbox_ini(port), encoding="utf-8", newline="\n")
+    (out / "tools").mkdir()
+    if tools_package:
+        unpack(tools_package, out / "tools")
+    else:
+        tools_from_checkout(out / "tools")
+    has_server = bool(server_package or server_bin)
+    if has_server:
+        (out / "server").mkdir()
+        if server_package:
+            unpack(server_package, out / "server")
+        else:
+            server_from_build(server_bin, out / "server")
+    manifest = {
+        "format": FORMAT,
+        "source": "eoserv",
+        "tools": "package" if tools_package else "checkout",
+        "server": "package" if server_package else "build" if server_bin else None,
+        "port": port,
+        "fingerprints": {name: fingerprint(out / name) for name in SOURCES},
+    }
+    (out / "sandbox.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--tools-package", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--server-package", type=Path)
+    group.add_argument("--server-bin", type=Path, help="a build folder holding verity-server and verity-dbtool")
+    args = parser.parse_args(argv)
+    for path in (args.tools_package, args.server_package, args.server_bin):
+        if path is not None and not path.exists():
+            print(f"sandbox: {path} does not exist", file=sys.stderr)
+            return 2
+    manifest = make(args.out, args.tools_package, args.server_package, args.server_bin)
+    print(f"sandbox: {args.out} (tools from the {manifest['tools']}, server: {manifest['server'] or 'none'}, "
+          f"WebSocket port {manifest['port']})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

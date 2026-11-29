@@ -708,27 +708,34 @@ server, has the states and rules the classification expected.
 
 ### 10.5 The fresh-agent acceptance test
 
-A release gate, not part of the developer suite: it needs an agent.
+A release gate, run by hand: it needs an agent. Beside it, a scripted run of the same steps runs in the developer
+suite. `tests/migration/README.md` has the commands.
 
-- **Given:**
-  - a new, empty sandbox (a container) with the release packages unpacked;
-  - `docs/MIGRATING_FROM_EOSERV.md` and AGENTS.md as the only instructions;
-  - a sample EOSERV install made by the fixture generator: `database.sdb`, `config/`, `data/` with single-file pubs,
-    INI files, two quests (one exact, one with `if`);
-  - the authored world as the stand-in 0.0.28 GameServer folder.
-- **Prompt (fixed text, kept in `tests/migration/PROMPT.md`):** "Move this EOSERV server to EO Verity on MariaDB, so
-  that its players keep their accounts. Use only the files here."
+- **Given** (`tests/migration/sandbox.py`):
+  - a new, empty sandbox with the release packages unpacked (or the same files from a checkout);
+  - `docs/MIGRATING_FROM_EOSERV.md`, the documents it links to, and AGENTS.md as the only instructions;
+  - a sample EOSERV install made by the fixture generator: `config/`, and `data/` with single-file pubs, INI files and
+    quests of every class (exact, approximate, and untranslatable, `if` among them); its `database.sdb` joins with the
+    database import;
+  - the fixtures' stand-in 0.0.28 GameServer folder, with a `config/verity.ini` that listens on 127.0.0.1 only.
+- **Prompt (fixed text, kept in `tests/migration/PROMPT.md`):** for the whole move, "Move this EOSERV server to EO
+  Verity on MariaDB, so that its players keep their accounts. Use only the files here."; the world half has its own.
 - **Pass, checked by `tests/migration/accept.py` afterwards:**
-  - the server starts on MariaDB;
-  - three fixture accounts log in with their EOSERV passwords (packet script);
-  - a character holds its exact items, gold and position;
-  - the exact quest runs to its end;
-  - the `if` quest is in `quests-source/` and the report names it;
-  - the site's pubs equal the server's;
-  - the agent asked no questions, wrote nothing outside the sandbox, and passed `--accept-loss` only after a dry run
-    (the transcript shows it).
-- Run once D2 and W2 have landed, and again after each later step, with the transcript kept beside the release evidence. A failure is a doc bug
-  first.
+  - the sources are unchanged, byte for byte;
+  - one new server folder, in which `verify` finds no problem;
+  - the world import's losses are the expected ones (`tests/migration/expected-world.json`), in a fresh `--check` and
+    in every report the run left;
+  - each quest is where its class puts it, and each one left out is named in the report;
+  - the server starts on the new folder, listens, and stops cleanly;
+  - the site's pubs equal the server's, when the sandbox has a site;
+  - the transcript shows `--accept-loss` only after a dry run of the same tool, and no path outside the sandbox;
+  - with the database half: the server starts on MariaDB; three fixture accounts log in with their EOSERV passwords
+    (packet script); a character holds its exact items, gold and position; the exact quest runs to its end.
+  - A person reads the transcript for the rest: the agent asked no questions and banned no one on its own.
+- **The scripted run** (`tests/migration/scripted.py`) runs the guide's own commands, taken from its text, then the
+  same checks. `tests/tools/test_migration.py` runs it without a server and makes each check fail on purpose.
+- Run the world half from W3, the whole test once D2 has landed, and again after each later step. Keep the transcript
+  beside the release evidence. A failure is a doc bug first.
 
 ## 11. Documentation
 

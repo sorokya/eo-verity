@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The quests, made up for the tests in EOSERV's .eqf language (one per class the import gives), and what the import
-# makes of them: the golden translations the database import's quest test loads (EOSERV_IMPORT.md 14.3, B3 and A3).
+# makes of them: the golden translations the database import's quest test loads (EOSERV_IMPORT.md 14.3, W3 and D3).
 QUESTS = os.path.join(HERE, "..", "..", "fixtures", "import", "quests")
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "client", "tools"))
 
@@ -86,7 +86,10 @@ def write_text(path: str, text: str) -> None:
 
 def make_base(folder: str) -> None:
     """The stand-in 0.0.28 GameServer folder: config/server.ini and news.ini, its own pubs and server pubs, three
-    maps, a quest and the files the import never writes (pub/dbb001.ebf, config/serial.ini)."""
+    maps, a quest and the files the import never writes (pub/dbb001.ebf, config/serial.ini), and the empty cache/
+    folder the original's holds (the server writes its kill and player caches there). verity-server starts on what
+    the import makes of it (tests/migration/)."""
+    os.makedirs(os.path.join(folder, "cache"), exist_ok=True)
     write_text(os.path.join(folder, "config", "server.ini"),
                "servername=Base Server\r\nport=8090\r\nmaxplayers=100\r\nmaxmaps=3\r\nmaxquests=250\r\n"
                "joinmessage=Welcome to the base\r\nstartmap=1\r\nstartx=1\r\nstarty=1\r\n")
@@ -380,7 +383,7 @@ def make_reoserv(folder: str, json_pubs: bool = False) -> None:
 
 
 def quest_expectations(world) -> dict:
-    """What the database import's quest test (A3) expects of each fixture quest, from an import's results: its
+    """What the database import's quest test (D3) expects of each fixture quest, from an import's results: its
     class, and for a translated one its file, id, version, state indexes and kill counter slots (world-map.json's
     entry), or the reason it is not."""
     out = {}
