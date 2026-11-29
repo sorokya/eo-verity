@@ -232,8 +232,8 @@ Needed pieces:
 
 | case | what happens |
 |---|---|
-| `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (`$2a$`, `$2b$` or `$2y$`); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
-| etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required` |
+| `SeoseCompat` accounts; a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
+| etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required`, "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted any password for this account" |
 | `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
 | a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
 | an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password`, which reads it only from stdin or `VERITY_SET_PASSWORD_FILE` |
