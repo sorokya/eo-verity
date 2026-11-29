@@ -38,6 +38,14 @@ public:
 
     Converted run()
     {
+        if (options_.seoseCompat) {
+            // EOSERV hashes seose_str_hash(password) in place of the password (extra/seose_compat.cpp): no source
+            // value can be checked against what a player types to the original, so none is carried (2.4)
+            issue("password_reset_required", "", "", "SeoseCompat",
+                  "the source's server.ini sets SeoseCompat = yes: its passwords are stored in the Seose-compatible "
+                  "form, which 1.3.0 does not carry, so every account needs a new password (verity-dbtool "
+                  "set-password)");
+        }
         guilds();
         accounts();
         bans();
@@ -162,7 +170,8 @@ private:
         constexpr long long kBcrypt = 2;
         std::string why;
         if (options_.seoseCompat) {
-            why = "the source server hashed Seose-transformed passwords (SeoseCompat = yes), which is not carried";
+            why = "the password was stored in the Seose-compatible form (SeoseCompat = yes), which 1.3.0 does not "
+                  "carry";
         } else if (version == kSha256) {
             if (!security::IsSha256Hex(stored)) {
                 why = "the stored value is not a SHA-256 hex digest";

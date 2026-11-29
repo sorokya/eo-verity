@@ -194,7 +194,23 @@ TEST(ImportEoserv, AValueThatIsNoDigestOrSeoseNeedsAReset)
     seose.seoseCompat = true;
     r = convert(source, seose);
     EXPECT_TRUE(r.rows.passwords.empty());
-    EXPECT_EQ(issues(r.report, "password_reset_required").size(), 2U);
+    // one for the whole source, saying why, and one for each account
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 3U);
+    EXPECT_EQ(reset[0].table, "");
+    EXPECT_EQ(reset[0].field, "SeoseCompat");
+    EXPECT_NE(reset[0].detail.find("SeoseCompat = yes: its passwords are stored in the Seose-compatible form, which "
+                                   "1.3.0 does not carry"),
+              std::string::npos)
+        << reset[0].detail;
+    for (std::size_t i = 1; i < reset.size(); ++i) {
+        EXPECT_EQ(reset[i].table, "accounts");
+        EXPECT_NE(reset[i].detail.find("the password was stored in the Seose-compatible form (SeoseCompat = yes), "
+                                       "which 1.3.0 does not carry"),
+                  std::string::npos)
+            << reset[i].detail;
+    }
+    EXPECT_EQ(r.report.passwords.at("reset_required"), 2U);
 }
 
 TEST(ImportEoserv, AnEtheosBcryptPasswordIsCarriedAsItIs)
