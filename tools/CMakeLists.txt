@@ -23,6 +23,7 @@ add_subdirectory(ledger)
 add_subdirectory(check)
 add_subdirectory(coverage)
 add_subdirectory(release)
+add_subdirectory(flows)
 
 if(VERITY_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
@@ -39,11 +40,13 @@ if(VERITY_BUILD_TESTS)
         test/tests/halves_test.cpp
         release/tests/archive_test.cpp
         release/tests/fonts_test.cpp
-        release/tests/release_test.cpp)
+        release/tests/release_test.cpp
+        flows/tests/eoclient_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
     # liblzma: the archive tests make an xz to read
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check
-        verity_replay_coverage verity_suite verity_release LibLZMA::LibLZMA GTest::gtest GTest::gtest_main)
+        verity_replay_coverage verity_suite verity_release verity_flowlib LibLZMA::LibLZMA GTest::gtest
+        GTest::gtest_main)
     # the suite's tests run CMake's command mode as their halves; the release's read the repository (its presets,
     # VERSION, CHANGELOG.md and the cached free fonts)
     target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}"
