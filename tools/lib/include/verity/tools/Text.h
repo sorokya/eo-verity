@@ -25,4 +25,20 @@ int Cp1252Of(unsigned code);
 // `unmappable`.
 std::string Utf8ToCp1252(const std::string& s, bool& unmappable);
 
+// True when every byte of `s` is part of well-formed UTF-8 (plain ASCII is).
+bool IsUtf8(const std::string& s);
+
+// Windows-1252 to UTF-8. The five bytes the code page leaves undefined (0x81 0x8D 0x8F 0x90 0x9D) become U+0081 ...,
+// as Windows' MultiByteToWideChar reads them, so no byte is lost.
+std::string Cp1252ToUtf8(const std::string& s);
+
+// `s` when it is UTF-8; otherwise `s` read as Windows-1252: text whose encoding is not known (a path from the command
+// line, a database's message) made safe for a UTF-8 document.
+std::string AsUtf8(const std::string& s);
+
+// Latin-1 (ISO 8859-1) to UTF-8, and back: a character above U+00FF, or a broken sequence, becomes '?' and sets
+// `unmappable`.
+std::string Latin1ToUtf8(const std::string& s);
+std::string Utf8ToLatin1(const std::string& s, bool& unmappable);
+
 } // namespace verity::tools

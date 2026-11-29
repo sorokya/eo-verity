@@ -379,7 +379,8 @@ std::size_t mergeClashes(db::Connection& target, const Converted& rows, Report& 
             const auto* value = columnOf(row, column);
             if (value != nullptr && taken.count(nameKeyOf(*value)) != 0) {
                 report.add(
-                    Issue{"duplicate_name", reportTable, std::string(column) + "=" + value->value_or(""), column,
+                    Issue{"duplicate_name", reportTable,
+                          std::string(column) + "=" + tools::Cp1252ToUtf8(value->value_or("")), column,
                           std::string("the target has ") + what + " already, and --merge never makes two of one name"});
                 ++clashes;
             }

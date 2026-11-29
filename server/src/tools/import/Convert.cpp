@@ -150,7 +150,14 @@ long long ConverterBase::clamp(long long v, long long low, long long high, const
 void ConverterBase::issue(const std::string& code, const std::string& table, const std::string& key,
                           const std::string& field, const std::string& detail, Entries lost)
 {
-    report_.add(Issue{code, table, key, field, detail, std::move(lost)});
+    report_.add(
+        Issue{code, reportText(table), reportText(key), reportText(field), reportText(detail), std::move(lost)});
+}
+
+std::string ConverterBase::reportText(const std::string& sourceText) const
+{
+    // a UTF-8 source's text that is not UTF-8 after all is read as the client's code page, so no byte is lost
+    return utf8_ ? tools::AsUtf8(sourceText) : tools::Cp1252ToUtf8(sourceText);
 }
 
 std::vector<const Row*> ConverterBase::ordered(const Table& t, std::initializer_list<const char*> by) const

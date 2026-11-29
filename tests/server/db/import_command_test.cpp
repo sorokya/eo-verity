@@ -10,6 +10,7 @@
 #include "tools/import/Report.h"
 #include "verity/tools/Json.h"
 #include "verity/tools/OwnerOnlyFile.h"
+#include "verity/tools/Text.h"
 
 #include "eoserv_source.h"
 
@@ -658,6 +659,33 @@ TEST(ImportCommand, ARecentServerLogIsWarnedOf)
     const Outcome r = op.import({"--check"});
     EXPECT_EQ(r.code, imp::kExitDone);
     EXPECT_NE(r.all().find("stop the server before an import"), std::string::npos);
+}
+
+// The report is UTF-8 JSON whatever the source's encoding (8.5): an EOSERV database keeps the client's code page,
+// so jösé is j\xF6s\xE9 there, and the report names it j\xC3\xB6s\xC3\xA9, the form an --accept-loss-file saved as
+// UTF-8 names it in.
+TEST(ImportCommand, TheReportIsUtf8AndAnAcceptLossFileMatchesIt)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    op.source().exec("UPDATE accounts SET username = 'j\xF6s\xE9', fullname = '" + std::string(70, 'n') +
+                     "' WHERE username = 'alice'");
+    op.source().exec("UPDATE characters SET account = 'j\xF6s\xE9'");
+    const Outcome check = op.import({"--check", "--report", "json"});
+    ASSERT_EQ(check.code, imp::kExitLoss) << check.all();
+    EXPECT_TRUE(verity::tools::IsUtf8(check.out));
+    const auto report = verity::tools::ParseJson(check.out);
+    bool named = false;
+    for (const auto& issue : report.find("issues")->items) {
+        named = named ||
+                (issue.find("code")->text == "text_truncated" && issue.find("key")->text == "name=j\xC3\xB6s\xC3\xA9");
+    }
+    EXPECT_TRUE(named) << check.out;
+    const fs::path accept = op.dir() / "accept.json";
+    std::ofstream(accept, std::ios::binary)
+        << R"({"format": 1, "accept": [{"code": "text_truncated", "key": "name=j\u00f6s\u00e9"}]})";
+    const Outcome accepted = op.import({"--check", "--accept-loss-file", accept.string()});
+    EXPECT_EQ(accepted.code, imp::kExitDone) << accepted.all();
 }
 
 // A resume token is keyed by ident_account (A-RESUME): one an import leaves behind would log in to the imported

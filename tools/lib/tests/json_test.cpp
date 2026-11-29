@@ -31,6 +31,13 @@ TEST(Json, BrokenTextIsRefused)
     }
 }
 
+// A report is always valid UTF-8: text that is not (a path in the command line's code page) is read as Windows-1252
+TEST(Json, TextThatIsNotUtf8IsReadAsWindows1252)
+{
+    EXPECT_EQ(JsonString("j\xC3\xB6s\xC3\xA9"), "\"j\xC3\xB6s\xC3\xA9\"");
+    EXPECT_EQ(JsonString("j\xF6s\xE9 \x80"), "\"j\xC3\xB6s\xC3\xA9 \xE2\x82\xAC\"");
+}
+
 TEST(Json, AStringIsQuotedAndEscaped)
 {
     EXPECT_EQ(JsonString("plain"), "\"plain\"");

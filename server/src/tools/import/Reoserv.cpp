@@ -204,7 +204,7 @@ private:
             }
             seen[k] = sourceName;
             const long long created = unixTimeOf(toText(get(*t, r, "created_at")));
-            accountName_[id] = account;
+            accountName_[id] = sourceName;
             TargetRow row;
             row.emplace_back("ident", number(id));
             row.emplace_back("account", text(fit(account, 16, "accounts", key, "name")));
@@ -649,8 +649,9 @@ private:
         const auto it = options_.world.homes.find(name);
         if (it == options_.world.homes.end()) {
             issue("home_unknown", "characters", key, "home",
-                  "the home " + name + " is not in world-map.json" + (options_.world.given ? "" : " (none given)") +
-                      ": the default inn " + std::to_string(options_.world.defaultHome));
+                  "the home " + tools::Lower(tools::Trim(toText(get(t, r, "home")))) + " is not in world-map.json" +
+                      (options_.world.given ? "" : " (none given)") + ": the default inn " +
+                      std::to_string(options_.world.defaultHome));
             return options_.world.defaultHome;
         }
         return clamp(it->second, 0, 127, "characters", key, "home");
@@ -778,7 +779,7 @@ private:
     }
 
     std::map<long long, Guild> guildById_;
-    std::map<long long, std::string> accountName_; // REOSERV account id -> the name written
+    std::map<long long, std::string> accountName_; // REOSERV account id -> its name as the source has it
     std::set<long long> bannedAccounts_;
     std::map<long long, Entries> inventory_;
     std::map<long long, Entries> bank_;

@@ -492,6 +492,20 @@ TEST(ImportReoserv, OnlyAPermanentBanInForceIsCarried)
     EXPECT_EQ(r.report.counts.at("bans").skipped, 3U);
 }
 
+// REOSERV's text is UTF-8: an issue's key names the account as the source does, in UTF-8, not in the client's code
+// page the account is written in
+TEST(ImportReoserv, AnIssueNamesTheAccountInUtf8)
+{
+    ReoservSource source;
+    source.account(1, "j\xC3\xB6s\xC3\xA9");
+    source.exec("INSERT INTO bans (account_id, ip, duration, created_at) VALUES (1, '10.0.0.9', 60, "
+                "'2027-01-15 07:30:00')");
+    const Result r = convert(source);
+    ASSERT_EQ(issues(r.report, "ban_timed_not_carried").size(), 1U);
+    EXPECT_EQ(issues(r.report, "ban_timed_not_carried")[0].key, "account=j\xC3\xB6s\xC3\xA9 ip=10.0.0.9");
+    EXPECT_EQ(field(r.rows.accounts[0], "account"), "j\xF6s\xE9"); // written in Windows-1252
+}
+
 // -- quest progress (6.3)
 
 TEST(ImportReoserv, AnActiveQuestTakesItsTranslatedStateAndCounter)

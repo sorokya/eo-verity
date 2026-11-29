@@ -79,6 +79,123 @@ int Cp1252Of(unsigned code)
     return -1;
 }
 
+namespace {
+
+void appendUtf8(std::string& out, unsigned code)
+{
+    if (code < 0x80) {
+        out += static_cast<char>(code);
+    } else if (code < 0x800) {
+        out += static_cast<char>(0xC0U | (code >> 6U));
+        out += static_cast<char>(0x80U | (code & 0x3FU));
+    } else {
+        out += static_cast<char>(0xE0U | (code >> 12U));
+        out += static_cast<char>(0x80U | ((code >> 6U) & 0x3FU));
+        out += static_cast<char>(0x80U | (code & 0x3FU));
+    }
+}
+
+// The code point of the UTF-8 sequence at `i` and its length, or a length of 0 for a byte that starts none.
+std::size_t decodeUtf8(const std::string& s, std::size_t i, unsigned& code)
+{
+    const auto b = static_cast<unsigned char>(s[i]);
+    std::size_t len = 0;
+    if (b < 0x80) {
+        code = b;
+        return 1;
+    }
+    if (b >= 0xC2 && b <= 0xDF) {
+        code = b & 0x1FU;
+        len = 2;
+    } else if ((b & 0xF0U) == 0xE0U) {
+        code = b & 0x0FU;
+        len = 3;
+    } else if (b >= 0xF0 && b <= 0xF4) {
+        code = b & 0x07U;
+        len = 4;
+    } else {
+        return 0;
+    }
+    if (i + len > s.size()) {
+        return 0;
+    }
+    for (std::size_t k = 1; k < len; ++k) {
+        const auto c = static_cast<unsigned char>(s[i + k]);
+        if ((c & 0xC0U) != 0x80U) {
+            return 0;
+        }
+        code = (code << 6U) | (c & 0x3FU);
+    }
+    const unsigned least = len == 2 ? 0x80 : len == 3 ? 0x800 : 0x10000;
+    if (code < least || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        return 0;
+    }
+    return len;
+}
+
+} // namespace
+
+bool IsUtf8(const std::string& s)
+{
+    for (std::size_t i = 0; i < s.size();) {
+        unsigned code = 0;
+        const std::size_t len = decodeUtf8(s, i, code);
+        if (len == 0) {
+            return false;
+        }
+        i += len;
+    }
+    return true;
+}
+
+std::string Cp1252ToUtf8(const std::string& s)
+{
+    static const unsigned specials[32] = {0x20AC, 0x81,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+                                          0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D,   0x017D, 0x8F,
+                                          0x90,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+                                          0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D,   0x017E, 0x0178};
+    std::string out;
+    out.reserve(s.size());
+    for (const char ch : s) {
+        const auto b = static_cast<unsigned char>(ch);
+        appendUtf8(out, b >= 0x80 && b < 0xA0 ? specials[b - 0x80] : b);
+    }
+    return out;
+}
+
+std::string AsUtf8(const std::string& s)
+{
+    return IsUtf8(s) ? s : Cp1252ToUtf8(s);
+}
+
+std::string Latin1ToUtf8(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (const char ch : s) {
+        appendUtf8(out, static_cast<unsigned char>(ch));
+    }
+    return out;
+}
+
+std::string Utf8ToLatin1(const std::string& s, bool& unmappable)
+{
+    std::string out;
+    for (std::size_t i = 0; i < s.size();) {
+        unsigned code = 0;
+        const std::size_t len = decodeUtf8(s, i, code);
+        if (len == 0 || code > 0xFF) {
+            out += '?';
+            unmappable = true;
+            i += len == 0 ? 1 : len;
+            continue;
+        }
+        out += static_cast<char>(code);
+        i += len;
+    }
+    return out;
+}
+
 std::string Utf8ToCp1252(const std::string& s, bool& unmappable)
 {
     std::string out;

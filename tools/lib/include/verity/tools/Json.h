@@ -13,6 +13,8 @@
 namespace verity::tools {
 
 // A JSON string literal for `text` (its bytes as they are, quotes, backslashes and control characters escaped).
+// The text as a JSON string. A report is UTF-8 (docs/server/EOSERV_IMPORT.md 8.5): text that is not is read as
+// Windows-1252 (AsUtf8), so the document is always valid; the tools give it UTF-8.
 std::string JsonString(const std::string& text);
 
 struct JsonValue {
