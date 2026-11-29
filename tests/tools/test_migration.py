@@ -167,6 +167,16 @@ class DatabaseHalfPartsTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("line 6: no exit N line after SERVER/verity-dbtool.exe import-eoserv", problems[0])
 
+    def test_quest_progress_goes_where_the_world_map_puts_it(self) -> None:
+        world_map = {"quests": {"1": {"id": 31, "version": 3, "states": {"begin": 0, "hunt": 1, "end": 2, "done": 3},
+                                      "counters": {"hunt": 2}}}}
+        self.assertEqual(accept.carried_quests("1,begin,{};", world_map), ("31:0:3:0:0:0:0:0:EOF", "EOF", []))
+        self.assertEqual(accept.carried_quests("1,Hunt,{killednpcs/7=4};", world_map),
+                         ("31:1:3:0:0:4:0:0:EOF", "EOF", []))  # the state matched in lower case; its one count
+        self.assertEqual(accept.carried_quests("1,end,{};", world_map), ("EOF", "31:EOF", []))
+        self.assertEqual(accept.carried_quests("1,done,{};", world_map), ("EOF", "EOF", []))  # a daily reset
+        self.assertEqual(accept.carried_quests("1,lost,{};2,begin,{};", world_map), ("EOF", "EOF", ["1", "2"]))
+
     def test_a_real_imports_report_marks_every_loss(self) -> None:
         def failed(data: dict) -> list[str]:
             results = accept.Results()

@@ -416,13 +416,20 @@ what does not translate is a loss with its own issue code ([section 13](#13-not-
 
 | source | target | note |
 |---|---|---|
-| EOSERV `quest`: "id,State,{progress};" ([E] `src/character.cpp:198-335`) | `questcache` "id:state:version:c1:...:c5:" | the state name becomes the translated quest's state index; counters start at 0 unless the state has exactly one counting rule [inferred: the original's counter slots, Questcounter.cpp] |
-| EOSERV state `end` or `done` ([E] `src/quest.cpp:455-461`) | `questblob` (finished quests) | |
+| EOSERV and etheos `quest`: one `id,state,{key=value,...};` per quest, QuestSerialize's form ([E] `src/character.cpp:198-335`) | through `quests["<source id>"]` of world-map.json (14.1): `id`, `version`, `states`, `counters` | the state name is matched in lower case. An older save `id,state;`, or progress that is not `{...}`, is read as no progress, as EOSERV reads it |
+| EOSERV state `end` ([E] `src/quest.cpp:455-461`) | `questblob` `T:`, then `EOF` (two 255-byte columns) | an ended quest |
+| EOSERV state `done` (Reset with a daily count, or ResetDaily) | nothing | neither active nor ended: the original starts the quest again |
+| EOSERV, any other state | `questcache` `T:<states[state]>:V:c0:c1:c2:c3:c4:`, then `EOF` (one 255-byte column) | the one `killednpcs/<npc>` count goes into slot `counters[state]`, the other slots are 0 |
+| EOSERV progress the world map cannot place | nothing | `quest_progress_dropped`: "quest N was not translated", "quest N: its state X is not in the translated quest", or an entry with no state |
+| EOSERV counts the original cannot keep | the quest, with that count at 0 | `quest_counter_reset`: kill counts for more than one NPC, a state with no counter slot, `killedplayers`, or any other non-zero value (`useditem/ID`, `usedspell/ID`, `r`, `c`, `d`: "the original keeps no ...") |
+| what fits neither column | nothing | `blob_overflow` |
 | REOSERV `character_quest_progress`, no `done_at` | `questcache` at the mapped state | `state` is an index into the source file's order: `source_states[state]` (world-map.json, 14.1), then that name through `states`. A state with one KilledNpcs counter takes the kill count when `npc_kills` names a single NPC; any other kill count, and `player_kills`, are `quest_counter_reset` |
 | REOSERV, `done_at` set and `state` not 0, or `done_at` set, `state` 0 and no completion (End ran) | `questblob` only | |
 | REOSERV, `done_at` set, `state` 0 and `completions` > 0 (ResetDaily ran) | nothing | the original starts the quest again when its NPC is spoken to |
 | REOSERV progress the world map cannot place | nothing | `quest_progress_dropped`: "quest N was not translated", "... gives no source_states ...", or "... past the source quest's N states" |
 | a quest that was not translated | nothing | `quest_progress_dropped` per character |
+
+EOSERV, etheos and REOSERV share these rules and the code that applies them; each issue has the field `quest`.
 
 ## 7. etheos and REOSERV against EOSERV
 
@@ -961,8 +968,8 @@ These are fixed. A change updates this document first, and both tools with it.
 | step | delivers | done when |
 |---|---|---|
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes. Until W1 lands, it reads a hand-written `world-map.json` | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
-| D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
-| D3 | quest progress through `world-map.json` (EOSERV `quest`, REOSERV `character_quest_progress`); `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
+| D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
+| D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
 | D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat if a real server needs it | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
