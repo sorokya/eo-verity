@@ -43,8 +43,9 @@ if(TARGET verity_vcl)
         resume/resume_test.cpp
         versions/versions_test.cpp
         app/no_dialogs_test.cpp
+        app/presets_test.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)
-    target_link_libraries(server_tests PRIVATE verity_vcl verity_schema GTest::gtest GTest::gtest_main)
+    target_link_libraries(server_tests PRIVATE verity_vcl verity_schema verity_toollib GTest::gtest GTest::gtest_main)
     target_compile_definitions(server_tests PRIVATE
         VERITY_EXAMPLE_INI="${PROJECT_SOURCE_DIR}/server/config/verity.example.ini"
         VERITY_PRESETS_DIR="${PROJECT_SOURCE_DIR}/presets")

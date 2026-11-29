@@ -162,6 +162,27 @@
       "inherits": "linux-gcc",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VCPKG_MANIFEST_FEATURES": "server;mysql;tls;tools",
                           "VERITY_BUILD_TESTS": "OFF" }
+    },
+    {
+      "name": "tools-base",
+      "hidden": true,
+      "description": "The developer tools alone (tools/: verity-check and the rest), in a build folder of their own, so the gate never relinks the program it runs",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VERITY_BUILD_SERVER": "OFF", "VERITY_BUILD_TESTS": "OFF" }
+    },
+    {
+      "name": "windows-tools",
+      "displayName": "Windows, clang-cl, the developer tools (verity-check)",
+      "inherits": ["tools-base", "windows-clang"]
+    },
+    {
+      "name": "linux-tools",
+      "displayName": "Linux, clang, the developer tools (verity-check)",
+      "inherits": ["tools-base", "linux-clang"]
+    },
+    {
+      "name": "macos-tools",
+      "displayName": "macOS, AppleClang, the developer tools (verity-check; not verified on this machine)",
+      "inherits": ["tools-base", "macos-clang"]
     }
   ],
   "buildPresets": [
@@ -183,7 +204,10 @@
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release" },
     { "name": "linux-gcc-image", "configurePreset": "linux-gcc-image" },
     { "name": "macos-clang", "configurePreset": "macos-clang" },
-    { "name": "macos-clang-release", "configurePreset": "macos-clang-release" }
+    { "name": "macos-clang-release", "configurePreset": "macos-clang-release" },
+    { "name": "windows-tools", "configurePreset": "windows-tools" },
+    { "name": "linux-tools", "configurePreset": "linux-tools" },
+    { "name": "macos-tools", "configurePreset": "macos-tools" }
   ],
   "testPresets": [
     { "name": "windows-msvc", "configurePreset": "windows-msvc", "output": { "outputOnFailure": true } },

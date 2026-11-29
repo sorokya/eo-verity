@@ -30,8 +30,8 @@ To split a run, use `--only server` or `--only client`, and pass the client's op
 - **Windows: a short checkout path.** SDL3's object paths are long, and a checkout path of about 130 characters
   fails the native build with "path too long". Keep the checkout path under 80 characters (`doctor.py` checks it).
 - **The server half needs vcpkg** (`VCPKG_ROOT`) and `clang-cl` on `PATH` (the client's LLVM bin will do); without
-  them it stops at once. Set both in your system or shell profile so every shell has them. `server/tools/check.py`
-  loads the Visual Studio environment itself, so no "Native Tools" prompt is needed.
+  them it stops at once. Set both in your system or shell profile so every shell has them. `verity-check` loads
+  the Visual Studio environment itself, so no "Native Tools" prompt is needed.
 - **`tools/test.py` checks the tools before it configures anything.** A missing one (such as `clang-cl` not on
   `PATH`) stops the run with `doctor.py`'s exact fix. A build folder whose CMake cache names a compiler that no
   longer resolves also stops it; rerun with `--fresh` to remove that cache and configure from the start.
@@ -117,8 +117,8 @@ What changes together:
 |---|---|---|
 | developer suite | `python -I tools/test.py` | tools only |
 | server build | `cmake --preset windows-clang` (or `linux-clang`, `-release` for operators), `cmake --build --preset ...`, `ctest --preset ...` | vcpkg (`VCPKG_ROOT`) |
-| server gate | `python -I server/tools/check.py --quick` (one compiler), without `--quick` every compiler of the OS, `--sanitizers` adds ASan and UBSan, `--tidy` | tools; the ledger step needs the archived GameServer source |
-| server live stages | `python -I server/tools/check.py --root <server folder>` (`--no-fuzz` leaves out the fuzzer's short run, about twelve minutes) | a server folder with the game's data |
+| server gate | `build/windows-tools/tools/check/verity-check --quick` (one compiler; built by the `windows-tools` preset, docs/server/BUILD.md "The check gate"), without `--quick` every compiler of the OS, `--sanitizers` adds ASan and UBSan, `--tidy` | tools; the ledger step needs the archived GameServer source |
+| server live stages | `verity-check --root <server folder>` (`--no-fuzz` leaves out the fuzzer's short run, about twelve minutes) | a server folder with the game's data |
 | client build | `python -I client/tools/build.py native|web [--client 0.3.29k] [--config Release] [--sanitize]` | LLVM, Visual Studio (native); emsdk (web) |
 | client gate | `python -I client/tools/check.py [--only a,b] [--skip a,b]` | tools; inventory, ledger and compat need outside inputs |
 | release | `python -I tools/release.py [--no-linux]`, then `--verify PACKAGE...` | Docker for the Linux package |
@@ -182,7 +182,7 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
   - its row in `docs/server/CONFIG.md`, and for a ranged key its line in the start-up error table;
   - the ADAPTATIONS row of the feature it switches, and `docs/VERSIONS_PLAN.md` 3.1's switch list for `[v03]`;
   - `tests/server/app/settings_test.cpp` (in the developer suite), and the behaviour in `server/tools/v03_flow.py`
-    (a live stage: it needs `check.py --root` and game data);
+    (a live stage: it needs `verity-check --root` and game data);
   - a CHANGELOG line (see "Hard rules" for where it goes).
   - Red before green: write the test and the struct field first, then run the server half. The new test fails, and
     so do the tests that read the example ini and the presets (`TheExampleFileIsTheDefaults` and the like) once

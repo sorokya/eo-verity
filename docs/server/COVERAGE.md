@@ -2,15 +2,15 @@
 
 Each row of ADAPTATIONS.md and each server item of CHANGELOG.md 1.1.0 and 1.0.1, and the tests that check it. The
 **quick** column is what `server/tools/test_quick.py` runs (no network, port or game data, and no process but the
-build's own programs on temporary folders: BUILD.md, "The developer suite"); the **gate** column is what only check.py
-runs (the socket and process suites on every preset, and the live flows with `--root`). No ADAPTATIONS.md row and no
-CHANGELOG item is covered by a live flow alone.
+build's own programs on temporary folders: BUILD.md, "The developer suite"); the **gate** column is what only
+verity-check runs (the socket and process suites on every preset, and the live flows with `--root`). No ADAPTATIONS.md
+row and no CHANGELOG item is covered by a live flow alone.
 
 ## ADAPTATIONS.md
 
 | id | quick | gate (as well) |
 |---|---|---|
-| A-INC, A-PRAGMA, A-FASTCALL, A-WARN-1 | the build itself (the units compile on every preset); the source ledger (check.py) | every compiler |
+| A-INC, A-PRAGMA, A-FASTCALL, A-WARN-1 | the build itself (the units compile on every preset); the source ledger (verity-check) | every compiler |
 | A-FORM | world_tests: every World builds TGUI as main.cpp does (LoadMainForm, FormCreate) | |
 | A-SOCK | world_tests (connections through the socket stand-in's in-process mode) | `SocketFixture.*` (Delphi 5's event order on TCP and WebSocket) |
 | A-BDE | server_tests `Backends/Database.*` (SQLite) | the same on MariaDB with `VERITY_TEST_MYSQL` |
@@ -51,7 +51,7 @@ CHANGELOG item is covered by a live flow alone.
 | A-V03-GAMEBAR | world_tests `WorldV03Gamebar.*` (17 bytes with the maxima for 0.3, the original's 11 for 0.0.28) | v03_flow.py |
 | A-V03-ADMINCMD | world_tests `WorldV03AdminCommands.*` (CHAT ERROR and UPDATE for 0.3, CHAT SYSTEM for 0.0.28) | v03_flow.py |
 | A-V03-BARBER | world_tests `WorldV03Barber.*` (the fields and 20 a level for 0.3, the session alone and 200 a level for 0.0.28) | v03_flow.py |
-| A-V03-TPOTHERS | world_tests `WorldV03OthersTp.*` (a TP-drain map's list to the 0.3 players, a TP potion's entry to the 0.3 player in view, HP and TP both for an elixir; off byte for byte as without it; none to a 0.0.28 player; none on an HP-drain map); server_tests `SettingsFile.V03ShowOthersTp`, `SettingsFile.The0329kExtendedPresetFragmentAddsItsKeys` (the 0.3.29k-extended preset is the 0.3.29k one with the key on, and activity_log); test_presets.py (the 0.3.29k preset is 1.1.0's, without the key; the extended one is its text plus its keys) | |
+| A-V03-TPOTHERS | world_tests `WorldV03OthersTp.*` (a TP-drain map's list to the 0.3 players, a TP potion's entry to the 0.3 player in view, HP and TP both for an elixir; off byte for byte as without it; none to a 0.0.28 player; none on an HP-drain map); server_tests `SettingsFile.V03ShowOthersTp`, `SettingsFile.The0329kExtendedPresetFragmentAddsItsKeys` (the 0.3.29k-extended preset is the 0.3.29k one with the key on, and activity_log); server_tests `Presets.*` (the 0.3.29k preset is 1.1.0's, without the key; the extended one is its text plus its keys) | |
 | A-EVAL-1 | compat_core_tests `EvalOrder.*` | |
 | A-UNINIT-1, A-UNINIT-2, A-UNINIT-3 | game_tests `DatabaseTryShutdown.*`, `OnlinePlayers.*` | |
 | A-NUL | game_tests `MissingPubFile.*`; world_tests (every pub and map file read) | the asan preset |

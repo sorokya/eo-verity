@@ -76,7 +76,7 @@ asset step takes `--from` instead, and `VERITY_SERVER_DATA`, `VERITY_ARCHIVE` an
 
 End to end, `tests/e2e/` drives the real client against a local server in headless Chrome. The flows under
 `tests/e2e/flows/` walk the features listed in [docs/client/FEATURES.md](../docs/client/FEATURES.md). The server's
-gate is `python -I server/tools/check.py` ([docs/server/BUILD.md](../docs/server/BUILD.md)).
+gate is `verity-check` ([docs/server/BUILD.md](../docs/server/BUILD.md), "The check gate").
 
 ## Run natively
 

@@ -14,6 +14,7 @@ add_library(verity_toollib STATIC
     src/Issues.cpp
     src/Json.cpp
     src/OwnerOnlyFile.cpp
+    src/Process.cpp
     src/ReportEnvelope.cpp
     src/Terminal.cpp
     src/Text.cpp
@@ -42,11 +43,14 @@ if(VERITY_BUILD_TESTS)
         tests/issues_test.cpp
         tests/json_test.cpp
         tests/owneronly_test.cpp
+        tests/process_test.cpp
         tests/report_test.cpp
         tests/text_test.cpp
         tests/textlines_test.cpp
         tests/toolmain_test.cpp)
     target_link_libraries(toollib_tests PRIVATE verity_toollib GTest::gtest GTest::gtest_main)
+    # process_test runs CMake's command mode as its child
+    target_compile_definitions(toollib_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}")
     verity_strict_warnings(toollib_tests)
     verity_semantics(toollib_tests)
     gtest_discover_tests(toollib_tests DISCOVERY_TIMEOUT 60)
