@@ -493,7 +493,7 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
                             (--to DB.sqlite | --config config/verity.ini)
                             [--world-map FILE] [--salt-file FILE]
                             [--check | --dry-run] [--report json] [--report-file FILE]
-                            [--backup FILE] [--replace] [--accept-loss] [--resume]
+                            [--backup FILE] [--replace | --merge] [--accept-loss] [--resume]
 ```
 
 | flag | meaning |
@@ -506,7 +506,8 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
 | `--dry-run` | the whole conversion into a scratch SQLite database, then deleted; reports every row-level issue. Exit 3 for losses not accepted, 0 with `--accept-loss` (or a file covering them all). Writes nothing |
 | `--report json` | the report (8.5) on stdout; the human summary goes to stderr |
 | `--backup` | where the target is backed up before any write; default `backups/import-<UTC time>.sqlite` or `.sql`; must not exist |
-| `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it a non-empty target is exit 4 |
+| `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it, or `--merge`, a non-empty target is exit 4 |
+| `--merge` | adds the source to a target that has rows. The target's rows stay; the source's go in after them, every ident moved past the target's highest, each account's characters and carried password with it. A name the target has already (an account, a character, a guild's tag or name, compared ignoring case and trailing spaces, as the original's columns compare) is `duplicate_name`: exit 4 before the backup, nothing written, in `--check` and `--dry-run` too. With `--replace`, exit 2 |
 | `--accept-loss` | allows the losses the dry run listed. Without it any loss is exit 3, before anything is written |
 | `--accept-loss-file` | allows only the losses an operator's file lists (8.5, "Accepting losses"); any other is exit 3, before anything is written |
 | `--resume` | MariaDB: continues an interrupted load (8.4) |
@@ -547,12 +548,18 @@ python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 |---|---|
 | target empty | import |
 | target holds this same import (same source fingerprint, tool version and options; kept in `endl_import_runs`) | nothing to do, exit 0 |
-| target holds anything else | exit 4, unless `--replace` |
+| target holds anything else | exit 4, unless `--replace`, or `--merge` (below) |
+| `--merge` into a target with rows | the source after the target's rows, refused on a name clash (8.2). The fingerprint carries the merge, so the same merge again is nothing to do, exit 0 |
 | SQLite target | one transaction: all or nothing, so there is nothing to resume |
 | MariaDB target | the original's tables are MyISAM (`server/sql/schema.mysql.sql`), without transactions. The import builds a complete SQLite staging file first, then loads it in batches by `ident` range, recording each finished batch in `endl_import_runs`. A batch is deleted and inserted again by range, so loading it twice gives the same rows. After a crash, `--resume` continues from the last finished batch; without it the command stops with exit 6 |
 
 The fingerprint is SHA-256 over the source's rows in key order, plus the tool version and the options that change
-output.
+output (`--merge` among them).
+
+An interrupted MariaDB merge resumes only with `--merge --resume`, from its staging file beside the backup: that
+file holds the rows as they were moved against the target as it was, and the batch load never deletes below its
+first key, where the target's own rows are. Without the file, `--resume` is refused and the report names the backup:
+restore the target from it, then merge again.
 
 ```
 CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64),
@@ -611,7 +618,7 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 
 | code | severity | |
 |---|---|---|
-| `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run |
+| `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run (a `--merge` name clash with exit 4) |
 | `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
 | `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated`, `drop_odds_kept` | info | |
@@ -654,7 +661,7 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
 | 1 | a runtime failure (a file, the database); nothing was written, or the backup is named |
 | 2 | wrong arguments or settings (as `verity-server`, CONFIG.md "Start-up checks") |
 | 3 | losses found and `--accept-loss` not given; check and dry run return it too, so a script or agent sees it |
-| 4 | the target is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
+| 4 | the target is not ready: it has rows (without `--replace` or `--merge`), `password_hash` is `legacy`, the column is missing, or the server is MySQL 8; or a `--merge` name clash (`duplicate_name`) |
 | 5 | the source is not recognised, or its schema version is not supported |
 | 6 | an interrupted MariaDB load is waiting: rerun with `--resume` |
 
@@ -1001,7 +1008,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
+| D4 | `--merge`, refusing name clashes (done: 8.2, 8.4); etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 

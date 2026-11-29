@@ -437,6 +437,38 @@ Also tell them, from the reports:
 - **Anything else the reports list that a player would notice**, such as a title cut short (`text_truncated`), or
   bank items that did not fit (`blob_overflow`). Each entry names the character.
 
+## Adding a second server
+
+`--merge` adds a second source server's accounts, characters, guilds and bans to the database the first import
+made, so that the players of both play on the one new server. The world stays the first server's.
+
+For the second server, do steps 1, 2, 6, 7 and 9, with `SOURCE_DIR` naming its folder. Leave out steps 3 to 5,
+which made the world and the database, and step 8: `verify-import` compares the whole target, so it would list the
+first server's rows as differences.
+
+In steps 6 and 7, add `--merge` and leave out `--world-map`. The world map is the first server's, and its quest ids
+and home names are not the second's. Without it, the second server's characters start at the default inn with no
+quest progress, and the report names each one. Give the reports their own names, so that the first import's stay:
+
+```
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge --dry-run --report json --report-file WORK_DIR/db-merge-dry-run.json
+SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge --accept-loss --report json --report-file WORK_DIR/db-merge.json
+```
+
+- **The first server's rows stay as they are.** The second's go in after them. Each ident moves past the target's
+  highest, and each account keeps its characters and its password.
+- **No name may be in both.** An account, a character, or a guild's tag or name that the target has already
+  (compared ignoring case and trailing spaces, as the original compares them) is `duplicate_name`. `--check`,
+  `--dry-run` and the import all stop on it with exit 4, before the backup, and write nothing; the report lists
+  each one. Rename them in the second server's database (or in the target), then run again.
+- `--merge` with `--replace` is exit 2: one keeps the target's rows, the other empties them.
+- Running the same merge again finds it done, and exits 0.
+- **MariaDB:** an interrupted merge (exit 6) resumes only with `--merge --resume`, from the staging file beside the
+  backup. If that file is gone, `--resume` refuses and names the backup: restore the target from it, then merge
+  again.
+
 ## Reading a report
 
 `--report json` prints the report on standard output and the summary on standard error. `--report-file FILE` also
@@ -472,6 +504,7 @@ in plain words. The losses you are most likely to see:
 | `source_missing` | a file the source's own settings count but do not have, such as a map past the last one in its maps folder; that map is empty in the new world | add the file to the source and run again, or accept it |
 | `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 9 |
 | `character_orphaned` | a character whose account does not exist in the source | none: it has no account to log in to |
+| `duplicate_name` (an error) | with `--merge`: a name the target has already | rename it in one of them ([Adding a second server](#adding-a-second-server)) |
 | `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 12) |
 
 Every code is in EOSERV_IMPORT.md, sections 8.5 and 13.

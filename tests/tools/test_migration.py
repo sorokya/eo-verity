@@ -49,6 +49,24 @@ class GuideCommandsTest(unittest.TestCase):
                 self.assertEqual(verify.get(flag), imported.get(flag))
         self.assertFalse({"--accept-loss", "--report", "--report-file"} & set(verify))  # flags it does not take
 
+    def test_a_second_server_merges_with_step_6_and_7s_flags(self) -> None:
+        section = GUIDE.split("## Adding a second server\n", 1)[1].split("\n## ", 1)[0]
+        commands = scripted.guide_commands("## Step 99. the section\n" + section).get(99, [])
+        self.assertEqual(len(commands), 2)
+        steps = scripted.guide_commands(GUIDE)
+        pairs = ((commands[0], steps[6][1], "--dry-run"), (commands[1], steps[7][0], "--accept-loss"))
+        for command, step, mode in pairs:
+            with self.subTest(mode=mode):
+                self.assertEqual(command[:2], ["SERVER/verity-dbtool", "import-eoserv"])
+                self.assertIn("--merge", command)
+                self.assertIn(mode, command)
+                self.assertNotIn("--world-map", command)  # the first server's map is not the second's
+                self.assertNotIn("--replace", command)
+                for flag in ("--source", "--from", "--source-dir", "--to"):
+                    self.assertEqual(command[command.index(flag) + 1], step[step.index(flag) + 1], flag)
+                # its own report file, so the first import's stays
+                self.assertNotEqual(command[command.index("--report-file") + 1], step[step.index("--report-file") + 1])
+
     def test_no_step_is_a_placeholder(self) -> None:
         self.assertNotIn("Placeholder", GUIDE)
         self.assertNotIn("placeholders", GUIDE)

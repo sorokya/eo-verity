@@ -214,6 +214,12 @@ from.
     it with the target field by field, and writes nothing. It exits 0 when the target matches, and 1 for a
     difference, each named on a `differs` line. For wrong arguments, a target or a source it cannot use, it gives
     `import-eoserv`'s own codes (2, 4, 5). It replaces the `--dry-run --compare` of the import's first design.
+  - `import-eoserv --merge` adds a second server to a database that has rows. It loads the source after the
+    target's rows, with every ident moved past the target's highest. A name the target has already (an account, a
+    character, a guild's tag or name, ignoring case and trailing spaces) is `duplicate_name`: exit 4, before the
+    backup, with nothing written. It cannot be combined with `--replace` (exit 2). On MariaDB an interrupted merge
+    resumes only with `--merge --resume`, from the staging file beside the backup; without that file, restore the
+    target from the backup and merge again. The guide's "Adding a second server" has the steps.
   - Every `verity-dbtool` command ends with the line `exit N` (`--version` prints only the version). A missing input
     is named on standard error and nothing is made:
     - exit 5 when a file the command reads is missing: `import`'s dump, `export`'s and `verify`'s database,
