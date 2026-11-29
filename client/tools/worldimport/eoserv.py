@@ -338,8 +338,7 @@ class WorldImport:
                              self.clamp(to_int(parts[i + 1]), 3, "min amount", file, where),
                              self.clamp(to_int(parts[i + 2]), 3, "max amount", file, where),
                              max(to_float(parts[i + 3]), 0.0)))
-            rates = self.drop_rates(npc, [row[3] for row in rows], mode, file)
-            drops[npc] = [serverpubs.Drop(item, low, high, rate) for (item, low, high, _), rate in zip(rows, rates)]
+            drops[npc] = self.drop_rates(npc, rows, mode, file)
             self.report.count("drops", written=1)
         if mode in (1, 2) and drops:
             self.report.add("drop_odds_changed", f"DropRateMode {mode}: EOSERV rolled each drop separately, so a kill "
@@ -349,23 +348,47 @@ class WorldImport:
                             file=self.config.where.get("DropRateMode"), key="DropRateMode")
         self.files["pub/" + serverpubs.DROPS] = serverpubs.write_drops(drops)
 
-    def drop_rates(self, npc: int, chances: list, mode: int, file: str) -> list:
-        """The rates in 64,000 for an npc's drop chances (in %). As DropRateMode 3 rolls them ([E] npc.cpp): one roll
-        over max(100, the sum), each drop a share in proportion. Rounded so the shares sum exactly (largest
-        remainder), every non-zero chance at least 1; a rate moved by more than 1% is drop_odds_changed."""
-        total = sum(chances)
+    def drop_rates(self, npc: int, rows: list, mode: int, file: str) -> list:
+        """An npc's drops (item, min, max, chance in %) as the original's records. As DropRateMode 3 rolls them
+        ([E] npc.cpp): one roll over max(100, the sum), each drop a share in proportion; a drop whose amount rolls 0
+        ([E] util::rand(min, max)) gives nothing (abort_drop)."""
+        total = sum(row[3] for row in rows)
         # EOSERV scales only a sum over 100.001% (npc_data.cpp LoadShopDrop); below that the roll is out of 100.
         # Modes 1 and 2 roll each drop on its own, which the original cannot: their chances get mode 3's odds, and
         # convert_drops reports that once for the whole file, not per drop.
         scale = DROP_TOTAL / (total if total > 100.001 else 100.0)
-        quotas = [c * scale for c in chances]
-        rates = share_out(quotas)
-        for i, (q, rate) in enumerate(zip(quotas, rates)):
-            if mode not in (1, 2) and q > 0 and abs(rate - q) / q > 0.01:
-                self.report.add("drop_odds_changed", f"drop {i + 1}: {chances[i]}% becomes {rate} in 64,000 "
-                                f"({rate / 640:.4g}%), more than 1% off", file=file, key=str(npc), value=chances[i],
-                                used=rate)
-        return [self.clamp(rate, 2, "drop rate", file, str(npc)) for rate in rates]
+        drops = [serverpubs.Drop(item, low, high, 0) for item, low, high, _ in rows]
+        quotas = [chance * scale * amount_share(low, high) for _, low, high, chance in rows]
+        labels = [f"{chance}%" for *_, chance in rows]
+        return self.original_drops(npc, drops, quotas, labels, file, mode not in (1, 2))
+
+    def original_drops(self, npc: int, drops: list, quotas: list, labels: list, file: str, report: bool) -> list:
+        """The original's records for drops whose exact chances, in 64,000, are `quotas` (EOSERV_IMPORT.md 13). The
+        original rolls 0 to 63,999 once and gives the first drop whose running sum of rates reaches the roll
+        (sum >= roll), and nothing when that drop's min amount is 0 [code: Npcvalues.cpp GetDrop]: so the first drop
+        also takes roll 0 (its rate + 1 rolls), a min of 0 becomes 1 (its share of rolling 0 is in the quota), and a
+        drop that can never come is left out. The rates are rounded by largest remainder; a chance moved by more than
+        1% (relative) is drop_odds_changed when `report`."""
+        kept = []
+        for drop, quota, label in zip(drops, quotas, labels):
+            if quota <= 0:
+                self.report.add("defaulted", f"npc {npc} item {drop.item} ({label}) never drops in the source; it is "
+                                "left out", file=file, key=str(npc))
+                continue
+            drop.min_amount = max(drop.min_amount, 1)
+            drop.max_amount = max(drop.max_amount, drop.min_amount)
+            kept.append((drop, quota, label))
+        rates = share_out([quota for _, quota, _ in kept])
+        if rates:
+            rates[0] -= 1
+        for i, ((drop, quota, label), rate) in enumerate(zip(kept, rates)):
+            rolls = rate + (1 if i == 0 else 0)
+            if report and abs(rolls - quota) / quota > 0.01:
+                self.report.add("drop_odds_changed", f"npc {npc} item {drop.item}: {label} is {quota:.4g} rolls in "
+                                f"64,000; the original's rate gives {rolls}, more than 1% off", file=file,
+                                key=str(npc), value=label, used=rolls)
+            drop.rate = self.clamp(rate, 2, "drop rate", file, str(npc))
+        return [drop for drop, _, _ in kept]
 
     # -- homes and inns --
 
@@ -533,12 +556,23 @@ class WorldImport:
         # each trimmed and padded to two characters. The original sends server.ini's joinmessage in that first place
         # (read in Settings.cpp LoadConfig: ReadIniString("joinmessage", ...); sent in Packets.cpp's Welcome enter-game
         # reply before news_control's 8 lines), and news.ini's first eight lines, after dropping lines of one character
-        # or less and lines that start with # (Newscontrol).
+        # or less and lines that start with # (Newscontrol). Only what the original cannot hold is changed: a line it
+        # would drop is padded or starts with a space, and a carriage return (a line break to its TStringList) is a
+        # space.
         lines = raw.split("\n")
         if raw.endswith("\n"):
             lines.pop()
-        lines = [line.strip(" \t\r\n\v\f") for line in lines[:9]]
-        if lines:
+        lines = [self.news_line(line) for line in lines[:9]]
+        for i, line in enumerate(lines):
+            if "\r" in line:
+                self.report.add("defaulted", f"news line {i + 1} holds a carriage return, which would split it in the "
+                                "original; it is a space", file=self._rel(path))
+                lines[i] = line.replace("\r", " ")
+        if lines and lines[0].lstrip(" =") == "":
+            # ReadIniString skips the spaces and = after the key's =, and keeps the old value for an empty one.
+            self.report.add("defaulted", "the welcome line is empty, which server.ini cannot hold: the base's "
+                            "joinmessage stays", file=self._rel(path))
+        elif lines:
             self.proposed["joinmessage"] = lines[0]
         news = []
         for line in lines[1:]:
@@ -550,6 +584,11 @@ class WorldImport:
             news.append(line)
         self.files["config/news.ini"] = ("\r\n".join(news) + "\r\n").encode("latin-1") if news else b""
         self.report.count("news", read=len(lines), written=len(news) + (1 if lines else 0))
+
+    @staticmethod
+    def news_line(line: str) -> str:
+        """A news.txt line as EOSERV sends it: trimmed ([E] handlers/Welcome.cpp, util::trim)."""
+        return line.strip(" \t\r\n\v\f")
 
     def convert_speech(self) -> None:
         """etheos's speech.ini as pub/ttd001.etf. etheos tries every `frequency` seconds and speaks when
@@ -706,6 +745,15 @@ def write_overlay(to: str) -> None:
         target = os.path.join(to, OVERLAY, *rel.split("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copyfile(path, target)
+
+
+def amount_share(low: int, high: int) -> float:
+    """The share of a drop's amount rolls (low to high, both included) that are not 0: a 0 gives nothing."""
+    if low > 0:
+        return 1.0
+    if high <= 0:
+        return 0.0
+    return high / (high + 1)
 
 
 def share_out(quotas: list) -> list:

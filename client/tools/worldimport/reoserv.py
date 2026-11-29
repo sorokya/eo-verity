@@ -30,7 +30,7 @@ except ImportError:  # Python 3.10: only the REOSERV import needs it
     tomllib = None
 
 from . import eo, pubs, serverpubs
-from .eoserv import DROP_TOTAL, MAX_BUY_AT_ONCE, SourceError, WorldImport, share_out
+from .eoserv import DROP_TOTAL, MAX_BUY_AT_ONCE, SourceError, WorldImport, amount_share
 
 CLIENT_PUBS = (("eif", "dat001.eif"), ("enf", "dtn001.enf"), ("esf", "dsl001.esf"), ("ecf", "dat001.ecf"))
 # REOSERV's older server pub files, read before the original's names when they are there.
@@ -40,6 +40,7 @@ EPF = {"shops": "serv_shops.epf", "masters": "serv_trainers.epf", "inns": "serv_
 CARRIED = {"server.port", "server.max_players", "server.max_connections", "server.generate_pub", "server.min_version",
            "server.max_version", "sln.server_name", "new_character.spawn_map", "new_character.spawn_x",
            "new_character.spawn_y", "new_character.home", "jail.map", "jail.x", "jail.y"}
+ROLLS = 64001  # rand_range(0..64000): eolib's range includes its end ([L] eolib-rs src/rng.rs:222-229)
 RON_LOSSES = {"arenas.ron": ("arenas_not_carried", "arenas"), "formulas.ron": ("formulas_not_carried", "formulas")}
 
 
@@ -140,18 +141,35 @@ def read_epf_inns(data: bytes):
 
 
 def read_epf_drops(data: bytes):
-    """npc id -> [Drop]; the rate is stored in 10,000 and REOSERV reads it as floor(rate / 10,000 x 64,000) in f32."""
+    """[(npc id, [Drop])], a record each; the rate is stored in 10,000 and REOSERV reads it as
+    floor(rate / 10,000 x 64,000) in f32."""
     c, count = _epf(data, b"EDF")
     if c is None:
         return None
-    drops = {}
+    records = []
     for _ in range(count):
-        npc = c.num(2)
+        npc, drops = c.num(2), []
         for _ in range(c.num(2)):
             item, low, high = c.num(2), c.num(3), c.num(3)
             rate = math.floor(f32(f32(f32(float(c.num(2))) / f32(10000.0)) * f32(64000.0)))
-            drops.setdefault(npc, []).append(serverpubs.Drop(item, low, high, rate))
-    return drops
+            drops.append(serverpubs.Drop(item, low, high, rate))
+        records.append((npc, drops))
+    return records
+
+
+def read_drop_records(data: bytes, eolib: bool = True):
+    """dtd001.edf as eolib's DropFile reads it: [(npc id, [Drop])], a record each, while any bytes are left."""
+    if data[:3] != b"EDF":
+        return None
+    c = _Cursor(data)
+    c.take(3)
+    records = []
+    while c.at < len(data):
+        npc, drops = c.num(2), []
+        for _ in range(c.num(2)):
+            drops.append(serverpubs.Drop(c.num(2), c.num(3), c.num(3), c.num(2)))
+        records.append((npc, drops))
+    return records
 
 
 def read_epf_talk(data: bytes):
@@ -189,6 +207,12 @@ class ReoservImport(WorldImport):
             self.report.add("text_unmappable", f"{what}: a character Windows-1252 does not have becomes ?", file=file,
                             key=key, field=what)
         return data.decode("latin-1")
+
+    @staticmethod
+    def news_line(line: str) -> str:
+        """A news.txt line as REOSERV sends it: untrimmed, the line ending gone ([R] enter_game.rs get_news,
+        tokio's lines())."""
+        return line
 
     # -- reading --
 
@@ -259,7 +283,7 @@ class ReoservImport(WorldImport):
                 self.report.add("source_unreadable", f"data/pub/{file} does not start as REOSERV reads it; REOSERV "
                                 "does not start with it either", file=f"data/pub/{file}")
             return file, records
-        return None, ([] if what != "drops" else {})
+        return None, []
 
     def by_vendor(self, what: str, records: list, file: str) -> dict:
         """Records by behaviour (vendor) id; REOSERV takes the first of two with one id, and none has id 0."""
@@ -393,31 +417,39 @@ class ReoservImport(WorldImport):
     # -- drops, talk --
 
     def convert_drops(self) -> None:
-        """REOSERV sorts an NPC's drops by rate and rolls each in 64,000 until one hits ([R] get_drop), so drop i
-        comes with p_i = rate_i / 64,000 (to one roll in 64,000) times the chance that every rarer one missed. The
-        original's single roll gives drop i its rate / 64,000, so that product, in 64,000, is the rate (largest
-        remainder; at least 1)."""
-        file, drops = self.server_pub("drops", serverpubs.DROPS, serverpubs.read_drops, read_epf_drops)
+        """REOSERV finds an NPC's first drop record (drop_db.npcs.iter().find), sorts its drops by rate and, rarest
+        first, rolls rand_range(0..64000) for each, which eolib makes inclusive: 64,001 values, 0 to 64,000
+        ([L] src/rng.rs:222-229, the same at 3.2.0, the version REOSERV's Cargo.lock pins). A roll <= rate hits, so
+        a drop hits with (rate + 1) / 64,001; then its amount is rand_range(min..max), and an amount of 0 moves on to
+        the next drop ([R] get_drop). Drop i therefore comes with its hit chance times the chance that every rarer
+        one gave nothing, and that, in 64,000, is what the original's record gets (original_drops)."""
+        file, records = self.server_pub("drops", serverpubs.DROPS, read_drop_records, read_epf_drops)
         where = file and f"data/pub/{file}"
-        out = {}
-        for npc in sorted(drops or {}):
+        first = {}
+        for npc, drops in records or []:
             self.report.count("drops", read=1)
-            order = sorted(drops[npc], key=lambda d: d.rate)  # stable, as Rust's sort_by_key
-            missed = 1.0
+            if npc in first:
+                self.report.add("defaulted", f"npc {npc}: a second drop record ({len(drops)} drop(s): items "
+                                f"{', '.join(str(d.item) for d in drops) or 'none'}); REOSERV uses the first, so it is "
+                                "left out", file=where, key=str(npc))
+                self.report.count("drops", skipped=1)
+                continue
+            first[npc] = drops
+        out = {}
+        for npc in sorted(first):
+            order = sorted(first[npc], key=lambda d: d.rate)  # stable, as Rust's sort_by_key
+            nothing_yet = 1.0
             quotas = []
             for drop in order:
-                p = min(max(drop.rate, 0), DROP_TOTAL) / DROP_TOTAL
-                quotas.append(DROP_TOTAL * p * missed)
-                missed *= 1 - p
-            rates = share_out(quotas)
-            for drop, q, rate in zip(order, quotas, rates):
-                if q > 0 and abs(rate - q) / q > 0.01:
-                    self.report.add("drop_odds_changed", f"npc {npc} item {drop.item}: REOSERV's chance of this drop, "
-                                    f"{q:.2f} in 64,000, becomes {rate}, more than 1% off", file=where, key=str(npc),
-                                    value=round(q, 4), used=rate)
-                drop.rate = rate
-            out[npc] = order
-            self.report.count("drops", written=1)
+                hit = min(max(drop.rate, 0) + 1, ROLLS) / ROLLS
+                gives = hit * amount_share(drop.min_amount, drop.max_amount)
+                quotas.append(DROP_TOTAL * gives * nothing_yet)
+                nothing_yet *= 1 - gives
+            labels = [f"rate {d.rate}" for d in order]
+            kept = self.original_drops(npc, order, quotas, labels, where, True)
+            if kept:
+                out[npc] = kept
+                self.report.count("drops", written=1)
         self.files["pub/" + serverpubs.DROPS] = serverpubs.write_drops(out)
 
     def convert_talk(self) -> None:

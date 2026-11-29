@@ -381,13 +381,27 @@ class DropTest(Folder):
                                      "2 = 1,1,1,33.3333\n")
         code, report, _ = self.run_import("--accept-loss")
         drops = self.drops()
-        self.assertEqual([d.rate for d in drops[1]], [320, 32000])  # under 100%: x 640, nothing else drops
-        self.assertEqual(sum(d.rate for d in drops[8]), 64000)  # over 100%: scaled, still one roll
-        self.assertEqual([d.rate for d in drops[8]][:2], [32000, 31999])  # the minimum of 1 comes off a tie
+        # The original's first drop also takes roll 0 (sum >= roll, Npcvalues.cpp GetDrop): its rate is one less.
+        self.assertEqual([d.rate for d in drops[1]], [319, 32000])  # under 100%: x 640, nothing else drops
+        self.assertEqual(sum(d.rate for d in drops[8]), 63999)  # over 100%: scaled to all 64,000 rolls, one roll
+        self.assertEqual([d.rate for d in drops[8]][:2], [31999, 31999])  # the minimum of 1 comes off a tie
         self.assertEqual(drops[8][2].rate, 1)  # a chance stays a chance
-        self.assertEqual(drops[2][0].rate, 21333)
+        self.assertEqual(drops[2][0].rate, 21332)  # 21,333 rolls
         changed = self.issues(report, "drop_odds_changed")
-        self.assertEqual([(i["key"], i["value"]) for i in changed], [("8", 0.0001)])  # 1 in 64,000 is 10x that
+        self.assertEqual([(i["key"], i["value"]) for i in changed], [("8", "0.0001%")])  # 1 in 64,000 is 10x that
+
+    def test_an_amount_of_0_and_a_chance_of_0(self):
+        # EOSERV gives nothing when the amount rolls 0 (abort_drop), and the original nothing for a min of 0: a min
+        # of 0 becomes 1 and the chance loses the share of rolling 0. A drop that can never come is left out.
+        self.source()
+        self.write("data/drops.ini", "3 = 9,0,3,40, 8,1,1,0, 7,0,0,10, 6,2,2,10\n")
+        code, report, _ = self.run_import("--accept-loss")
+        drop = self.drops()[3]
+        self.assertEqual([(d.item, d.min_amount, d.max_amount, d.rate) for d in drop], [(9, 1, 3, 19199),
+                                                                                       (6, 2, 2, 6400)])
+        left_out = [i["detail"] for i in self.issues(report, "defaulted") if i.get("key") == "3"]
+        self.assertEqual(len(left_out), 2)
+        self.assertIn("item 8 (0.0%) never drops", left_out[0])
 
     def test_modes_1_and_2_change_the_odds(self):
         self.source()
@@ -399,7 +413,7 @@ class DropTest(Folder):
         self.assertIn("EOSERV rolled each drop separately", changed["detail"])
         self.assertIn("at most one drop per kill", changed["detail"])
         drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
-        self.assertEqual([d.rate for d in drops[1]], [318, 63682])  # 0.5% and 100%: over 100%, scaled to one roll
+        self.assertEqual([d.rate for d in drops[1]], [317, 63682])  # 0.5% and 100%: over 100%, scaled to one roll
 
 
 class HomeTest(Folder):
@@ -621,12 +635,59 @@ class ReoservTest(Folder):
                          [serverpubs.Talk(8, 90, [b"Beh", b"Behhh"])])
 
     def test_drops_keep_reoservs_odds(self):
-        # REOSERV rolls 320 first (rarest), then 32000 only if that missed: 32000 x (1 - 320/64000) = 31840.
+        # REOSERV rolls the rarest (320) first: rand_range(0..64000) has 64,001 values (eolib-rs src/rng.rs, its end
+        # included), so it hits with 321 / 64,001, giving 320.995 of the original's 64,000 rolls. The 32000 drop
+        # comes only after a miss: 64,000 x 32,001/64,001 x 63,680/64,001 = 31,839.99999. Rounded, 321 and 31,840
+        # rolls, and the original's first drop takes roll 0 as well: rates 320 and 31,840.
         code, report, _ = self.reo()
         drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
         self.assertEqual([(d.item, d.rate) for d in drops[1]], [(2, 320), (1, 31840)])
-        self.assertEqual([(d.item, d.rate) for d in drops[8]], [(5, 6400)])
+        self.assertEqual([(d.item, d.rate) for d in drops[8]], [(5, 6400)])  # 6,401 / 64,001 x 64,000 = 6,400.9
         self.assertEqual(self.issues(report, "drop_odds_changed"), [])
+
+    def write_drops(self, data):
+        with open(self.pub_path(serverpubs.DROPS), "wb") as handle:
+            handle.write(data)
+
+    def test_the_roll_bounds(self):
+        # Rate 0 still hits once in 64,001 (roll 0): one of the original's rolls, which its first drop takes with
+        # rate 0. Rate 64,000 always hits: every roll, rate 63,999. A min of 0 rolls an amount of 0 (nothing, and on
+        # to the next drop) once in max + 1.
+        sp = serverpubs
+        self.write_drops(sp.write_drops({1: [sp.Drop(2, 1, 1, 0)], 2: [sp.Drop(3, 1, 1, 64000)],
+                                         8: [sp.Drop(4, 0, 3, 64000), sp.Drop(5, 1, 1, 64000)]}))
+        code, report, _ = self.reo()
+        drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
+        self.assertEqual([d.rate for d in drops[1]], [0])
+        self.assertEqual([d.rate for d in drops[2]], [63999])
+        self.assertEqual([(d.item, d.min_amount, d.rate) for d in drops[8]], [(4, 1, 47999), (5, 1, 16000)])
+
+    def test_a_second_drop_record_for_an_npc(self):
+        sp = serverpubs
+        first, second = sp.write_drops({8: [sp.Drop(5, 1, 1, 6400)]}), sp.write_drops({8: [sp.Drop(6, 2, 2, 100),
+                                                                                          sp.Drop(7, 1, 1, 50)]})
+        self.write_drops(first + second[3:])
+        code, report, _ = self.reo()
+        drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
+        self.assertEqual([(d.item, d.rate) for d in drops[8]], [(5, 6400)])  # REOSERV finds the first record
+        dropped = [i for i in self.issues(report, "defaulted") if i.get("key") == "8"]
+        self.assertEqual(len(dropped), 1)
+        self.assertIn("npc 8: a second drop record (2 drop(s): items 6, 7)", dropped[0]["detail"])
+
+    def test_news_as_reoserv_sends_it(self):
+        news = "  Hello there  \r\n x\r\n#tag\r\n\r\n  indented news  \r\nbroken\rline\r\n"
+        with open(os.path.join(self.src, "data", "news.txt"), "wb") as handle:
+            handle.write(news.encode("utf-8"))
+        code, report, _ = self.reo()
+        proposed = self.read("import/server.ini.proposed").decode("latin-1")
+        self.assertIn("joinmessage=  Hello there  \r\n", proposed)  # the original's reader skips the leading spaces
+        self.assertEqual(self.read("config/news.ini"), b" x\r\n #tag\r\n  \r\n  indented news  \r\nbroken line\r\n")
+        with open(os.path.join(self.src, "data", "news.txt"), "wb") as handle:
+            handle.write(b"   \r\nnews\r\n")
+        shutil.rmtree(self.to)
+        code, report, _ = self.reo()
+        self.assertNotIn("joinmessage", self.read("import/server.ini.proposed").decode("latin-1"))
+        self.assertTrue(any("welcome line is empty" in i["detail"] for i in self.issues(report, "defaulted")))
 
     def test_maps_news_and_config(self):
         code, report, _ = self.reo()
@@ -668,7 +729,7 @@ class ReoservTest(Folder):
         self.assertEqual(inns[2].questions[0], b"Q?")
         self.assertIn("Epf inn: 25", [x for i in self.issues(report, "config_not_carried") for x in i.get("lost", [])])
         drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
-        self.assertEqual(drops[8][0].rate, 32000)  # 5000 in 10,000
+        self.assertEqual(drops[8][0].rate, 31999)  # 5000 in 10,000: REOSERV rate 32000, 32,000.5 of 64,000 rolls
         self.assertTrue(any(i["field"] == "min level" and i["value"] == 300
                             for i in self.issues(report, "value_clamped")))
 
