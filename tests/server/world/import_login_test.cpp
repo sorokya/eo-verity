@@ -56,9 +56,18 @@ public:
         c.init();
         EXPECT_EQ(CreateAccount(world_, c, {"alice"}), AccountReply_Created);
         auto db = open(world_);
+        // the reply comes before the database thread writes the row: wait for it (settle gives up after a second)
+        const std::string find = "SELECT ident FROM endl_accounts WHERE account = 'alice'";
+        for (int tries = 0; tries < 30 && db->query(find)->rows.empty(); ++tries) {
+            world_.settle();
+        }
+        const auto found = db->query(find);
+        if (found->rows.empty()) {
+            ADD_FAILURE() << "the account alice was never written";
+            return;
+        }
         db->exec("UPDATE endl_accounts SET password = '', password_hash = NULL WHERE account = 'alice'");
-        const std::string ident =
-            db->query("SELECT ident FROM endl_accounts WHERE account = 'alice'")->rows[0][0].value_or("");
+        const std::string ident = found->rows[0][0].value_or("");
         db->exec("INSERT INTO endl_import_passwords (ident_account, scheme, salt, stored) VALUES (" + ident +
                  ", 'eoserv-sha256', 'pepper', '" +
                  security::WrapEoservSha256(security::Sha256Hex("pepperaliceSecret#1"), fastArgon2id()) + "')");
