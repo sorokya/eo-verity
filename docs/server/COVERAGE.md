@@ -31,7 +31,7 @@ row and no CHANGELOG item is covered by a live flow alone.
 | A-WS | | `Listeners.*`, `Proxies.*` (they open sockets) |
 | A-CONSOLE | game_tests `Console.*` | `ConsoleDeathTest.*` (it starts a child process) |
 | A-FOLDERS | test_programs.py `ServerFolder.*` (logs/ and cache/ made before the settings are read; a file in the way of either) | folder_flow.py (a folder without data/, logs/ and cache/: the server starts, writes cache/kills.chk, and stops with code 0) |
-| A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, a login refused after the password keeping the carried value, no way in without it) | dbtool_flow.py (an imported account on a live server, across a restart) |
+| A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, a login refused after the password keeping the carried value, no way in without it) | verity-flow dbtool (an imported account on a live server, across a restart) |
 | A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | verity-flow account (the legacy golden, the upgrade at login) |
 | A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
 | A-SQLTEXT | server_tests `SqlText.*`, `Backends/Database.SqlTextKeepsClientTextInsideItsLiteral` | sql_flow.py |
@@ -69,7 +69,7 @@ row and no CHANGELOG item is covered by a live flow alone.
 | 1.1.0 a 0.3 client on a 0.0.28 server gets reply 20 | world_tests `WorldInit.AZeroThreeClientOnTheDefaultServerGetsReplyTwenty` | |
 | 1.1.0 `[v03]` keys and their checks | server_tests `SettingsFile.*`, `SettingsValidation.*`; world_tests (each key in use) | |
 | 1.1.0 the 0.3.29K client's features | the A-V03-* rows above | v03_flow.py |
-| 1.1.0 and 1.0.1 verity-dbtool export without the resume tokens, import of either dump | test_programs.py `Dbtool.*` (init's hash column; a legacy and an argon2id account and the token rows, in our dump and mysqldump's: import, verify, export) | dbtool_flow.py (the rows a live server made) |
+| 1.1.0 and 1.0.1 verity-dbtool export without the resume tokens, import of either dump | test_programs.py `Dbtool.*` (init's hash column; a legacy and an argon2id account and the token rows, in our dump and mysqldump's: import, verify, export) | verity-flow dbtool (the rows a live server made) |
 | 1.1.0 and 1.0.1 the escaped client text | A-SQLTEXT | sql_flow.py |
 | 1.1.0 and 1.0.1 the HGM ban's row | A-BANROW | sql_flow.py |
 | 1.1.0 a failed database statement is logged | A-DBERROR | |

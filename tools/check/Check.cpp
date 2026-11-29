@@ -385,7 +385,7 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
              {"--mode", "legacy", "--golden", Utf8(repo / "tests" / "server" / "golden" / "account_flow_legacy.json")});
         live("account", {"--mode", "upgrade"});
         Line("== dbtool round trip");
-        flow("dbtool_flow.py");
+        live("dbtool");
         Line("== sql flow");
         flow("sql_flow.py");
         Line("== folder flow");

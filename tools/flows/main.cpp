@@ -5,7 +5,9 @@
 // Each flow starts its own servers on 127.0.0.1 (never port 8078 or a live play server's port), prints its result,
 // and exits 0, 1 when the result is not the expected one or the flow failed, 2 for a command line it does not take.
 #include "AccountFlow.h"
+#include "DbtoolFlow.h"
 #include "Flow.h"
+#include "ImportSource.h"
 
 #include "verity/tools/ToolMain.h"
 
@@ -30,6 +32,10 @@ const std::vector<FlowCommand>& Flows()
     static const std::vector<FlowCommand> flows{
         {"account", "create, log in and change a password; the stored bytes against the recording",
          account::AccountFlow},
+        {"dbtool", "verity-dbtool's export, import and the EOSERV, etheos and REOSERV imports, on live accounts",
+         verity::flows::dbtool::DbtoolFlow},
+        {"import-source", "write the import tests' EOSERV and etheos source databases (run from the repository)",
+         verity::flows::importsource::ImportSourceCommand},
     };
     return flows;
 }

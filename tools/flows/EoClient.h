@@ -174,6 +174,8 @@ public:
     std::deque<std::string> texts; // text frames not read yet, in order
     std::optional<int> closeCode;  // the server's WebSocket close code, once it closed
     std::string closeReason;
+    // The reply the last request got after it was sent again (Expect skips one late copy of it), if it was.
+    const std::optional<Packet>& stale() const { return stale_; }
 
 private:
     Session(Socket socket, bool websocket) : socket_(std::move(socket)), websocket_(websocket) {}

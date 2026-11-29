@@ -1,13 +1,14 @@
 #include "Flow.h"
 
+#include "verity/tools/Child.h"
 #include "verity/tools/Process.h"
 #include "verity/tools/Text.h"
 
-#include <sqlite3.h>
-
 #include <algorithm>
-#include <memory>
+#include <cstdio>
+#include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 
 namespace verity::flows {
@@ -152,82 +153,45 @@ void Dbtool(const fs::path& dbtool, const std::vector<std::string>& args)
     }
 }
 
-namespace {
-
-// MYSQL_CI: the two texts without their trailing spaces, compared without ASCII case.
-int CompareCaseless(void*, int aSize, const void* aData, int bSize, const void* bData)
+ToolRun RunTool(const std::vector<std::string>& args, const ToolOptions& options)
 {
-    auto trimmed = [](const void* data, int size) {
-        std::string_view text(static_cast<const char*>(data), static_cast<std::size_t>(size));
-        while (!text.empty() && text.back() == ' ') {
-            text.remove_suffix(1);
-        }
-        return tools::Lower(std::string(text));
-    };
-    const std::string a = trimmed(aData, aSize);
-    const std::string b = trimmed(bData, bSize);
-    return a < b ? -1 : a > b ? 1 : 0;
+    tools::ChildOptions childOptions;
+    childOptions.environment = options.environment;
+    tools::ChildProcess child(args, childOptions);
+    if (!options.input.empty()) {
+        child.Write(options.input);
+    }
+    child.CloseInput();
+    const std::optional<int> code = child.Wait(options.timeout);
+    if (!code) {
+        child.Kill();
+        throw FlowError(args.front() + " did not end within " +
+                        std::to_string(static_cast<long long>(options.timeout.count())) + " s");
+    }
+    std::string out = child.Rest(tools::ChildProcess::Stream::Out);
+    return {*code, std::move(out), child.Rest(tools::ChildProcess::Stream::Err)};
 }
 
-struct Closer {
-    void operator()(sqlite3* db) const { sqlite3_close(db); }
-    void operator()(sqlite3_stmt* statement) const { sqlite3_finalize(statement); }
-};
-
-} // namespace
-
-std::vector<Row> Query(const fs::path& db, const std::string& sql, const std::vector<std::string>& params)
+void Remove(const fs::path& path)
 {
-    sqlite3* raw = nullptr;
-    const std::string name = Utf8(db);
-    if (sqlite3_open_v2(name.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-        const std::string why = raw ? sqlite3_errmsg(raw) : "out of memory";
-        sqlite3_close(raw);
-        throw FlowError("cannot open " + name + ": " + why);
+    std::error_code ignored;
+    fs::remove_all(path, ignored);
+}
+
+bool Checks::operator()(bool ok, const std::string& what)
+{
+    Line((ok ? "PASS " : "FAIL ") + what);
+    if (!ok) {
+        failures_.push_back(what);
     }
-    const std::unique_ptr<sqlite3, Closer> handle(raw);
-    sqlite3_create_collation(raw, "MYSQL_CI", SQLITE_UTF8, nullptr, CompareCaseless);
-    sqlite3_stmt* prepared = nullptr;
-    if (sqlite3_prepare_v2(raw, sql.c_str(), -1, &prepared, nullptr) != SQLITE_OK) {
-        throw FlowError(name + ": " + sqlite3_errmsg(raw));
-    }
-    const std::unique_ptr<sqlite3_stmt, Closer> statement(prepared);
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        sqlite3_bind_text(prepared, static_cast<int>(i + 1), params[i].data(), static_cast<int>(params[i].size()),
-                          SQLITE_TRANSIENT);
-    }
-    std::vector<Row> rows;
-    for (int step = sqlite3_step(prepared); step != SQLITE_DONE; step = sqlite3_step(prepared)) {
-        if (step != SQLITE_ROW) {
-            throw FlowError(name + ": " + sqlite3_errmsg(raw));
-        }
-        Row row;
-        for (int c = 0; c < sqlite3_column_count(prepared); ++c) {
-            Cell cell;
-            switch (sqlite3_column_type(prepared, c)) {
-            case SQLITE_INTEGER:
-                cell.type = Cell::Type::Integer;
-                cell.integer = sqlite3_column_int64(prepared, c);
-                break;
-            case SQLITE_FLOAT:
-                cell.type = Cell::Type::Real;
-                cell.real = sqlite3_column_double(prepared, c);
-                break;
-            case SQLITE_TEXT:
-            case SQLITE_BLOB: {
-                cell.type = sqlite3_column_type(prepared, c) == SQLITE_TEXT ? Cell::Type::Text : Cell::Type::Blob;
-                const auto* data = static_cast<const char*>(sqlite3_column_blob(prepared, c));
-                cell.bytes.assign(data ? data : "", static_cast<std::size_t>(sqlite3_column_bytes(prepared, c)));
-                break;
-            }
-            default:
-                break;
-            }
-            row[sqlite3_column_name(prepared, c)] = std::move(cell);
-        }
-        rows.push_back(std::move(row));
-    }
-    return rows;
+    return ok;
+}
+
+void Checks::Line(const std::string& text)
+{
+    const std::string line = text + "\n";
+    std::fwrite(line.data(), 1, line.size(), stdout);
+    std::fflush(stdout);
 }
 
 } // namespace verity::flows

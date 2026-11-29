@@ -1,10 +1,12 @@
-// What the flows share: their command lines, their JSON results, the server folder's scratch databases (made with
-// verity-dbtool), and the stored rows they read back (SQLite, with the server's MYSQL_CI collation).
+// What the flows share: their command lines, their JSON results, and the server folder's scratch databases (made with
+// verity-dbtool; Sqlite.h reads them back).
 #pragma once
 
 #include "Net.h"
+#include "Sqlite.h"
 
 #include "verity/tools/Json.h"
+#include "verity/tools/Process.h"
 
 #include <filesystem>
 #include <functional>
@@ -64,20 +66,48 @@ Json Object(std::vector<std::pair<std::string, Json>> members);
 // A verity-dbtool command's success, or FlowError("dbtool <command>: <its output>").
 void Dbtool(const std::filesystem::path& dbtool, const std::vector<std::string>& args);
 
-// One value of a stored row: SQLite's NULL, an integer, a real, or text and blobs as their bytes.
-struct Cell {
-    enum class Type { Null, Integer, Real, Text, Blob } type = Type::Null;
-    long long integer = 0;
-    double real = 0;
-    std::string bytes;
+// A tool's run: its exit code and what it wrote, each stream's lines ended with LF (CRLF read as LF, as a text
+// stream reads it).
+struct ToolRun {
+    int code = 0;
+    std::string out;
+    std::string err;
 };
-using Row = std::map<std::string, Cell>;
+struct ToolOptions {
+    std::string input;                               // written to its stdin, which is then closed
+    const tools::Environment* environment = nullptr; // null: this process's
+    Seconds timeout = Seconds(600);                  // then it is killed and the run is a FlowError
+};
+// Runs `args` (the program, then its arguments) at Idle priority with no console window.
+ToolRun RunTool(const std::vector<std::string>& args, const ToolOptions& options = {});
 
-// The rows `sql` selects from the SQLite file `db`, each by column name, with `params` bound as text in order. The
-// file is opened read-only, with the MYSQL_CI collation the schema's CHAR columns name (case-insensitive ASCII,
-// trailing spaces ignored, as the server registers it). Throws FlowError.
-std::vector<Row> Query(const std::filesystem::path& db, const std::string& sql,
-                       const std::vector<std::string>& params = {});
+// Removes a file or a folder with what it holds, if it is there.
+void Remove(const std::filesystem::path& path);
+
+// Runs `steps`, then `cleanup` whatever happened (a server's stop, a file's removal), as a try/finally does.
+template <class Steps, class Cleanup> void Finally(Steps&& steps, Cleanup&& cleanup)
+{
+    try {
+        steps();
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+    cleanup();
+}
+
+// The flows that check many things: one PASS or FAIL line per check, as it is made, and the failed ones kept.
+class Checks {
+public:
+    // Prints "PASS what" or "FAIL what"; returns `ok`.
+    bool operator()(bool ok, const std::string& what);
+    const std::vector<std::string>& failures() const { return failures_; }
+    // A line of its own ("SKIPPED: ...", "note: ...").
+    static void Line(const std::string& text);
+
+private:
+    std::vector<std::string> failures_;
+};
 
 // A flow: its name, what it does in one line, and what runs it (its options, the output for its lines).
 struct FlowCommand {

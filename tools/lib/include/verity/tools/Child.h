@@ -44,8 +44,8 @@ public:
 
     // The next line of `stream`, waiting at most `timeout`.
     Read ReadLine(Stream stream, std::chrono::duration<double> timeout);
-    // What `stream` holds that was not read yet, once the child has ended and the stream with it: its lines joined
-    // with LF. Waits for the stream to end.
+    // What `stream` holds that was not read yet, once the child has ended and the stream with it: its lines, each
+    // ended with LF. Waits for the stream to end.
     std::string Rest(Stream stream);
     // Writes to its stdin; false when the child no longer reads it.
     bool Write(std::string_view bytes);

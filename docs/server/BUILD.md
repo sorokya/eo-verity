@@ -182,7 +182,8 @@ Then, from the repository's root, every commit passes:
 Every program it starts runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere). On Windows it loads the
 Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) run
 `verity-flow` (tools/flows), built by the primary preset: `verity-flow account` is the password flow (the legacy
-golden, argon2id, the upgrade at login), and `verity-flow FLOW --help` gives a flow's options. The flows not yet in it
+golden, argon2id, the upgrade at login), `verity-flow dbtool` the dbtool round trip and imports (with
+`VERITY_TEST_MYSQL` for its MariaDB half), and `verity-flow FLOW --help` gives a flow's options. The flows not yet in it
 are the Python ones under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py`
 (`python3` and `python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with
 them.
