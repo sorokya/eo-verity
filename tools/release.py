@@ -135,30 +135,38 @@ WEB_SITE_0329K = tuple(f"{SITE_0329K}/{name}" for name in (
     "index.html", "verity_client-0.3.29k.js", "verity_client-0.3.29k.wasm", "verity-loader.js", "verity-build.js",
     "verity-site.json", "verity-version.json"))
 PRESETS = REPO / "presets"
-PRESET_VERSIONS = ("0.0.28", "0.3.29k")
+PRESET_VERSIONS = ("0.0.28", "0.3.29k", "0.3.29k-extended")
+# 1.2.0: the 0.3.29K client with its fixes on and the server's 0.3 extras (presets/0.3.29k-extended/README.txt).
+PRESETS_SINCE_1_2 = ("0.3.29k-extended",)
 PRESET_SITE = ("setup.ini", "verity-site.json")
 PRESET_SERVER = ("verity.ini.fragment",)
 # Each preset's README (what the preset is and how to use it) goes in every package that ships the preset.
 PRESET_README = "README.txt"
-WEB_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS for name in PRESET_SITE)
-SERVER_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS for name in PRESET_SERVER + (PRESET_README,))
+WEB_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS if v not in PRESETS_SINCE_1_2
+                    for name in PRESET_SITE)
+SERVER_PRESETS = tuple(f"presets/{v}/{name}" for v in PRESET_VERSIONS if v not in PRESETS_SINCE_1_2
+                       for name in PRESET_SERVER + (PRESET_README,))
+WEB_PRESETS_1_2 = tuple(f"presets/{v}/{name}" for v in PRESETS_SINCE_1_2 for name in PRESET_SITE)
+SERVER_PRESETS_1_2 = tuple(f"presets/{v}/{name}" for v in PRESETS_SINCE_1_2
+                           for name in PRESET_SERVER + (PRESET_README,))
 
 PACKAGES = {
     "windows": Package("server-windows-x64", "zip",
                        COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe",
                                                          "presets/*/verity.ini.fragment", "presets/*/README.txt"),
                        COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
-                       (("1.1.0", SERVER_PRESETS),)),
+                       (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
     "linux": Package("server-linux-x64", "tar.gz",
                      COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool",
                                                        "presets/*/verity.ini.fragment", "presets/*/README.txt"),
                      COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
-                     (("1.1.0", SERVER_PRESETS),)),
+                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
     "web": Package("web", "zip",
                    COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
                    + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
                       "presets/*/verity-site.json", "presets/*/README.txt"),
-                   COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",), (("1.1.0", WEB_PRESETS + WEB_SITE_0329K),)),
+                   COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",),
+                   (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2))),
     "tools": Package("tools", "zip",
                      COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1
                      + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),

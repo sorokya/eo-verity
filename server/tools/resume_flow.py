@@ -46,6 +46,7 @@ LOGIN_LOGGED_IN = 5
 LOGIN_BUSY = 6
 CHARACTER_REPLY_OK = 5  # CharacterReply_Ok, Packets.h
 COMPAT = "verity-0.0.28-r1"
+WINDOW_S = 30  # [network] resume_window_s, the default
 RESTARTING = 4001
 
 failures: list[str] = []
@@ -64,6 +65,7 @@ def start(a, db_name: str) -> tuple[Server, int, int]:
         "VERITY_NETWORK_TCP_BIND": "127.0.0.1", "VERITY_NETWORK_WS_BIND": "127.0.0.1",
         "VERITY_NETWORK_TCP_PORT": str(tcp), "VERITY_NETWORK_WS_PORT": str(ws),
         "VERITY_DATABASE_SQLITE_PATH": f"data/{db_name}",
+        "VERITY_SERVER_ACTIVITY_LOG": "on",  # its lines show how each connection ended (step 6)
     })
     if not server.wait_for("listening:"):
         server.stop()
@@ -336,6 +338,32 @@ def run_in(a) -> None:
         result, code = resumed(ws, eve, retry_busy=True)
         check(result.startswith("resume-result ok") and code == eo.LOGIN_OK,
               f"the resume refused during the save succeeds on the new process ({result}, {code})")
+
+        # 6. a deliberate exit and a drop, on the new process, in the activity log: `logout` then the close
+        # releases the token, and the log has a plain logout; a close without it is held for resume, and the
+        # window's end, unresumed, is the logout
+        quitter = make_player(ws, "rquit")
+        quitter.session.send_text("logout")
+        quitter.session.close()
+        dropper = make_player(ws, "rdrop")
+        drop(dropper)
+        time.sleep(1)
+        log = list(server.log)
+        quit_lines = [x for x in log if "account=rquit " in x or x.endswith("account=rquit")]
+        check(any(" logout #" in x and "character=rquitc" in x for x in quit_lines) and
+              any(" disconnect #" in x and "closed by the client" in x and "held for resume" not in x
+                  for x in quit_lines), "activity log: a WebSocket logout is a logout: " + " | ".join(quit_lines))
+        s, result = resume(ws, quitter.token, quitter.content)
+        check(result == "resume-result refused reason=invalid", f"the logged-out token is gone: {result}")
+        s.close()
+        drop_lines = [x for x in log if "account=rdrop " in x]
+        check(not any(" logout #" in x for x in drop_lines) and
+              any(" disconnect #" in x and x.endswith(", held for resume") for x in drop_lines),
+              "activity log: a drop is held for resume, no logout: " + " | ".join(drop_lines))
+        time.sleep(WINDOW_S + 2)
+        expired = [x for x in server.log if " logout #" in x and "account=rdrop " in x]
+        check(len(expired) == 1 and expired[0].endswith(", resume window expired"),
+              "activity log: the window's end is the drop's logout: " + " | ".join(expired))
     except BaseException:
         print("server log (last lines):\n  " + "\n  ".join(server.log[-25:]), flush=True)
         raise

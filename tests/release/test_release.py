@@ -41,7 +41,7 @@ def server(binaries: tuple[str, str]) -> dict[str, bytes]:
                   "sql/schema.mysql.sql": b"CREATE TABLE a(b INT);\n"})
     for name in binaries:
         files[name] = b"\x7fELF binary " + name.encode()
-    for path in release.SERVER_PRESETS:
+    for path in release.SERVER_PRESETS + release.SERVER_PRESETS_1_2:
         files[path] = f"; {path}\n".encode()
     return files
 
@@ -49,7 +49,8 @@ def server(binaries: tuple[str, str]) -> dict[str, bytes]:
 def web() -> dict[str, bytes]:
     files = common()
     files["examples/setup.ini"] = b"[CONNECTION]\nHost=eo.example.org\nPort=443\n"
-    for path in (release.WEB_SITE + ("site/verity-present.js",) + release.WEB_PRESETS + release.WEB_SITE_0329K
+    for path in (release.WEB_SITE + ("site/verity-present.js",) + release.WEB_PRESETS + release.WEB_PRESETS_1_2
+                 + release.WEB_SITE_0329K
                  + (f"{release.SITE_0329K}/verity-present.js",)):
         files[path] = f"// {path}\n".encode()
     return files
@@ -216,17 +217,18 @@ class PresetsTest(unittest.TestCase):
 
     def test_site_files_go_in_the_web_package_and_server_files_in_the_server_packages(self) -> None:
         site = release.preset_files(release.PRESET_SITE)
-        self.assertEqual(sorted(site), sorted(release.WEB_PRESETS))
+        self.assertEqual(sorted(site), sorted(release.WEB_PRESETS + release.WEB_PRESETS_1_2))
         for path, data in site.items():
             self.assertEqual(data, (REPO / path).read_bytes())
         web_package, windows = release.PACKAGES["web"], release.PACKAGES["windows"]
         self.assertEqual(checked(web_package, {**web_stand_in(), **site}, VER), [])
         fragment = release.preset_files(release.PRESET_SERVER + (release.PRESET_README,))
-        self.assertEqual(sorted(fragment), sorted(release.SERVER_PRESETS))
+        self.assertEqual(sorted(fragment), sorted(release.SERVER_PRESETS + release.SERVER_PRESETS_1_2))
         server_files = without_presets(server(("verity-server.exe", "verity-dbtool.exe")))
         self.assertEqual(checked(windows, {**server_files, **fragment}, VER), [])
         self.assertEqual(checked(windows, server_files, VER),
-                         [f"{path}: required and missing" for path in release.SERVER_PRESETS])
+                         [f"{path}: required and missing"
+                          for path in release.SERVER_PRESETS + release.SERVER_PRESETS_1_2])
         self.assertIn("presets/0.3.29k/verity.ini.fragment: not on the web allow-list",
                       checked(web_package, {**web(), **fragment}, VER))
         self.assertIn("presets/0.0.28/setup.ini: not on the server-windows-x64 allow-list",
@@ -249,14 +251,58 @@ class PresetsTest(unittest.TestCase):
                 self.assertEqual(checked(package, files, "1.1.0"), [])
                 without = {path: data for path, data in files.items() if path not in readmes}
                 self.assertEqual(sorted(checked(package, without, "1.1.0")),
-                                 sorted(f"{path}: required and missing" for path in readmes))
+                                 sorted(f"{path}: required and missing" for path in readmes
+                                        if path not in release.SERVER_PRESETS_1_2))
                 self.assertEqual(checked(package, as_1_0_0(files), "1.0.0"), [])
+
+    def test_every_file_a_presets_readme_names_is_in_the_folder_and_the_package_it_names(self) -> None:
+        # "What is here": each "<file>   Server package." or "<file>   Web package." line. The web package carries
+        # each README too, so a file its README places in the server packages is not in the web one by design.
+        shipped_by = {"Server": ("windows", "linux"), "Web": ("web",)}
+        for v in release.PRESET_VERSIONS:
+            with self.subTest(preset=v):
+                folder = REPO / "presets" / v
+                named = {}
+                for line in (folder / "README.txt").read_text(encoding="utf-8").splitlines():
+                    words = line.split()
+                    if (line.startswith("  ") and len(words) >= 3 and "." in words[0]
+                            and words[1] in shipped_by and words[2].startswith("package")):
+                        named[words[0]] = words[1]
+                self.assertTrue(named, "no files named under What is here")
+                self.assertEqual(sorted(named), sorted(path.name for path in folder.iterdir()
+                                                       if path.name != release.PRESET_README))
+                for name, where in named.items():
+                    for key in shipped_by[where]:
+                        self.assertIn(f"presets/{v}/{name}", release.PACKAGES[key].required_for(None),
+                                      f"{name}: the README says the {where.lower()} package")
 
     def test_the_0028_preset_is_1_0_0s_shipped_files(self) -> None:
         self.assertEqual((REPO / "presets" / "0.0.28" / "setup.ini").read_bytes(),
                          (REPO / "tools" / "release" / "web" / "setup.ini").read_bytes())
         self.assertEqual((REPO / "presets" / "0.0.28" / "verity-site.json").read_bytes(),
                          (REPO / "client" / "web" / "verity-site.json").read_bytes())
+
+    def test_the_extended_preset_is_the_base_one_with_every_fix_on_from_1_2_0(self) -> None:
+        base, extended = REPO / "presets" / "0.3.29k", REPO / "presets" / "0.3.29k-extended"
+        self.assertEqual((extended / "setup.ini").read_bytes(), (base / "setup.ini").read_bytes())
+        base_site = json.loads((base / "verity-site.json").read_text(encoding="utf-8"))
+        site = json.loads((extended / "verity-site.json").read_text(encoding="utf-8"))
+        self.assertNotIn("fixes", base_site)
+        self.assertEqual(site["fixes"], {name: True for name in (
+            "npcBalloonQueue", "spellPopupGuard", "discoverSpellTarget", "fkeySpellFallback",
+            "spellIconUntilCast")})
+        self.assertEqual({key: value for key, value in site.items() if key != "fixes"}, base_site)
+        readme = (extended / "README.txt").read_text(encoding="utf-8")
+        self.assertIn("show_others_tp", readme)
+        # A 1.1.0 package is complete without the extended preset; a 1.2.0 one is not.
+        for key, files, added in (("web", web(), release.WEB_PRESETS_1_2),
+                                  ("windows", server(("verity-server.exe", "verity-dbtool.exe")),
+                                   release.SERVER_PRESETS_1_2)):
+            with self.subTest(package=key):
+                without = {path: data for path, data in files.items() if path not in added}
+                self.assertEqual(checked(release.PACKAGES[key], without, "1.1.0"), [])
+                self.assertEqual(sorted(checked(release.PACKAGES[key], without, "1.2.0")),
+                                 sorted(f"{path}: required and missing" for path in added))
 
     def test_a_1_0_0_package_is_complete_without_the_1_1_0_files(self) -> None:
         old_web = as_1_0_0(web())

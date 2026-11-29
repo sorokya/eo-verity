@@ -69,6 +69,35 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("MISS Ninja: ninja not on PATH", text)
         self.assertIn("how: ", text)
 
+    @unittest.skipUnless(doctor.WINDOWS, "the server presets use clang-cl on Windows")
+    def test_a_path_without_clang_cl_says_the_llvm_version_and_the_path_line(self):
+        code, text = run(full_machine(without=("clang-cl",)), "--for", "server")
+        self.assertEqual(code, 1)
+        self.assertIn("MISS clang-cl (server presets): clang-cl not on PATH", text)
+        self.assertIn("LLVM 23.1.5 (VERITY_LLVM, default C:/Tools/llvm-23.1.5)", text)
+        self.assertIn('PowerShell: $env:PATH = "/tools/llvm/bin;$env:PATH"', text)
+        self.assertIn('Git Bash: export PATH="/tools/llvm/bin:$PATH"', text)
+        self.assertIn("CMakePresets.json", text)
+        self.assertEqual([r.name for r in doctor.missing_for(full_machine(without=("clang-cl",)), ["server"])],
+                         ["clang-cl (server presets)"])
+        self.assertEqual(doctor.missing_for(full_machine(without=("clang-cl",)), ["client-web"]), [])
+
+    def test_the_bash_line_turns_a_drive_path_into_git_bashs(self):
+        self.assertIn('export PATH="/c/Tools/llvm-23.1.5/bin:$PATH"', doctor.clang_cl_hint("C:/Tools/llvm-23.1.5"))
+
+    def test_a_cache_names_a_compiler_that_resolves_or_not(self):
+        machine = full_machine()
+        caches = {os.path.join("/b/ok", "CMakeCache.txt"): "CMAKE_C_COMPILER:FILEPATH=/tools/chrome\n",
+                  os.path.join("/b/bare", "CMakeCache.txt"): "CMAKE_CXX_COMPILER:STRING=clang-cl\n",
+                  os.path.join("/b/gone", "CMakeCache.txt"):
+                  "CMAKE_C_COMPILER:FILEPATH=/gone/cc\nCMAKE_C_FLAGS:STRING=\n"}
+        made_up_exists = machine.exists
+        machine.exists = lambda path: path in caches or made_up_exists(path)
+        machine.read = lambda path: caches[path]
+        found = doctor.stale_caches(machine, ["/b/ok", "/b/bare", "/b/gone", "/b/none"])
+        self.assertEqual([(folder, why.split(":")[0]) for folder, _entry, why in found],
+                         [("/b/bare", "a bare name"), ("/b/gone", "that file is gone")])
+
     def test_an_old_version_fails(self):
         code, text = run(full_machine(programs={"cmake": "cmake version 3.20.1"}))
         self.assertEqual(code, 1)

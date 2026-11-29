@@ -21,6 +21,7 @@ CHANGELOG item is covered by a live flow alone.
 | A-STRITER, A-ITERPTR | world_tests (every packet decoded through the units' readers) | |
 | A-WINAPI | world_tests (FormCreate's serial key) | |
 | A-DBERROR | world_tests `DatabaseError.*`, `WorldDatabaseError.*` | |
+| A-ACTIVITY | world_tests `WorldActivity.*`; server_tests `ActivityFixture.*`, `Resume.AnEndedConnectionTellsWhichTokenItHolds`, `SettingsFile.ActivityLog` | |
 | A-ITERERASE | game_tests `ChestSlots.*` | the lockstep replay of run F |
 | A-TILEBITS | game_tests `TileSpecs.*` | |
 | A-LDBL | compat_core_tests `EncodeNumber.*` (every uint32 against the x87 product) | |
@@ -30,7 +31,7 @@ CHANGELOG item is covered by a live flow alone.
 | A-WS | | `Listeners.*`, `Proxies.*` (they open sockets) |
 | A-CONSOLE | game_tests `Console.*` | `ConsoleDeathTest.*` (it starts a child process) |
 | A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | account_flow.py (the legacy golden, the upgrade at login) |
-| A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load) |
+| A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
 | A-SQLTEXT | server_tests `SqlText.*`, `Backends/Database.SqlTextKeepsClientTextInsideItsLiteral` | sql_flow.py |
 | A-BANKEEP | game_tests `Banned.*` | |
 | A-BANROW | server_tests `Backends/Database.BanListStatementWritesTheBannedHardwareIdLiterally` | sql_flow.py |
@@ -48,6 +49,7 @@ CHANGELOG item is covered by a live flow alone.
 | A-V03-GAMEBAR | world_tests `WorldV03Gamebar.*` (17 bytes with the maxima for 0.3, the original's 11 for 0.0.28) | v03_flow.py |
 | A-V03-ADMINCMD | world_tests `WorldV03AdminCommands.*` (CHAT ERROR and UPDATE for 0.3, CHAT SYSTEM for 0.0.28) | v03_flow.py |
 | A-V03-BARBER | world_tests `WorldV03Barber.*` (the fields and 20 a level for 0.3, the session alone and 200 a level for 0.0.28) | v03_flow.py |
+| A-V03-TPOTHERS | world_tests `WorldV03OthersTp.*` (a TP-drain map's list to the 0.3 players, a TP potion's entry to the 0.3 player in view, HP and TP both for an elixir; off byte for byte as without it; none to a 0.0.28 player; none on an HP-drain map); server_tests `SettingsFile.V03ShowOthersTp`, `SettingsFile.The0329kExtendedPresetFragmentAddsItsKeys` (the 0.3.29k-extended preset is the 0.3.29k one with the key on, and activity_log); test_presets.py (the 0.3.29k preset is 1.1.0's, without the key; the extended one is its text plus its keys) | |
 | A-EVAL-1 | compat_core_tests `EvalOrder.*` | |
 | A-UNINIT-1, A-UNINIT-2, A-UNINIT-3 | game_tests `DatabaseTryShutdown.*`, `OnlinePlayers.*` | |
 | A-NUL | game_tests `MissingPubFile.*`; world_tests (every pub and map file read) | the asan preset |
@@ -59,6 +61,8 @@ CHANGELOG item is covered by a live flow alone.
 
 | item | quick | gate (as well) |
 |---|---|---|
+| Unreleased `[v03] show_others_tp` | A-V03-TPOTHERS | |
+| Unreleased `[server] activity_log` | A-ACTIVITY | |
 | 1.1.0 `[game] clients`, the mixed server's pub check, the start-up log | server_tests `Versions.*`; world_tests `WorldInit.*` | packet tests `versions_*` |
 | 1.1.0 a 0.3 client on a 0.0.28 server gets reply 20 | world_tests `WorldInit.AZeroThreeClientOnTheDefaultServerGetsReplyTwenty` | |
 | 1.1.0 `[v03]` keys and their checks | server_tests `SettingsFile.*`, `SettingsValidation.*`; world_tests (each key in use) | |

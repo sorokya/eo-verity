@@ -91,6 +91,46 @@ def tool(p: Probe, name: str, parts: tuple, exe: str, minimum: tuple, args: list
                   optional)
 
 
+def clang_cl_hint(llvm: str) -> str:
+    """The exact fix for a clang-cl the server presets cannot find: LLVM 20 or newer, the client's 23.1.5 at best."""
+    bin_dir = os.path.join(llvm, "bin").replace("\\", "/")
+    bash_dir = f"/{bin_dir[0].lower()}{bin_dir[2:]}" if re.match(r"^[A-Za-z]:/", bin_dir) else bin_dir
+    return (f"put the bin folder of LLVM 20 or newer first on PATH; the client's LLVM 23.1.5 (VERITY_LLVM, default "
+            f"C:/Tools/llvm-23.1.5) will do. PowerShell: $env:PATH = \"{bin_dir};$env:PATH\"   Git Bash: export "
+            f"PATH=\"{bash_dir}:$PATH\"   For good: add {bin_dir} to the user PATH. The server presets name the "
+            f"compiler clang-cl and find it on PATH only (CMakePresets.json; docs/server/BUILD.md)")
+
+
+# A completed configure stores each compiler as the full path it found; a bare name means the last configure never
+# got that far (CMake drops a cache whose compiler changes, then stops when the new one is not found).
+COMPILER_ENTRY = re.compile(r"^CMAKE_(C|CXX)_COMPILER:[A-Z]+=(.*)$")
+
+
+def stale_caches(p: Probe, build_dirs: list[str]) -> list[tuple[str, str, str]]:
+    """Each build folder whose CMakeCache.txt names a compiler that does not resolve now: (folder, entry, why)."""
+    found = []
+    for folder in build_dirs:
+        cache = os.path.join(folder, "CMakeCache.txt")
+        if not p.exists(cache):
+            continue
+        for line in p.read(cache).splitlines():
+            match = COMPILER_ENTRY.match(line.strip())
+            if not match or not match.group(2).strip():
+                continue
+            value = match.group(2).strip()
+            entry = f"CMAKE_{match.group(1)}_COMPILER = {value}"
+            if not (os.path.isabs(value) or value.startswith("/")):
+                found.append((folder, entry, "a bare name: the last configure stopped before it found the compiler"))
+            elif not p.exists(value):
+                found.append((folder, entry, "that file is gone"))
+    return found
+
+
+def missing_for(p: Probe, parts: list[str]) -> list[Result]:
+    """The required tools that the given parts need and that are missing or the wrong version."""
+    return [r for r in checks(p) if not r.ok and not r.optional and any(part in parts for part in r.parts)]
+
+
 def checks(p: Probe) -> list[Result]:
     win = WINDOWS
     results = [Result("Python", PARTS, p.python >= (3, 10), show(p.python) + ("" if p.python >= (3, 10) else
@@ -116,9 +156,9 @@ def checks(p: Probe) -> list[Result]:
                           "restore)"))
     llvm = p.env.get("VERITY_LLVM", "C:/Tools/llvm-23.1.5")
     if win:
+        # The server presets name the compiler "clang-cl" (CMakePresets.json), so CMake finds it on PATH alone.
         results.append(tool(p, "clang-cl (server presets)", ("server", "release"), "clang-cl", (20,),
-                            ["--version"], f"add the bin folder of LLVM 20 or newer to PATH, such as the client's "
-                            f"LLVM: {os.path.join(llvm, 'bin')} (docs/server/BUILD.md)"))
+                            ["--version"], clang_cl_hint(llvm)))
         # SDL3's object paths under build/ are long: a 130-character checkout fails the native build (MAX_PATH).
         short = len(p.repo) <= MAX_REPO_PATH
         results.append(Result("checkout path length", ("client-native",), short,
