@@ -89,10 +89,9 @@ std::string unescape(const std::string& v)
 
 bool EoservConfig::read(const std::string& name, bool required)
 {
-    const fs::path root = fs::absolute(fs::path(root_));
+    const fs::path root = fs::absolute(root_);
     const fs::path path = (root / fs::path(name)).lexically_normal();
-    const std::string key = path.string();
-    if (std::find(reading_.begin(), reading_.end(), key) != reading_.end()) {
+    if (std::find(reading_.begin(), reading_.end(), path) != reading_.end()) {
         throw ConfigError(name + ": the file includes itself");
     }
     std::string raw;
@@ -102,9 +101,10 @@ bool EoservConfig::read(const std::string& name, bool required)
         }
         return false;
     }
-    files_.push_back(path.lexically_relative(root.lexically_normal()).generic_string());
+    const std::u8string relative = path.lexically_relative(root.lexically_normal()).generic_u8string();
+    files_.emplace_back(relative.begin(), relative.end()); // UTF-8, whatever the narrow encoding
     const std::string file = files_.back();
-    reading_.push_back(key);
+    reading_.push_back(path);
     for (const std::string& piece : lines(raw)) {
         const std::string line = strip(piece);
         if (line.empty() || line[0] == '#') {
@@ -147,7 +147,7 @@ std::string EoservConfig::where(const std::string& key) const
     return it == where_.end() ? std::string() : it->second;
 }
 
-EoservConfig ReadEoservConfig(const std::string& folder)
+EoservConfig ReadEoservConfig(const fs::path& folder)
 {
     EoservConfig config(folder);
     config.read("config.ini", false);
@@ -216,11 +216,11 @@ const TomlSetting* TomlSettings::find(const std::string& name) const
     return it == values.end() ? nullptr : &it->second;
 }
 
-TomlSettings ReadTomlSettings(const std::string& root, const std::vector<std::string>& names)
+TomlSettings ReadTomlSettings(const fs::path& root, const std::vector<std::string>& names)
 {
     TomlSettings settings;
     for (const std::string& name : names) {
-        const fs::path path = fs::path(root) / fs::path(name);
+        const fs::path path = root / fs::path(name);
         if (!fs::is_regular_file(path)) {
             continue;
         }
@@ -241,7 +241,7 @@ TomlSettings ReadTomlSettings(const std::string& root, const std::vector<std::st
     return settings;
 }
 
-TomlSettings ReadReoservSettings(const std::string& root)
+TomlSettings ReadReoservSettings(const fs::path& root)
 {
     return ReadTomlSettings(root, {"config/Config.toml", "config/Config.local.toml"});
 }

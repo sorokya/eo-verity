@@ -4,6 +4,7 @@
 // a fingerprint and for an issue's `file`.
 #pragma once
 
+#include <filesystem>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -19,13 +20,13 @@ public:
 };
 
 // An EOSERV INI file and the files it reads. A line is trimmed; an empty line, one starting with '#' and one with no
-// '=' are skipped; the key is the text before the first '=', the value the text after it, with \t \r \n and \\
-// unescaped. REQUIRE and INCLUDE read another file, INCLUDE_NOWARN one that may be missing (paths from the root, the
-// server's own folder). A later value of a key replaces an earlier one. A line longer than 4095 bytes is read in
-// pieces, as fgets reads it. Values are the bytes the files hold.
+// '=' are skipped; the key is the text before the first '=', the value the text after it, its escapes (\t, \r,
+// \n and a doubled backslash) unescaped. REQUIRE and INCLUDE read another file, INCLUDE_NOWARN one that may be missing
+// (paths from the root, the server's own folder). A later value of a key replaces an earlier one. A line longer than
+// 4095 bytes is read in pieces, as fgets reads it. Values are the bytes the files hold.
 class EoservConfig {
 public:
-    explicit EoservConfig(std::string root) : root_(std::move(root)) {}
+    explicit EoservConfig(std::filesystem::path root) : root_(std::move(root)) {}
 
     // Reads `name`; a missing file throws ConfigError when `required`, and is false otherwise. A file that includes
     // itself, directly or not, throws ConfigError.
@@ -41,16 +42,16 @@ public:
     const std::vector<std::string>& files() const { return files_; }
 
 private:
-    std::string root_;
+    std::filesystem::path root_;
     std::map<std::string, std::string> values_;
     std::map<std::string, std::string> where_;
     std::vector<std::string> keys_;
     std::vector<std::string> files_;
-    std::vector<std::string> reading_;
+    std::vector<std::filesystem::path> reading_; // the files being read, innermost last
 };
 
 // config.ini of `folder` and every file it reads; none when it has no config.ini.
-EoservConfig ReadEoservConfig(const std::string& folder);
+EoservConfig ReadEoservConfig(const std::filesystem::path& folder);
 
 // One setting of a TOML document, under its dotted name ("board.admin_board"). Tables are flattened; an array (an
 // array of tables too) stays one setting.
@@ -74,9 +75,9 @@ struct TomlSettings {
 
 // The TOML files `names` of `root`, in order, each over the ones before it, key by key; a missing file is skipped.
 // Throws ConfigError ("NAME: line L, column C: what") for one that is not UTF-8 TOML.
-TomlSettings ReadTomlSettings(const std::string& root, const std::vector<std::string>& names);
+TomlSettings ReadTomlSettings(const std::filesystem::path& root, const std::vector<std::string>& names);
 
 // REOSERV's: config/Config.toml, then config/Config.local.toml.
-TomlSettings ReadReoservSettings(const std::string& root);
+TomlSettings ReadReoservSettings(const std::filesystem::path& root);
 
 } // namespace verity::tools

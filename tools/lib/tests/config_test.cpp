@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -131,6 +133,26 @@ TEST(TomlSettings, NoFilesNoSettings)
     const auto settings = ReadReoservSettings(f.path().string());
     EXPECT_TRUE(settings.files.empty());
     EXPECT_TRUE(settings.values.empty());
+}
+
+// A source folder whose name the narrow (ANSI) encoding cannot hold: the paths are std::filesystem::path throughout.
+TEST(EoservConfig, AFolderWithANonAsciiNameIsRead)
+{
+    Folder f;
+    const std::filesystem::path folder = f.path() / std::filesystem::path(u8"сервер");
+    std::filesystem::create_directories(folder / "config");
+    std::ofstream(folder / "config.ini", std::ios::binary) << "INCLUDE = ./config/server.ini\nServerName = main\n";
+    std::ofstream(folder / "config" / "server.ini", std::ios::binary) << "PasswordSalt = s\n";
+    const EoservConfig config = ReadEoservConfig(folder);
+    EXPECT_EQ(*config.get("ServerName"), "main");
+    EXPECT_EQ(*config.get("PasswordSalt"), "s");
+    EXPECT_EQ(config.files(), (std::vector<std::string>{"config.ini", "config/server.ini"}));
+
+    std::filesystem::create_directories(folder / "reoserv" / "config");
+    std::ofstream(folder / "reoserv" / "config" / "Config.toml", std::ios::binary) << "[server]\nport = 9000\n";
+    const auto settings = ReadReoservSettings(folder / "reoserv");
+    ASSERT_NE(settings.find("server.port"), nullptr);
+    EXPECT_EQ(settings.find("server.port")->integer, 9000);
 }
 
 } // namespace
