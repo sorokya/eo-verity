@@ -5,6 +5,7 @@
 
 #include "tools/import/Eoserv.h"
 
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
@@ -112,6 +113,36 @@ protected:
     QuestColumns quests(const std::vector<QuestProgress>& progress, const std::string& key, const char* field);
     // hp_max, mp_max and sp_max replayed from the level (LevelBase), reported once for `written` characters.
     void reportBaseStats(std::size_t written);
+
+    // A character's name, checked as the original stores it (1.3): false, and the row skipped, when another has it;
+    // otherwise taken, with a name a 0.0.28 player cannot type and an account's fourth character reported.
+    // `accountField` is the source column that names the account.
+    bool takeCharacterName(TakenNames& taken, std::map<long long, int>& perAccount, long long account,
+                           const std::string& name, const std::string& sourceName, const std::string& key,
+                           const char* accountField, Count& count);
+
+    // The source's names of the character columns EOSERV and REOSERV keep alike (1.3), mapped the same way.
+    struct CharacterColumns {
+        const char* admin;
+        const char* experience;
+        const char* hairStyle;
+        const char* hairColor;
+        const char* goldBank;
+        const char* bankLevel;
+        const char* statPoints;
+        const char* skillPoints;
+        // strength, wisdom, intelligence, agility, constitution, charisma
+        std::array<const char*, 6> stats;
+    };
+    // ident_class and privilege: class 0 (none) becomes 1, as the original creates with
+    void putClassAndPrivilege(const Table& t, const Row& r, const std::string& key, const CharacterColumns& columns,
+                              TargetRow& row);
+    // experience to stat_charisma: the level, the look, the place, hp_max/mp_max/sp_max from the level, the bank and
+    // the stats; karma (0 to 2000 in both, 1000 neutral) as the original's alignment (-1000 to 1000)
+    void putLevelAndStats(const Table& t, const Row& r, const std::string& key, const CharacterColumns& columns,
+                          TargetRow& row);
+    // what the original has no place for: a fiance, a hidden flag (13)
+    void reportFianceAndHidden(const Table& t, const Row& r, const std::string& key);
     // The source's tables with rows that the conversion did not read.
     void notCarriedTables(const std::set<std::string>& read);
 

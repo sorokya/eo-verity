@@ -534,19 +534,8 @@ private:
                 ++count.skipped;
                 continue;
             }
-            if (const auto taken = nameTaken(seen, name, kNameWidth)) {
-                issue("duplicate_name", "characters", key, "name", *taken);
-                ++count.skipped;
+            if (!takeCharacterName(seen, perAccount, accountId, name, sourceName, key, "account_id", count)) {
                 continue;
-            }
-            takeName(seen, name, kNameWidth, sourceName);
-            if (name.size() > 12) {
-                issue("name_too_long_for_client", "characters", key, "name",
-                      std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
-            }
-            if (++perAccount[accountId] == 4) {
-                issue("over_slot_limit", "characters", key, "account_id",
-                      "the account's fourth character or later: the original lists the three highest");
             }
             TargetRow row;
             row.emplace_back("ident", number(id));
@@ -561,14 +550,17 @@ private:
         reportBaseStats(count.written);
     }
 
+    // REOSERV's names of the columns EOSERV keeps alike
+    static constexpr CharacterColumns kColumns{
+        "admin_level", "experience",   "hair_style",
+        "hair_color",  "gold_bank",    "bank_level",
+        "stat_points", "skill_points", {"strength", "wisdom", "intelligence", "agility", "constitution", "charisma"}};
+
     void character(const Table& t, const Row& r, long long id, const std::string& key, TargetRow& row)
     {
         const char* table = "characters";
         auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
         auto intOf = [&](const char* column) { return this->intOf(t, r, column); };
-        auto stat = [&](const char* source, const char* column) {
-            put(column, number(clamp(intOf(source), 0, 64000, table, key, source)));
-        };
         // guild (1.3, 1.4)
         std::string guildTag;
         std::string guildName;
@@ -589,50 +581,14 @@ private:
         }
         put("ident_guild", text(guildTag));
         put("ident_rank", number(rank));
-        long long cls = intOf("class");
-        if (cls == 0) {
-            cls = 1;
-            issue("defaulted", table, key, "class", "class 0 (none) becomes 1, the class the original creates with");
-        }
-        put("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
-        put("privilege", number(clamp(intOf("admin_level"), 0, 4, table, key, "admin_level")));
+        putClassAndPrivilege(t, r, key, kColumns, row);
         put("citizenship", number(home(t, r, key)));
         put("partner", text(fit(OriginalSanitize(tools::Trim(clientText(get(t, r, "partner"), table, key, "partner"))),
                                 16, table, key, "partner")));
         put("title", text(fit(clientText(get(t, r, "title"), table, key, "title"), 16, table, key, "title")));
         put("guild", text(guildName));
         put("rank", text(rankName));
-        put("experience", number(clamp(intOf("experience"), 0, 2147483647, table, key, "experience")));
-        const long long level = clamp(intOf("level"), 0, 250, table, key, "level", "level_clamped");
-        put("level", number(level));
-        put("gender", number(clamp(intOf("gender"), 0, 1, table, key, "gender")));
-        put("hairmodal", number(intOf("hair_style")));
-        put("haircolor", number(intOf("hair_color")));
-        put("skincolor", number(intOf("race")));
-        put("nav_map", number(intOf("map")));
-        put("nav_x", number(intOf("x")));
-        put("nav_y", number(intOf("y")));
-        put("nav_direction", number(clamp(intOf("direction"), 0, 3, table, key, "direction")));
-        const BaseStats base = LevelBase(static_cast<int>(level));
-        put("hp_max", number(base.hp));
-        stat("hp", "hp_now");
-        put("mp_max", number(base.tp));
-        stat("tp", "mp_now");
-        put("sp_max", number(base.sp));
-        put("clientusge", number(clamp(intOf("usage"), 0, 2147483647, table, key, "usage")));
-        put("money_bank", number(clamp(intOf("gold_bank"), 0, 2147483647, table, key, "gold_bank")));
-        put("locker_bank", number(clamp(intOf("bank_level"), 0, 127, table, key, "bank_level")));
-        // REOSERV karma 0 to 2000 (1000 neutral), as EOSERV's; the original keeps -1000 to 1000
-        put("alignment_good", number(clamp(intOf("karma") - 1000, -1000, 1000, table, key, "karma")));
-        put("alignment_evil", number(0));
-        stat("stat_points", "stat_points");
-        stat("skill_points", "skill_points");
-        stat("strength", "stat_strenght");
-        stat("wisdom", "stat_wisdom");
-        stat("intelligence", "stat_intelligence");
-        stat("agility", "stat_agility");
-        stat("constitution", "stat_constitution");
-        stat("charisma", "stat_charisma");
+        putLevelAndStats(t, r, key, kColumns, row);
         paperdoll(t, r, key, row);
         const auto [inv1, inv2] = blob(items(inventory_[id], key, "inventory", true), key, "inventory");
         put("invblob", text(inv1));
@@ -649,12 +605,7 @@ private:
         put("questblob2", text(columns.history2));
         put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
-        if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
-            issue("field_dropped", table, key, "fiance", "the original has no fiance");
-        }
-        if (intOf("hidden") != 0) {
-            issue("field_dropped", table, key, "hidden", "the original has no hidden flag");
-        }
+        reportFianceAndHidden(t, r, key);
     }
 
     long long home(const Table& t, const Row& r, const std::string& key)
