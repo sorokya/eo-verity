@@ -9,18 +9,6 @@ namespace verity::tools::world {
 
 namespace {
 
-// verity_toollib's EoservConfig names files with the system's narrow strings.
-std::string narrow(const std::filesystem::path& path)
-{
-    return path.string();
-}
-
-std::string utf8Of(const std::string& narrowText)
-{
-    const std::u8string text = std::filesystem::path(narrowText).u8string();
-    return std::string(text.begin(), text.end());
-}
-
 std::filesystem::path utf8Path(const std::string& utf8)
 {
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
@@ -28,11 +16,12 @@ std::filesystem::path utf8Path(const std::string& utf8)
 
 } // namespace
 
-EoservSettings::EoservSettings(std::filesystem::path root) : root_(std::move(root)), config_(narrow(root_)) {}
+EoservSettings::EoservSettings(std::filesystem::path root) : root_(std::move(root)), config_(root_) {}
 
 void EoservSettings::Read(const std::filesystem::path& name)
 {
-    config_.read(narrow(name), true);
+    // EoservConfig takes a name as an INCLUDE line gives it: the system's narrow text.
+    config_.read(name.string(), true);
 }
 
 std::filesystem::path EoservSettings::PathOf(const std::string& value) const
@@ -46,17 +35,12 @@ std::filesystem::path EoservSettings::PathOf(const std::string& value) const
 
 std::string EoservSettings::Where(const std::string& key) const
 {
-    const std::string file = config_.where(key);
-    return file.empty() ? file : utf8Of(file);
+    return config_.where(key);
 }
 
 std::vector<std::string> EoservSettings::Files() const
 {
-    std::vector<std::string> files;
-    for (const std::string& file : config_.files()) {
-        files.push_back(utf8Of(file));
-    }
-    return files;
+    return config_.files();
 }
 
 std::optional<std::string> EoservSettings::Get(const std::string& key) const

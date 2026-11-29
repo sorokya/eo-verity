@@ -16,14 +16,18 @@ What must be identical, and what may differ (the stated exceptions, counted in t
   source and base folders untouched;
 - free text: why a source pub cannot be read (source_unreadable's detail: Python's errno text against the C++
   tool's own wording), the messages of a run that stops early, and the summary's "site" line (it names the C++
-  assets tool);
+  assets tool); why a quest is not carried and the differences of an approximate one (the details of
+  quest_not_carried and quest_approximate, but their count and the folder they name), and the problem of a
+  translated quest in a verify line (the C++ tool quotes text its own way, where Python showed its repr());
 - rules of the C++ tool's own, where Python's behaviour decided an output. A case that differs is run again on the
   Python side with the C++ rule put in; when that makes it identical, the case is a stated exception of that rule:
     fingerprint-order  the source fingerprint takes the files in the order of their path from the source with '/'
                        (Python sorted whole paths, which on Windows mixed '\\' and '/');
     plain-sum          chances are added one after another, as EOSERV adds them (Python 3.12's sum() compensates);
     ini-lines          the base's server.ini lines end at CR, LF or CRLF, as the original's TStringList reads them
-                       (Python's splitlines() also ended them at \\v, \\f, \\x1c to \\x1e and \\x85).
+                       (Python's splitlines() also ended them at \\v, \\f, \\x1c to \\x1e and \\x85);
+    speech-round       a speech chance on an exact half percent rounds up, as etheos's inclusive roll puts it
+                       (Python's round() went to the even one).
 
 Exit 0 when everything else is identical, 1 with the first differences when not.
 """
@@ -33,6 +37,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import shutil
@@ -153,7 +158,7 @@ def mutation_cases(cases_dir, seed, count):
                 how, data = mutate(rng, handle.read())
             with open(path, "wb") as handle:
                 handle.write(data)
-            variant = VARIANTS[run % len(VARIANTS)]
+            variant = VARIANTS[run % len(VARIANTS)] + (["--quests", "skip"] if run % 4 == 1 else [])
             args = ["import", "--source", kind, "--from", "@/src", "--base", "@/base", "--to", "@/out",
                     "--report", "json", "--accept-loss", *variant]
             if run % 7 == 3:
@@ -163,15 +168,134 @@ def mutation_cases(cases_dir, seed, count):
     return cases
 
 
+QUEST_VENDORS = (1, 2, 3, 4, 6, 7)  # the fixture world's quest NPCs (import_fixtures/world.py NPCS)
+QUEST_STATES = ("begin", "end", "done", "talk", "kill", "reward", "questname", "state", "version", "desc", "s2")
+QUEST_LATIN1_TARGETS = ("\xc9ND", "T\xc0LK", "D\xd6NE", "\xe9nd")  # lowered A to Z only, they name no state
+QUEST_TEXTS = ("Hello there", ")", "say \"hi\"", "desc", "99999999999", "12", "", "a,b;c", "{", "x\\y",
+               "line\\\nbreak", "caf\xe9", "goto", "state", "  spaced  ", "(", "Main")
+QUEST_ACTIONS = ("AddNpcText", "AddNpcInput", "AddNpcChat", "ShowHint", "PlaySound", "Quake", "GiveExp", "GiveItem",
+                 "RemoveItem", "GiveKarma", "RemoveKarma", "SetClass", "SetMap", "SetCoord", "SetState", "End",
+                 "Reset", "ResetDaily", "StartQuest", "SetRace", "Roll", "QuakeWorld", "SetStat", "Bogus")
+QUEST_RULES = ("TalkedToNpc", "InputNpc", "Always", "DoneDaily", "EnterMap", "EnterCoord", "LeaveMap", "GotItems",
+               "LostItems", "KilledNpcs", "KilledPlayers", "IsClass", "StatIs", "UsedItem", "LeaveCoord", "Nonsense")
+
+
+def quest_text(rng):
+    """A quest in EOSERV's language, mostly well formed, drawn from the words and shapes the translation handles."""
+    def text():
+        value = rng.choice(QUEST_TEXTS)  # as eqf writes it: a backslash before \, " and a line end
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\\n") + '"'
+
+    def arg():
+        pick = rng.random()
+        if pick < 0.55:
+            return str(rng.choice((0, 1, 2, 3, 5, 7, 9, 80, 81, 250, 2147483647, 99999999999)))
+        return text()
+
+    def call(names):
+        name = rng.choice(names)
+        if name == "SetState" and rng.random() < 0.5:
+            return "goto " + rng.choice(QUEST_STATES)
+        if name == "SetState":
+            if rng.random() < 0.05:
+                return f'SetState("{rng.choice(QUEST_LATIN1_TARGETS)}")'
+            return f'SetState("{rng.choice(QUEST_STATES).upper() if rng.random() < 0.3 else rng.choice(QUEST_STATES)}")'
+        count = rng.choice((0, 1, 1, 2, 2, 3, 4))
+        return name + "(" + ", ".join(arg() for _ in range(count)) + ")"
+
+    def dialog():
+        npc = rng.choice((1, 2, 3))
+        if rng.random() < 0.6:
+            return f"AddNpcText({npc}, {text()})"
+        return f"AddNpcInput({npc}, {rng.randint(1, 3)}, {text()})"
+
+    lines = ["main", "{", f"  questname {text()}"]
+    if rng.random() < 0.9:
+        lines.append(f"  version {rng.choice(('1', '2', '0', '3.1', '1.0', '65535.65535'))}")
+    for flag in ("hidden", "hidden_end", "disabled"):
+        if rng.random() < 0.05:
+            lines.append("  " + flag)
+    lines.append("}")
+    names = ["begin"] + rng.sample(QUEST_STATES[1:], rng.randint(0, 4))
+    if rng.random() < 0.05:
+        names.remove("begin")
+    rng.shuffle(names)
+    for name in names:
+        lines += ["", f"state {name}", "{"]
+        if rng.random() < 0.6:
+            lines.append(f"  desc {text()}")
+        for _ in range(rng.randint(0, 4)):
+            pick = rng.random()
+            if name == "begin" and pick < 0.5:
+                lines.append(f"  action {dialog()};")
+            elif pick < 0.55:
+                lines.append(f"  action {call(QUEST_ACTIONS)};")
+            elif pick < 0.97:
+                lines.append(f"  rule {call(QUEST_RULES)} {call(('SetState', 'SetState', 'End', 'Reset', 'GiveExp'))}")
+            else:
+                lines.append(f"  {rng.choice(('if', 'elseif', 'goal'))} {call(QUEST_RULES)} goto "
+                             f"{rng.choice(names)}")
+        lines.append("}")
+    if rng.random() < 0.05:
+        lines.insert(rng.randrange(len(lines)), rng.choice(("// a comment", ";", "@", '"open', "state begin {}")))
+    return "\n".join(lines) + "\n"
+
+
+def quest_cases(cases_dir, seed, count):
+    rng = random.Random(seed)
+    cases = []
+    pristine = os.path.join(cases_dir, "pristine-quests")
+    world.make_eoserv(os.path.join(pristine, "src"), "eoserv")
+    world.make_base(os.path.join(pristine, "base"))
+    for run in range(count):
+        name = f"quest-{run:04d}"
+        folder = os.path.join(cases_dir, name)
+        shutil.copytree(pristine, os.path.join(folder, "root"))
+        quests = os.path.join(folder, "root", "src", "data", "quests")
+        for _ in range(rng.randint(1, 3)):
+            vendor = rng.choice(QUEST_VENDORS)
+            with open(os.path.join(quests, f"{vendor:05d}.eqf"), "wb") as handle:
+                handle.write(quest_text(rng).encode("latin-1"))
+        args = ["import", "--source", "eoserv", "--from", "@/src", "--base", "@/base", "--to", "@/out",
+                "--report", "json", "--accept-loss"]
+        cases.append({"name": name, "folder": folder, "args": args})
+    shutil.rmtree(pristine)
+    return cases
+
+
+SPEECH_CHANCES = ("12.5%", "0.5%", "50%", "0.125", "2.5%", "-2.5%", "99.5%", "100.5%", "0.005", "33.333%", "1",
+                  "7.5%", "62.5%", "abc", "")
+
+
+def speech_cases(cases_dir, seed, count):
+    """etheos worlds whose speech.ini holds chances on and near a half percent."""
+    rng = random.Random(seed)
+    cases = []
+    pristine = os.path.join(cases_dir, "pristine-speech")
+    world.make_eoserv(os.path.join(pristine, "src"), "etheos")
+    world.make_base(os.path.join(pristine, "base"))
+    for run in range(count):
+        name = f"speech-{run:04d}"
+        folder = os.path.join(cases_dir, name)
+        shutil.copytree(pristine, os.path.join(folder, "root"))
+        lines = []
+        for npc in rng.sample(range(1, 15), rng.randint(1, 4)):
+            lines.append(f"{npc}.chance = {rng.choice(SPEECH_CHANCES)}")
+            lines += [f"{npc}.speech.{n} = phrase {n}" for n in range(1, rng.randint(1, 3) + 1)]
+        world.write_text(os.path.join(folder, "root", "src", "data", "speech.ini"), "\n".join(lines) + "\n")
+        args = ["import", "--source", "etheos", "--from", "@/src", "--base", "@/base", "--to", "@/out",
+                "--report", "json", "--accept-loss", "--quests", "skip"]
+        cases.append({"name": name, "folder": folder, "args": args})
+    shutil.rmtree(pristine)
+    return cases
+
+
 def replay_args(args, run_root):
-    """The arguments for the run folder: paths re-rooted, --quests skip, --accept-loss for an acceptance file."""
+    """The arguments for the run folder: paths re-rooted, --accept-loss for an acceptance file."""
     out = []
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--quests" and i + 1 < len(args):
-            i += 2
-            continue
         if a == "--accept-loss-file" and i + 1 < len(args):
             if "--accept-loss" not in args:
                 out.append("--accept-loss")
@@ -183,7 +307,7 @@ def replay_args(args, run_root):
             out.append(os.path.join(run_root, *value[2:].split("/")) if value.startswith("@/") else value)
             i += 1
         i += 1
-    return out + ["--quests", "skip"]
+    return out
 
 
 # -- the runs --
@@ -240,7 +364,16 @@ def write_server_ini_tstringlist(path, values):
         handle.write(("\r\n".join(lines) + "\r\n").encode("latin-1"))
 
 
+def round_speech_half_up(value, digits=None):
+    """round() as the C++ tool rounds a speech chance: a half up. Every other round() stays Python's."""
+    if digits is None and sys._getframe(1).f_code.co_name == "convert_speech":
+        whole = math.floor(value)
+        return int(whole + 1) if value - whole >= 0.5 else int(whole)
+    return round(value) if digits is None else round(value, digits)
+
+
 RULES = {
+    "speech-round": (eoserv, "round", round_speech_half_up),
     "fingerprint-order": (eoserv.WorldImport, "fingerprint", fingerprint_by_rel),
     "plain-sum": (eoserv, "sum", plain_sum),
     "ini-lines": (eoserv, "write_server_ini", write_server_ini_tstringlist),
@@ -298,24 +431,46 @@ def tree(root):
     return found
 
 
+def free_detail(issue):
+    """An issue's detail with its free text set aside, or None when the detail has none."""
+    code, detail = issue.get("code"), issue.get("detail", "")
+    if code == "source_unreadable":
+        return "<free text>"
+    if code == "quest_not_carried" and not detail.startswith("not translated (--quests skip)"):
+        return "<free text>" + detail[detail.rfind("; copied to "):]
+    if code == "quest_approximate":
+        return detail[:detail.find(": ")] + ": <free text>" + detail[detail.rfind("; the source is in "):]
+    return None
+
+
 def free_report(data):
-    """A report with its free text set aside (source_unreadable's detail); the bytes as they are when it has none."""
+    """A report with its free text set aside (see free_detail); the bytes as they are when it has none."""
     try:
         envelope = json.loads(data.decode("utf-8"))
     except ValueError:
         return data
-    free = [issue for issue in envelope.get("issues", []) if issue.get("code") == "source_unreadable"]
-    if not free:
+    changed = False
+    for issue in envelope.get("issues", []):
+        detail = free_detail(issue)
+        if detail is not None:
+            issue["detail"] = detail
+            changed = True
+    if not changed:
         return data
-    for issue in free:
-        issue["detail"] = "<free text>"
     return json.dumps(envelope, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def free_verify(line):
+    """A verify line with a translated quest's problem set aside: "verify: quests/NAME: <free text>"."""
+    if line.startswith("verify: quests/"):
+        return line[:line.find(": ", len("verify: "))] + ": <free text>"
+    return line
 
 
 def summary_lines(err, json_mode):
     """The summary (from "source   " to "exit N") and the verify problems, its "site" line set aside."""
     lines = err.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
-    kept = [line for line in lines if line.startswith("verify: ")]
+    kept = [free_verify(line) for line in lines if line.startswith("verify: ")]
     if json_mode:
         start = next((i for i, line in enumerate(lines) if line.startswith("source   ")), None)
         if start is not None:
@@ -371,7 +526,14 @@ def main(argv):
     parser.add_argument("--work")
     parser.add_argument("--seed", type=int, default=1300)
     parser.add_argument("--mutations", type=int, default=150)
+    parser.add_argument("--quests", type=int, default=100)
+    parser.add_argument("--speech", type=int, default=40)
+    parser.add_argument("--parts", default="suite,mutations,quests,speech",
+                        help="which cases to run, so that one run stays short: suite, mutations, quests, speech")
     options = parser.parse_args(argv)
+    parts = set(options.parts.split(","))
+    if not parts <= {"suite", "mutations", "quests", "speech"}:
+        parser.error(f"unknown parts: {', '.join(sorted(parts - {'suite', 'mutations', 'quests', 'speech'}))}")
     probe = os.path.abspath(options.probe)
     version = verity_worldtool.tool_version()
     work = os.path.abspath(options.work) if options.work else tempfile.mkdtemp(prefix="import-parity-")
@@ -380,7 +542,10 @@ def main(argv):
     if os.path.exists(cases_dir):
         shutil.rmtree(cases_dir)
     os.makedirs(cases_dir)
-    cases = capture_suite(cases_dir) + mutation_cases(cases_dir, options.seed, options.mutations)
+    cases = ((capture_suite(cases_dir) if "suite" in parts else []) +
+             (mutation_cases(cases_dir, options.seed, options.mutations) if "mutations" in parts else []) +
+             (quest_cases(cases_dir, options.seed + 1, options.quests) if "quests" in parts else []) +
+             (speech_cases(cases_dir, options.seed + 2, options.speech) if "speech" in parts else []))
     run_root = os.path.join(work, "run")
     stated = {name: 0 for name in RULES}
     stated["combined"] = 0

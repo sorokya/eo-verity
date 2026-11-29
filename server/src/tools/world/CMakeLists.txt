@@ -7,6 +7,8 @@ add_library(verity_world STATIC
     Report.cpp
     EoservSettings.cpp
     Eoserv.cpp
+    Eqf.cpp
+    Quests.cpp
     ImportRun.cpp)
 target_include_directories(verity_world PUBLIC "${PROJECT_SOURCE_DIR}/server/src")
 target_link_libraries(verity_world PUBLIC verity_toollib)
