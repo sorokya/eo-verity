@@ -35,6 +35,10 @@
    accepted, each loss marked accepted), its text in Windows-1252 and its password carried, and verify-import finds it
    from the dump and from the SQLite file; without its SET NAMES
    header it is exit 2. setup ends with exit 0.
+8. A CSV folder (csv:DIR), as an etheos database on SQL Server is exported: db.py's etheos rows written as TABLE.csv
+   files have the same --check report as the SQLite file, and imported they are what verify-import finds from the
+   SQLite file. With PowerShell 7 (pwsh), the same rows go through Export-Csv -Encoding utf8BOM -UseQuotes AsNeeded,
+   the export the guide gives, and read the same way.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
 ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
@@ -727,6 +731,89 @@ def dump_flow(a, data: Path) -> None:
         mariadb(f"DROP DATABASE IF EXISTS `{eoserv_db}`; DROP DATABASE IF EXISTS `{reoserv_db}`;")
 
 
+# The guide's export of one table (EOSERV_IMPORT.md 1.1), from the rows Invoke-Sqlcmd would give: here, from JSON.
+EXPORT_CSV = """param([string]$json, [string]$csv)
+$rows = Get-Content -Raw -Encoding utf8 $json | ConvertFrom-Json
+$rows | Export-Csv -Path $csv -NoTypeInformation -Encoding utf8BOM -UseQuotes AsNeeded
+if (-not (Test-Path $csv)) { New-Item -ItemType File $csv | Out-Null }
+"""
+
+
+def csv_flow(a, data: Path) -> None:
+    """Step 8: etheos on SQL Server, read through a folder of CSV files."""
+    source = data / "dbtool_flow_csv_etheos.sdb"
+    folder = data / "dbtool_flow_csv"
+    exported = data / "dbtool_flow_csv_pwsh"
+    salt = data / "dbtool_flow_csv_salt.txt"
+    target = data / "dbtool_flow_csv_target.sqlite"
+    script = data / "dbtool_flow_export_csv.ps1"
+    empty = data / "dbtool_flow_csv_empty.sqlite"  # a target with no rows, for --check
+    made = [source, salt, target, empty, script, data / "dbtool_flow_csv_backup.sqlite"]
+    for path in made:
+        path.unlink(missing_ok=True)
+    for path in (folder, exported):
+        shutil.rmtree(path, ignore_errors=True)
+    try:
+        import_source.build(source, "etheos-0.7.1")
+        import_source.csv_folder(folder, "etheos-0.7.1")
+        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        for path in (target, empty):
+            tool = dbtool(a, "setup", "--sqlite", str(path))
+            check(tool.returncode == 0, f"csv: setup makes {path.name} (exit {tool.returncode})")
+
+        def report(given: str) -> dict:
+            ran = dbtool(a, "import-eoserv", "--from", given, "--salt-file", str(salt), "--to", str(empty),
+                         "--check", "--report", "json")
+            return report_of(ran)
+
+        direct = report(f"sqlite:{source}")
+        read = report(f"csv:{folder}")
+        check(read.get("source", {}).get("engine") == "csv" and difference(read, direct) == "same"
+              and direct.get("source", {}).get("kind") == "etheos",
+              f"csv: the folder's --check report is the SQLite file's ({difference(read, direct)})")
+        tool = dbtool(a, "import-eoserv", "--from", f"csv:{folder}", "--salt-file", str(salt), "--to", str(target),
+                      "--accept-loss", "--backup", str(data / "dbtool_flow_csv_backup.sqlite"))
+        check(tool.returncode == 0, f"csv: the folder imports (exit {tool.returncode}: {tool.stdout[-200:]})")
+        tool = dbtool(a, "verify-import", "--from", f"sqlite:{source}", "--salt-file", str(salt), "--to", str(target))
+        check(tool.returncode == 0 and "verified" in tool.stdout,
+              f"csv: verify-import from the SQLite file finds the folder's import (exit {tool.returncode})")
+        tool = dbtool(a, "import-eoserv", "--from", f"csv:{data / 'dbtool_flow_csv_none'}", "--salt-file", str(salt),
+                      "--to", str(target), "--check")
+        check(tool.returncode == 5, f"csv: a folder that is not there is exit 5 (exit {tool.returncode})")
+
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            print("SKIPPED: csv: the Export-Csv folder needs PowerShell 7 (pwsh)", flush=True)
+            return
+        script.write_text(EXPORT_CSV, encoding="utf-8", newline="\n")
+        exported.mkdir(parents=True)
+        con = sqlite3.connect(str(source))
+        try:
+            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+            for table in tables:
+                cursor = con.execute(f"SELECT * FROM `{table}`")
+                names = [d[0] for d in cursor.description]
+                rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+                (exported / f"{table}.json").write_text(json.dumps(rows), encoding="utf-8")
+        finally:
+            con.close()
+        flags = 0x08000000 if os.name == "nt" else 0  # no console window
+        for table in tables:
+            ran = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script),
+                                  str(exported / f"{table}.json"), str(exported / f"{table}.csv")],
+                                 capture_output=True, text=True, timeout=120, creationflags=flags)
+            (exported / f"{table}.json").unlink()
+            check(ran.returncode == 0, f"csv: Export-Csv writes {table} (exit {ran.returncode}: {ran.stderr[-200:]})")
+        read = report(f"csv:{exported}")
+        check(difference(read, direct) == "same",
+              f"csv: Export-Csv's folder reads as the SQLite file's rows ({difference(read, direct)})")
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+        for path in (folder, exported):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", required=True, type=Path)
@@ -769,6 +856,7 @@ def main() -> int:
         import_eoserv(a, data)
         mysql_flow(a, data)
         dump_flow(a, data)
+        csv_flow(a, data)
     finally:
         for path in made:
             path.unlink(missing_ok=True)

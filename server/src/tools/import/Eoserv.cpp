@@ -738,9 +738,11 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
                          {}});
         return false;
     }
+    // A table read from an empty CSV file has no rows and no known columns: nothing of it to check.
+    auto lacks = [](const Table* table, const char* column) { return !table->columns.empty() && !table->has(column); };
     for (const char* column :
          {"username", "password", "fullname", "location", "email", "computer", "hdid", "regip", "created"}) {
-        if (!accounts->has(column)) {
+        if (lacks(accounts, column)) {
             report.add(Issue{
                 "schema_unknown", "accounts", "", column, "the accounts table has no " + std::string(column), {}});
             return false;
@@ -752,13 +754,13 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
           "hp",         "tp",          "str",    "int",     "wis",       "agi",       "con",    "cha",
           "statpoints", "skillpoints", "karma",  "sitting", "bankmax",   "goldbank",  "usage",  "inventory",
           "bank",       "paperdoll",   "spells", "guild",   "guild_rank"}) {
-        if (!characters->has(column)) {
+        if (lacks(characters, column)) {
             report.add(Issue{
                 "schema_unknown", "characters", "", column, "the characters table has no " + std::string(column), {}});
             return false;
         }
     }
-    const bool etheos = accounts->has("password_version");
+    const bool etheos = accounts->has("password_version") || (accounts->columns.empty() && requestedKind == "etheos");
     const std::string kind = etheos ? "etheos" : "eoserv";
     if (!requestedKind.empty() && requestedKind != kind) {
         report.sourceKind = kind;

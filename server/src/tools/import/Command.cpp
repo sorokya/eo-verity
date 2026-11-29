@@ -37,14 +37,16 @@ namespace fs = std::filesystem;
 namespace {
 
 const char* const kUsage =
-    "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
-    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
-    "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
+    "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH|csv:DIR\n"
+    "                                   (--source-dir DIR | --salt-file FILE) (--to DB.sqlite | --config FILE)\n"
+    "                                   [--source eoserv|etheos|reoserv] [--world-map FILE]\n"
+    "                                   [--check | --dry-run] [--report json]\n"
     "                                   [--report-file FILE] [--backup FILE] [--replace | --merge] [--resume]\n"
     "                                   [--accept-loss | --accept-loss-file FILE]\n"
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
     "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file. --merge adds the\n"
-    "       source to a target that has rows, refusing any name the target has already\n";
+    "       source to a target that has rows, refusing any name the target has already. csv:DIR is a\n"
+    "       folder of TABLE.csv files with header rows, as an etheos SQL Server database is exported\n";
 
 // How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
 // --hex-blob writes binary values as the 0x literals the reader takes.
@@ -855,9 +857,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
 namespace {
 
 const char* const kVerifyUsage =
-    "usage: verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
-    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
-    "                                   [--world-map FILE] [--merge]\n"
+    "usage: verity-dbtool verify-import --from sqlite:PATH|dump:PATH|csv:DIR\n"
+    "                                   (--source-dir DIR | --salt-file FILE) (--to DB.sqlite | --config FILE)\n"
+    "                                   [--source eoserv|etheos|reoserv] [--world-map FILE] [--merge]\n"
     "       the same source, salt and world map the import was given. --merge checks an import-eoserv\n"
     "       --merge: only the rows it added, under the idents it recorded\n";
 

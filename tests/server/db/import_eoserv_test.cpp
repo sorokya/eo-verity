@@ -764,6 +764,76 @@ TEST(ImportEoserv, ADumpIsReadAsTheSameRows)
     ASSERT_EQ(s.table("accounts")->rows.size(), 1U);
 }
 
+// csv:DIR (1.1, etheos on SQL Server): RFC 4180 records; an unquoted empty field is NULL, "" the empty string
+TEST(ImportEoserv, CsvRecordsFollowRfc4180)
+{
+    const auto records =
+        imp::CsvRecords("a,b,c\r\n\"x, y\",\"say \"\"hi\"\"\",\r\n\"two\nlines\",,\"\"\n\n1,2,3", "t.csv");
+    ASSERT_EQ(records.size(), 4U);
+    EXPECT_EQ(records[1][0].value_or("NULL"), "x, y");
+    EXPECT_EQ(records[1][1].value_or("NULL"), "say \"hi\"");
+    EXPECT_FALSE(records[1][2].has_value());
+    EXPECT_EQ(records[2][0].value_or("NULL"), "two\nlines");
+    EXPECT_FALSE(records[2][1].has_value());
+    EXPECT_EQ(records[2][2].value_or("NULL"), "");
+    EXPECT_EQ(records[3][2].value_or("NULL"), "3");
+    EXPECT_THROW(imp::CsvRecords("a,b\n\"open,x\n", "t.csv"), imp::SourceError);
+    EXPECT_THROW(imp::CsvRecords("a,b\n\"x\"y,z\n", "t.csv"), imp::SourceError);
+    EXPECT_THROW(imp::CsvRecords("a,b\nx\"y,z\n", "t.csv"), imp::SourceError);
+}
+
+TEST(ImportEoserv, ACsvFolderIsReadAsTheTablesItsFilesName)
+{
+    EoservSource source;
+    const fs::path dir = source.dir() / "export";
+    fs::create_directories(dir);
+    auto write = [&](const char* name, const std::string& bytes) {
+        std::ofstream(dir / name, std::ios::binary) << bytes;
+    };
+    // as PowerShell 7's Export-Csv -Encoding utf8BOM -UseQuotes AsNeeded writes it
+    write("Accounts.csv", "\xEF\xBB\xBFusername,password,fullname,lastip,password_version\r\n"
+                          "alice,abc,J\xC3\xBCrgen,,1\r\n");
+    write("bans.csv", "\xEF\xBB\xBF#TYPE System.Data.DataRow\r\nip,hdid,username,setter,expires\r\n,,bob,alice,0\r\n");
+    write("notes.txt", "not read");
+    const imp::Source s = imp::ReadSource("csv:" + dir.string());
+    EXPECT_EQ(s.engine, "csv");
+    EXPECT_EQ(s.textEncoding, "utf-8");
+    ASSERT_NE(s.table("accounts"), nullptr);
+    EXPECT_EQ(s.table("accounts")->columns.size(), 5U);
+    ASSERT_EQ(s.table("accounts")->rows.size(), 1U);
+    EXPECT_EQ(s.table("accounts")->rows[0][2].value_or(""), "J\xC3\xBCrgen");
+    EXPECT_FALSE(s.table("accounts")->rows[0][3].has_value());
+    ASSERT_NE(s.table("bans"), nullptr);
+    EXPECT_EQ(s.table("bans")->columns.front(), "ip");
+    EXPECT_EQ(s.tables.size(), 2U);
+
+    // without the mark: Windows-1252, as SQL Server's default collation keeps VARCHAR text
+    write("Accounts.csv", "username,password,fullname,lastip,password_version\r\nalice,abc,J\xFCrgen,,1\r\n");
+    write("bans.csv", "ip,hdid,username,setter,expires\r\n");
+    EXPECT_EQ(imp::ReadCsvSource(dir.string()).textEncoding, "cp1252");
+    // UTF-8 without the mark cannot be told apart, nor can files that disagree, nor a short record
+    write("Accounts.csv", "username,password,fullname,lastip,password_version\r\nalice,abc,J\xC3\xBCrgen,,1\r\n");
+    EXPECT_THROW(imp::ReadCsvSource(dir.string()), imp::SourceError);
+    write("Accounts.csv", "\xEF\xBB\xBFusername,password\r\nalice,abc\r\n");
+    write("bans.csv", "ip,hdid,username,setter,expires\r\n,,b\xF6"
+                      "b,alice,0\r\n");
+    EXPECT_THROW(imp::ReadCsvSource(dir.string()), imp::SourceError);
+    write("bans.csv", "\xEF\xBB\xBFip,hdid,username,setter,expires\r\n,,bob,alice\r\n");
+    EXPECT_THROW(imp::ReadCsvSource(dir.string()), imp::SourceError);
+    EXPECT_THROW(imp::ReadCsvSource((source.dir() / "none").string()), imp::SourceError);
+    // an empty file: a table of no rows, its columns unknown, which the schema check passes over
+    write("bans.csv", "\xEF\xBB\xBF");
+    write("Accounts.csv", "\xEF\xBB\xBFusername,password,fullname,location,email,computer,hdid,regip,created,"
+                          "password_version\r\n");
+    write("characters.csv", "");
+    const imp::Source empty = imp::ReadCsvSource(dir.string());
+    ASSERT_NE(empty.table("characters"), nullptr);
+    EXPECT_TRUE(empty.table("characters")->columns.empty());
+    imp::Report report;
+    EXPECT_TRUE(imp::DetectSchema(empty, "", report));
+    EXPECT_EQ(report.sourceKind, "etheos");
+}
+
 TEST(ImportEoserv, AUtf8DumpIsWrittenInTheClientsCodePage)
 {
     EoservSource source;
