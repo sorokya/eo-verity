@@ -248,6 +248,50 @@ TEST(ImportCommand, AnImportBacksUpFirstThenWritesAndASecondRunChangesNothing)
     EXPECT_FALSE(fs::exists(op.dir() / "backup-1.sqlite"));
 }
 
+// 10.3: verify-import maps the source again and finds the target holds exactly that, or names each difference
+TEST(ImportCommand, VerifyImportFindsTheImportAndNamesEachDifference)
+{
+    Operator op;
+    op.source().account("bob");
+    op.source().character("sidekick", "bob", "title = 'a title of more than sixteen'"); // a loss the report names
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    auto verify = [&]() {
+        return op.run(imp::VerifyImport, {"--from", "sqlite:" + (op.dir() / "database.sdb").string(), "--salt-file",
+                                          (op.dir() / "salt.txt").string(), "--to", op.target().string()});
+    };
+    // an empty target: every row the source gives is missing
+    const Outcome empty = verify();
+    EXPECT_EQ(empty.code, imp::kExitRuntime);
+    EXPECT_NE(empty.out.find("differs  endl_accounts ident=1: the source gives this row; the target has none"),
+              std::string::npos)
+        << empty.out;
+    ASSERT_EQ(op.import({"--accept-loss"}).code, imp::kExitDone);
+    const std::string imported = bytesOf(op.target());
+    const Outcome same = verify();
+    EXPECT_EQ(same.code, imp::kExitDone) << same.all();
+    EXPECT_NE(same.out.find("loss text_truncated 1"), std::string::npos) << same.out;
+    EXPECT_NE(same.out.find("verified: the target holds the source's rows as the import maps them"), std::string::npos);
+    EXPECT_EQ(same.out.find("differs"), std::string::npos);
+    EXPECT_EQ(bytesOf(op.target()), imported); // it writes nothing
+    // a changed field, a carried password the source's does not verify, and a row the source does not give
+    {
+        auto c = verity::db::MakeSqliteConnection(op.target().string());
+        c->open();
+        c->exec("UPDATE endl_characters SET level = level + 1 WHERE name = 'hero'");
+        c->exec("UPDATE endl_import_passwords SET stored = '" + verity::security::Hash("x", {}) + "'");
+        c->exec("INSERT INTO endl_guilds (ident, tag, name) VALUES (99, 'ZZZ', 'Extra')");
+    }
+    const Outcome changed = verify();
+    EXPECT_EQ(changed.code, imp::kExitRuntime);
+    EXPECT_NE(changed.out.find("differs  endl_characters ident=1 level: the source gives '"), std::string::npos)
+        << changed.out;
+    EXPECT_NE(changed.out.find("stored: the target's value does not take the source's eoserv-sha256 password"),
+              std::string::npos);
+    EXPECT_NE(changed.out.find("differs  endl_guilds ident=99: the target has this row; the source gives none"),
+              std::string::npos);
+    EXPECT_NE(changed.out.find("difference(s) the import's issues do not explain"), std::string::npos);
+}
+
 TEST(ImportCommand, ATargetWithOtherRowsNeedsReplaceAndNeverWhileACharacterIsOnline)
 {
     Operator op;

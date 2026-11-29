@@ -226,6 +226,7 @@ private:
         p.scheme = security::kSchemeReoservArgon2id;
         p.salt = sourceName; // REOSERV hashes the name it stored, as it is (password_hash.rs)
         p.stored = trim(stored);
+        p.source = p.stored;
         ++report_.passwords[p.scheme];
         out_.passwords.push_back(std::move(p));
     }

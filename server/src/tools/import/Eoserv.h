@@ -59,6 +59,7 @@ struct ImportedPassword {
     std::string scheme; // security/ImportedPassword.h: eoserv-sha256, etheos-bcrypt or reoserv-argon2id
     std::string salt;   // PasswordSalt; REOSERV: the account name as REOSERV stored it
     std::string stored; // the scheme's value (eoserv-sha256: Argon2id PHC string over the SHA-256 hex)
+    std::string source; // the source's own value (eoserv-sha256: the SHA-256 hex), which verify-import checks
 };
 
 struct Converted {

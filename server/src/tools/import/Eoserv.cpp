@@ -186,6 +186,7 @@ private:
         ImportedPassword p;
         p.ident = ident;
         p.salt = options_.salt;
+        p.source = stored;
         if (version == kBcrypt) {
             // Slow and salted already: kept as it is (security/ImportedPassword.h).
             p.scheme = security::kSchemeEtheosBcrypt;

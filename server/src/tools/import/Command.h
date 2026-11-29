@@ -36,6 +36,12 @@ struct Context {
 // verity-dbtool import-eoserv ... (args without the command name)
 int ImportEoserv(const std::vector<std::string>& args, const Context& context);
 
+// verity-dbtool verify-import ... (EOSERV_IMPORT.md 10.3): the source read again and mapped as import-eoserv maps it,
+// then compared with the target row by row and field by field, a carried password by checking that the target's value
+// takes the source's. The report lists the issues the import named; exit 0 when the target holds exactly that, 1 when
+// it differs (each difference printed), and the import's codes for a source or target it cannot use.
+int VerifyImport(const std::vector<std::string>& args, const Context& context);
+
 // verity-dbtool set-password (<db.sqlite> | --config FILE) <account>: the account's password_hash from a password
 // read from stdin (its first line) or from the file VERITY_SET_PASSWORD_FILE names; never from an argument. The
 // password takes the original's rule (lower case, 21 characters dropped), as every argon2id password does. Its
