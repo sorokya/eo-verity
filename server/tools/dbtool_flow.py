@@ -19,7 +19,7 @@
    no backup; the import writes its backup first and a second run changes nothing. Then a server under argon2id: the
    carried password logs in as typed ("Secret#1") and its lower-case form does not; that login stores the hash, the
    next start-up deletes the carried row, and the lower-case form logs in. set-password refuses a password given as an
-   argument and takes one from stdin.
+   argument and takes one from stdin; ban-account's ban makes the login refuse the account, unban-account lifts it.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
 ports (never 8078), at below-normal CPU priority (smoke_listeners.Server). Exit code 0 when every check passes.
@@ -43,6 +43,8 @@ from account_flow import LOGIN_LOGGED_IN, login  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
 import db as import_source  # noqa: E402
+
+LOGIN_BANNED = 4  # LoginReply_Banned
 
 failures: list[str] = []
 
@@ -278,6 +280,23 @@ def import_eoserv(a, data: Path) -> None:
                               capture_output=True, text=True)
         check(tool.returncode == 0 and carried() == passwords - 2,
               f"set-password: the password from stdin is set and the carried one dropped (exit {tool.returncode})")
+
+        tool = dbtool(a, "ban-account", str(target), "bob")
+        check(tool.returncode == 0, f"ban-account: bob is banned (exit {tool.returncode}: {tool.stderr.strip()})")
+        server, tcp, _ = start(a, target.name, "argon2id")
+        try:
+            s = eo.Session.tcp("127.0.0.1", tcp)
+            s.init()
+            refused = login(s, b"bob", b"NewPass1")
+            s.close()
+        finally:
+            server.stop()
+        check(refused["code"] == LOGIN_BANNED, f"ban-account: the login refuses the banned account ({refused})")
+        tool = dbtool(a, "unban-account", str(target), "bob")
+        check(tool.returncode == 0, f"unban-account: the ban is lifted (exit {tool.returncode})")
+        tool = dbtool(a, "ban-account", str(target), "nobody")
+        check(tool.returncode == 1 and "no account nobody" in tool.stderr,
+              f"ban-account: an unknown account is named (exit {tool.returncode})")
     finally:
         for path in made:
             path.unlink(missing_ok=True)

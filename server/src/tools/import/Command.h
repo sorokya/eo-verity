@@ -30,4 +30,8 @@ int Setup(const std::vector<std::string>& args, const Context& context);
 // carried password, if any, goes.
 int SetPassword(const std::vector<std::string>& args, const Context& context);
 
+// ban-account and unban-account: endl_accounts.banned = 1 or 0, the original's permanent account ban (the login
+// refuses banned > 0). Refused while the target shows a running server (a character online).
+int BanAccount(const std::vector<std::string>& args, const Context& context, bool ban);
+
 } // namespace verity::import

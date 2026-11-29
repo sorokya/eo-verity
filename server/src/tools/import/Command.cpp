@@ -633,4 +633,80 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
     }
 }
 
+int BanAccount(const std::vector<std::string>& args, const Context& context, bool ban)
+{
+    const char* const name = ban ? "ban-account" : "unban-account";
+    std::string config;
+    std::vector<std::string> positional;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--config" && i + 1 < args.size()) {
+            config = args[++i];
+        } else if (args[i].rfind("--", 0) == 0) {
+            *context.err << "verity-dbtool " << name << ": unknown argument " << args[i] << "\n";
+            return kExitUsage;
+        } else {
+            positional.push_back(args[i]);
+        }
+    }
+    if (positional.size() != (config.empty() ? 2U : 1U)) {
+        *context.err << "usage: verity-dbtool " << name << " (<db.sqlite> | --config FILE) <account>\n";
+        return kExitUsage;
+    }
+    try {
+        db::Config database;
+        if (!config.empty()) {
+            database = app::LoadSettings(config).database;
+        } else {
+            database.sqlitePath = positional.front();
+        }
+        if (database.backend == "sqlite" && !fs::is_regular_file(database.sqlitePath)) {
+            *context.err << "verity-dbtool " << name << ": " << database.sqlitePath << " does not exist\n";
+            return kExitTargetNotReady;
+        }
+        auto c = db::MakeConnection(database);
+        c->open();
+        // The same rule as the import: the original keeps no lock, so a character marked online is the sign of a
+        // running server, which keeps the account in memory and would not see the change.
+        const auto online = c->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
+        if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
+            *context.err << "verity-dbtool " << name
+                         << ": characters are online in the target: stop the server first\n";
+            return kExitTargetNotReady;
+        }
+        if (database.backend == "sqlite") {
+            fs::path folder = fs::absolute(database.sqlitePath).parent_path();
+            if (folder.filename() == "data") {
+                folder = folder.parent_path();
+            }
+            const std::string log = recentLog(folder);
+            if (!log.empty()) {
+                *context.err << "warning: " << log
+                             << " changed in the last 10 minutes: stop the server first (it keeps no lock)\n";
+            }
+        }
+        // the account as the original stores and looks it up (Db_SanitizeString)
+        const std::string account = OriginalSanitize(positional.back());
+        const auto found = c->query("SELECT ident, banned FROM endl_accounts WHERE account = " +
+                                    db::MysqlLiteral(account, db::FieldKind::Text));
+        if (account.empty() || found->rows.empty()) {
+            *context.err << "verity-dbtool " << name << ": no account "
+                         << (account.empty() ? positional.back() : account) << "\n";
+            return kExitRuntime;
+        }
+        const bool wasBanned = std::stoll(found->rows[0][1].value_or("0")) > 0;
+        if (wasBanned == ban) {
+            *context.out << name << ": " << account << (ban ? " is banned already" : " is not banned") << "\n";
+            return kExitDone;
+        }
+        c->exec(std::string("UPDATE endl_accounts SET banned = ") + (ban ? "1" : "0") +
+                " WHERE ident = " + found->rows[0][0].value_or("0"));
+        *context.out << name << ": " << account << (ban ? " is banned: the login refuses it" : " is no longer banned")
+                     << "\n";
+        return kExitDone;
+    } catch (const std::exception& e) {
+        *context.err << "verity-dbtool " << name << ": " << e.what() << "\n";
+        return kExitRuntime;
+    }
+}
+
 } // namespace verity::import

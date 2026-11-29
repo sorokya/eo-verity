@@ -225,6 +225,10 @@ from.
   - `verity-dbtool set-password <db.sqlite> <account>` (MySQL: `--config config/verity.ini <account>`) sets an
     account's password under argon2id. It reads the password from stdin's first line, or from the file named by
     `VERITY_SET_PASSWORD_FILE`, never from an argument, which other users of the host could read.
+  - `verity-dbtool ban-account <db.sqlite> <account>` (MySQL: `--config config/verity.ini <account>`) bans an
+    account as the original's permanent ban does (`endl_accounts.banned = 1`: the login refuses it), and
+    `unban-account` lifts it. An unknown account is an error that names it. Stop the server first: both refuse
+    while a character is online, as the import does.
 
 ### [security]
 

@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <sstream>
 #include <string>
@@ -54,8 +55,8 @@ public:
     const fs::path& target() const { return target_; }
     fs::path dir() const { return source_.dir(); }
 
-    Outcome run(int (*command)(const std::vector<std::string>&, const imp::Context&), std::vector<std::string> args,
-                const std::string& stdinText = "")
+    Outcome run(const std::function<int(const std::vector<std::string>&, const imp::Context&)>& command,
+                std::vector<std::string> args, const std::string& stdinText = "")
     {
         std::ostringstream out;
         std::ostringstream err;
@@ -317,6 +318,62 @@ TEST(ImportCommand, AnAcceptLossFileThatIsNotTheFormatIsExitTwo)
     std::ofstream(good) << R"({"format": 1, "accept": []})";
     EXPECT_EQ(op.import({"--check", "--accept-loss", "--accept-loss-file", good.string()}).code, imp::kExitUsage);
     EXPECT_EQ(op.import({"--check", "--accept-loss-file", (op.dir() / "missing.json").string()}).code, imp::kExitUsage);
+}
+
+// ban-account and unban-account: the original's permanent account ban (endl_accounts.banned; the login refuses
+// banned > 0), never while a server runs on the database.
+TEST(ImportCommand, BanAccountSetsTheOriginalsBanAndUnbanAccountLiftsIt)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    const std::string target = op.target().string();
+    const Outcome banned =
+        op.run([](const std::vector<std::string>& a, const imp::Context& c) { return imp::BanAccount(a, c, true); },
+               {target, "ALICE"});
+    ASSERT_EQ(banned.code, imp::kExitDone) << banned.all();
+    EXPECT_EQ(op.count("SELECT banned FROM endl_accounts WHERE account = 'alice'"), "1");
+    const auto ban = [](const std::vector<std::string>& a, const imp::Context& c) {
+        return imp::BanAccount(a, c, true);
+    };
+    const auto unban = [](const std::vector<std::string>& a, const imp::Context& c) {
+        return imp::BanAccount(a, c, false);
+    };
+    const Outcome again = op.run(ban, {target, "alice"});
+    EXPECT_EQ(again.code, imp::kExitDone);
+    EXPECT_NE(again.all().find("banned already"), std::string::npos);
+    ASSERT_EQ(op.run(unban, {target, "alice"}).code, imp::kExitDone);
+    EXPECT_EQ(op.count("SELECT banned FROM endl_accounts WHERE account = 'alice'"), "0");
+
+    // an unknown account, quotes and all, is named and nothing changes
+    const std::string before = bytesOf(op.target());
+    const Outcome unknown = op.run(ban, {target, "x' OR '1'='1"});
+    EXPECT_EQ(unknown.code, imp::kExitRuntime);
+    EXPECT_NE(unknown.all().find("no account"), std::string::npos);
+    EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_accounts WHERE banned <> 0"), "0");
+    EXPECT_EQ(bytesOf(op.target()), before);
+    EXPECT_EQ(op.run(ban, {target}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(ban, {target, "alice", "--force"}).code, imp::kExitUsage);
+    EXPECT_EQ(op.run(ban, {(op.dir() / "none.sqlite").string(), "alice"}).code, imp::kExitTargetNotReady);
+}
+
+TEST(ImportCommand, BanAccountRefusesWhileAServerRunsOnTheDatabase)
+{
+    Operator op;
+    ASSERT_EQ(op.setup().code, imp::kExitDone);
+    ASSERT_EQ(op.import().code, imp::kExitDone);
+    {
+        auto c = verity::db::MakeSqliteConnection(op.target().string());
+        c->open();
+        c->exec("UPDATE endl_characters SET online = 1");
+    }
+    const auto ban = [](const std::vector<std::string>& a, const imp::Context& c) {
+        return imp::BanAccount(a, c, true);
+    };
+    const Outcome refused = op.run(ban, {op.target().string(), "alice"});
+    EXPECT_EQ(refused.code, imp::kExitTargetNotReady);
+    EXPECT_NE(refused.all().find("stop the server"), std::string::npos);
+    EXPECT_EQ(op.count("SELECT banned FROM endl_accounts WHERE account = 'alice'"), "0");
 }
 
 TEST(ImportCommand, ARecentServerLogIsWarnedOf)
