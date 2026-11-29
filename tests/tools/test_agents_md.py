@@ -1,5 +1,5 @@
-"""AGENTS.md, CLAUDE.md, README.md and docs/OPERATING.md name only what a clone has: every path they cite exists,
-every link and section they name resolves, and nothing points outside."""
+"""AGENTS.md, CLAUDE.md, README.md, docs/OPERATING.md and docs/MIGRATING_FROM_EOSERV.md name only what a clone has:
+every path they cite exists, every link and section they name resolves, and nothing points outside."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ class AgentsDoc(unittest.TestCase):
 
 
 # The public front page and the operator's guide: what a first-time visitor follows.
-PUBLIC_DOCS = ("README.md", "docs/OPERATING.md")
+PUBLIC_DOCS = ("README.md", "docs/OPERATING.md", "docs/MIGRATING_FROM_EOSERV.md")
 # The repository's own top-level folders: a cited word that starts with one is a path in this repository.
 TOP_FOLDERS = ("client/", "server/", "platform/", "compat/", "presets/", "tests/", "tools/", "docs/", "cmake/")
 # A machine's own folders or a private place (example URLs, such as an nginx setup's, are fine here).

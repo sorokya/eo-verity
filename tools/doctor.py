@@ -136,6 +136,12 @@ def checks(p: Probe) -> list[Result]:
     results = [Result("Python", PARTS, p.python >= (3, 10), show(p.python) + ("" if p.python >= (3, 10) else
                       " (needs at least 3.10)"), "winget install Python.Python.3.12" if win else
                       "your package manager's python3 (3.10 or newer)")]
+    # The world tool reads REOSERV's Config.toml with tomllib (3.11); the rest of the repository needs 3.10.
+    results.append(Result("Python 3.11 for verity_worldtool.py import --source reoserv", PARTS, p.python >= (3, 11),
+                          show(p.python) + ("" if p.python >= (3, 11) else " (REOSERV's Config.toml is read with "
+                                            "tomllib, from 3.11; every other import runs on 3.10)"),
+                          "winget install Python.Python.3.12" if win else "your package manager's python3 (3.11 or "
+                          "newer)", optional=True))
     results.append(tool(p, "CMake", ("server", "client-native", "client-web", "release"), "cmake", (3, 28),
                         ["--version"], "winget install Kitware.CMake" if win else
                         "your package manager's cmake (3.28 or newer), or: python3 -m pip install --user cmake"))

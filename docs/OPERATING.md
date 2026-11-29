@@ -248,6 +248,20 @@ Each step's source-build form follows it.
 | `0.3.29` | the 0.3.29K client | a 0.0.28 client or an older 0.3 one is told to get 0.3.29; any other gets "Incompatible server protocol" |
 | `0.0.28, 0.3.29` | both at once: each connection's version is read from its first packet, and it gets that client's behaviour | an older 0.3 client is told to get 0.3.29; any other goes through the original's version check |
 
+**An imported world on the site.** The server sends a client any pub part or map it lacks or has different, so a
+world the site does not carry is downloaded by every new browser from the game server. The world import writes the
+new folder's client pubs and maps again under `client-overlay/`; build the site's assets with it laid over the
+client's data, then check the two match byte for byte:
+
+```
+python3 assets.py --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay [--site-server HOST:PORT]
+python3 verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
+```
+
+A pub kind the overlay has keeps only the overlay's parts on the site, and `maps/` keeps only the overlay's maps.
+Without `--map-index`, the map index is made from the overlay's maps. Run both again whenever the server's pubs or maps
+change.
+
 **A mixed server's pub files.** One world folder serves both clients, so its `pub/` files must be ones the 0.0.28
 client reads: every part but the last holds 900 records (250 for classes), as the 0.0.28 Pub Studio saves them. The
 0.3 Pub Studio writes parts of any size, which the 0.0.28 client misreads. A mixed server checks this at start-up and
@@ -287,7 +301,8 @@ builds and packs what an operator downloads:
 - `SHA256SUMS`.
 
 Each holds a `QUICKSTART.md` (from `tools/release/`), the changelog, the example configs, and the licence and notice
-files at the repository's root. A package holds only the files on its allow-list and nothing on the deny-list (game
+files at the repository's root; from 1.3.0 the server and tools packages also hold the migration guide,
+`MIGRATING_FROM_EOSERV.md`. A package holds only the files on its allow-list and nothing on the deny-list (game
 data, fonts, sound banks, the TDx library, databases, keys, debug files, and any font face but the ones the run drew
 from the free fonts); either stops the packing. Each carries `MANIFEST.txt` (every file's SHA-256), and the archives
 are reproducible. `--verify PACKAGE...` checks finished packages; `tests/release/` (in the client gate's tools stage)
@@ -298,7 +313,14 @@ purpose).
 The tools package is the asset step for operators: `client/tools/assets.py` with `soundfont.py`,
 `startup-assets.json` and a `fonts/` folder (from 1.1.0 also `egfpatch.py` and `startup-assets-0.3.29k.json`, for
 the 0.3.29K client), run with Python alone on any OS (`--out` names the site's `assets/`, `--site-server HOST:PORT`
-its server). Its fonts are the client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
+its server). From 1.3.0 it also holds the world tool, `verity_worldtool.py` with its `worldimport/` folder, which
+moves an EOSERV, etheos or REOSERV world into a new 0.0.28 GameServer folder, its quests translated into the
+original's language where its engine can run them (the rest copied to `quests-source/`, each reason in the report),
+and checks a server folder as the original reads it (`python3 verity_worldtool.py verify --server DIR`);
+docs/server/EOSERV_IMPORT.md is its design. [docs/MIGRATING_FROM_EOSERV.md](MIGRATING_FROM_EOSERV.md) walks
+through a whole move from EOSERV, etheos or REOSERV, step by step.
+`--source reoserv` needs Python 3.11 or later, for REOSERV's Config.toml (tomllib); the rest runs on 3.10.
+Its fonts are the client's two faces drawn from freely licensed fonts (`tools/release/fonts.py`: Wine's
 MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through the same GDI path, Liberation set
 in Arial's cells), with their licences; no original font ships. From the repository, without `--fonts`, `assets.py`
 still draws the machine's own MS Sans Serif and Arial. `tools/release/font_compare.py` measures the difference

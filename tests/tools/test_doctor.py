@@ -168,6 +168,13 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("needs at least 3.10", text)
 
+    def test_python_3_10_runs_everything_but_the_reoserv_import(self):
+        code, text = run(full_machine(python=(3, 10, 12)), "--for", "e2e")
+        self.assertEqual(code, 0, text)
+        self.assertIn("opt  Python 3.11 for verity_worldtool.py import --source reoserv: 3.10.12 (REOSERV's", text)
+        code, text = run(full_machine(), "--for", "e2e")
+        self.assertIn("ok   Python 3.11 for verity_worldtool.py import --source reoserv: 3.12.2", text)
+
 
 if __name__ == "__main__":
     unittest.main()

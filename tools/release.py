@@ -11,12 +11,14 @@ Builds, then packs, into out/release/ (or --out):
   eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, egfpatch.py, soundfont.py,
                                              startup-assets.json, startup-assets-0.3.29k.json) with the
                                              client's faces drawn from freely licensed fonts
-                                             (tools/release/fonts.py), for any OS with Python
+                                             (tools/release/fonts.py), and the world tool
+                                             (verity_worldtool.py, worldimport/), for any OS with Python
   SHA256SUMS                                 the packages' SHA-256
 Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
 LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time. The presets/ folder's
 per-version files (docs/VERSIONS_PLAN.md, 3.4) go where what they configure is: a preset's setup.ini and
-verity-site.json in the web package, its verity.ini.fragment in the server packages.
+verity-site.json in the web package, its verity.ini.fragment in the server packages. From 1.3.0 the server packages
+and the tools package also hold the migration guide, docs/MIGRATING_FROM_EOSERV.md.
 
 VERSION (the repository's VERSION file) is the one source of the version: the CMake projects read it, the server and
 the dbtool print it, the page's verity-version.json carries it. Packing checks each build says the same.
@@ -128,12 +130,38 @@ WEB_SITE = ("site/index.html", "site/verity_client.js", "site/verity_client.wasm
             "site/verity-build.js", "site/verity-site.json", "site/verity-version.json")
 # 1.1.0 (docs/VERSIONS_PLAN.md): the 0.3 graphics updates' module, 0.3.29K's start-up list, and the presets.
 TOOLS_SINCE_1_1 = ("egfpatch.py", "startup-assets-0.3.29k.json")
+# 1.3.0: the world tool (docs/server/EOSERV_IMPORT.md 8.1), its package of modules beside it.
+WORLD_MODULES = ("__init__.py", "eo.py", "eoserv.py", "eoserv_config.py", "eqf.py", "owneronly.py", "pubs.py",
+                 "quests.py", "report.py", "reoserv.py", "reoserv_json.py", "serverpubs.py")
+TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for name in WORLD_MODULES)
+# 1.3.0: the migration guide (docs/MIGRATING_FROM_EOSERV.md), in the tools package and in both server packages: an
+# operator moving a server starts from either.
+GUIDE = "MIGRATING_FROM_EOSERV.md"
+GUIDE_SINCE_1_3 = (GUIDE,)
+# 1.3.0: the Compose stack that runs a release's Linux programs (docs/server/DOCKER.md, lane A's), copied
+# unchanged from server/docker/ into the Linux tarball, as {path in the package: file in server/docker/}. The one
+# list to change. compose.release.yml builds with the package folder as its context, so the folder's .dockerignore
+# keeps docker/secrets/ out of the build.
+DOCKER_SOURCE = REPO / "server" / "docker"
+DOCKER_LAYOUT = {
+    ".dockerignore": "release-root.dockerignore",
+    "docker/compose.yml": "compose.yml",
+    "docker/compose.release.yml": "compose.release.yml",
+    "docker/Dockerfile.release": "Dockerfile.release",
+    "docker/Dockerfile.release.dockerignore": "Dockerfile.release.dockerignore",
+}
+DOCKER_SINCE_1_3 = tuple(DOCKER_LAYOUT)
 # 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
 # one client (3.3), and each page's verity-version.json is its own build's.
 SITE_0329K = "site-0.3.29k"
 WEB_SITE_0329K = tuple(f"{SITE_0329K}/{name}" for name in (
     "index.html", "verity_client-0.3.29k.js", "verity_client-0.3.29k.wasm", "verity-loader.js", "verity-build.js",
     "verity-site.json", "verity-version.json"))
+# 1.3.0: each page's icons and web app manifest (branding/README.md), as client/web holds them.
+PAGE_ICONS = ("verity.webmanifest", "icons/favicon.svg", "icons/favicon-16.png", "icons/favicon-32.png",
+              "icons/apple-touch-icon-180.png", "icons/icon-192.png", "icons/icon-512.png",
+              "icons/icon-maskable-512.png")
+WEB_ICONS_SINCE_1_3 = tuple(f"{folder}/{name}" for folder in ("site", SITE_0329K) for name in PAGE_ICONS)
 PRESETS = REPO / "presets"
 PRESET_VERSIONS = ("0.0.28", "0.3.29k", "0.3.29k-extended")
 # 1.2.0: the 0.3.29K client with its fixes on and the server's 0.3 extras (presets/0.3.29k-extended/README.txt).
@@ -153,25 +181,29 @@ SERVER_PRESETS_1_2 = tuple(f"presets/{v}/{name}" for v in PRESETS_SINCE_1_2
 PACKAGES = {
     "windows": Package("server-windows-x64", "zip",
                        COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe",
-                                                         "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                                                         "presets/*/verity.ini.fragment", "presets/*/README.txt",
+                                                         GUIDE),
                        COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
-                       (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
+                       (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2), ("1.3.0", GUIDE_SINCE_1_3))),
     "linux": Package("server-linux-x64", "tar.gz",
                      COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool",
-                                                       "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                                                       "presets/*/verity.ini.fragment", "presets/*/README.txt",
+                                                       GUIDE) + DOCKER_SINCE_1_3,
                      COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
-                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
+                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2),
+                      ("1.3.0", GUIDE_SINCE_1_3 + DOCKER_SINCE_1_3))),
     "web": Package("web", "zip",
-                   COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
+                   COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K + WEB_ICONS_SINCE_1_3
                    + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
                       "presets/*/verity-site.json", "presets/*/README.txt"),
                    COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",),
-                   (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2))),
+                   (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2),
+                    ("1.3.0", WEB_ICONS_SINCE_1_3))),
     "tools": Package("tools", "zip",
-                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1
+                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1 + TOOLS_SINCE_1_3 + GUIDE_SINCE_1_3
                      + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
                      COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"),
-                     (("1.1.0", TOOLS_SINCE_1_1),)),
+                     (("1.1.0", TOOLS_SINCE_1_1), ("1.3.0", TOOLS_SINCE_1_3 + GUIDE_SINCE_1_3))),
 }
 
 
@@ -422,6 +454,9 @@ def tools_files(ver: str, fonts: dict[str, bytes]) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "tools" / "QUICKSTART.md")
     for name in ("assets.py", "egfpatch.py", "soundfont.py", "startup-assets.json", "startup-assets-0.3.29k.json"):
         files[name] = read(REPO / "client" / "tools" / name)
+    for name in TOOLS_SINCE_1_3:
+        files[name] = read(REPO / "client" / "tools" / name)
+    files[GUIDE] = read(REPO / "docs" / GUIDE)
     files["LICENSE-GeneralUser-GS.txt"] = music_licence()
     files.update(fonts)
     return files
@@ -476,9 +511,17 @@ def preset_files(names: tuple[str, ...]) -> dict[str, bytes]:
     return files
 
 
-def server_files(ver: str, binaries: dict[str, Path]) -> dict[str, bytes]:
+def server_files(ver: str, binaries: dict[str, Path], docker: bool = False) -> dict[str, bytes]:
+    """`docker`: the Linux tarball, which from 1.3.0 also holds the Compose stack for its programs (DOCKER_LAYOUT)."""
     files = common_files(ver, REPO / "tools" / "release" / "server" / "QUICKSTART.md")
+    if docker and version_key(ver) >= version_key("1.3.0"):
+        for packed, name in DOCKER_LAYOUT.items():
+            path = DOCKER_SOURCE / name
+            if not path.is_file():
+                raise ReleaseError(f"{path}: missing (the Linux tarball's Docker files come from server/docker/)")
+            files[packed] = path.read_bytes()
     files.update(preset_files(PRESET_SERVER + (PRESET_README,)))
+    files[GUIDE] = read(REPO / "docs" / GUIDE)
     files["config/verity.example.ini"] = read(REPO / "server" / "config" / "verity.example.ini")
     for schema in ("schema.sqlite.sql", "schema.mysql.sql"):
         files[f"sql/{schema}"] = read(REPO / "server" / "sql" / schema)
@@ -516,6 +559,8 @@ def site_files(ver: str, folder: str, build: Path, program: str, client: str) ->
     that client (its verity-site.json), and without test hooks."""
     names = ["index.html", f"{program}.js", f"{program}.wasm", "verity-site.json", "verity-version.json"]
     names += sorted(path.name for path in build.glob("verity-*.js"))
+    if version_key(ver) >= version_key("1.3.0"):
+        names += PAGE_ICONS
     files = {f"{folder}/{name}": read(build / name) for name in names}
     stamped = json.loads(files[f"{folder}/verity-version.json"])
     if stamped.get("version") != ver:
@@ -594,7 +639,8 @@ def main(argv: list[str]) -> int:
             "verity-dbtool.exe": WINDOWS_BUILD / "verity-dbtool.exe"}), when)]
         if not args.no_linux:
             targets.append(pack(args.out, ver, "linux", server_files(ver, {
-                "verity-server": LINUX_BUILD / "verity-server", "verity-dbtool": LINUX_BUILD / "verity-dbtool"}), when))
+                "verity-server": LINUX_BUILD / "verity-server", "verity-dbtool": LINUX_BUILD / "verity-dbtool"},
+                docker=True), when))
         targets.append(pack(args.out, ver, "web", web_files(ver), when))
         fonts = draw_fonts()
         targets.append(pack(args.out, ver, "tools", tools_files(ver, fonts), when, fonts))
