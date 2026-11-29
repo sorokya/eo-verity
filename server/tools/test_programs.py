@@ -11,8 +11,8 @@ or port. test_quick.py runs it with the build's programs; alone:
    both listeners off, which the settings refuse (exit code 2, "nothing to listen on"), so the server stops before it
    opens a port; a file named logs stops it with its own message.
 
-The live flows (dbtool_flow.py and folder_flow.py, in check.py) do the same with accounts and a token a running server
-made, and a server that starts and listens.
+The live flows (dbtool_flow.py and folder_flow.py, in verity-check --root) do the same with accounts and a token a
+running server made, and a server that starts and listens.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check  # noqa: E402
+import runner  # noqa: E402  (the shared child-process helpers)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
 import db as import_source  # noqa: E402
@@ -42,7 +42,7 @@ TOKENS = [("a" * 64, 2, 5, 1700000000, 1700000300), ("b" * 64, 1, 3, 1700000010,
 def run(program: str, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None,
         ) -> subprocess.CompletedProcess:
     return subprocess.run([program, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=120, **check.low_priority_kwargs())
+                          text=True, encoding="utf-8", errors="replace", timeout=120, **runner.low_priority_kwargs())
 
 
 def rows(db: Path, table: str) -> list[tuple]:
