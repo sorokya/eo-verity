@@ -345,6 +345,7 @@ class Translated:
     version: int = 0
     states: dict = field(default_factory=dict)  # state name -> index
     counters: dict = field(default_factory=dict)  # state name -> counter slot of its one KilledNpcs rule
+    source_states: list = field(default_factory=list)  # the source's state names, lower case, in its file's order
 
 
 @dataclass
@@ -522,9 +523,18 @@ class _Translation:
             kills = [i for i, rule in enumerate(state.rules) if rule[0] == "KilledNpcs"]
             if len(kills) == 1:
                 counters[state.name] = kills[0]
+        states = {s.name: i for i, s in enumerate(built)}
+        # The database import looks a character's progress up by the source's state names (EOSERV keeps the name,
+        # REOSERV its index in source_states): a state written under another name (a keyword of the original's) is
+        # found by its source name as well. No written name is a source name, so none is taken twice.
+        for source, written in self.names.items():
+            if source != written:
+                states[source] = states[written]
+                if written in counters:
+                    counters[source] = counters[written]
         return Translated("approximate" if self.notes else "exact", differences=list(self.notes),
-                          text=text.encode("latin-1"), version=version,
-                          states={s.name: i for i, s in enumerate(built)}, counters=counters)
+                          text=text.encode("latin-1"), version=version, states=states, counters=counters,
+                          source_states=[s.name for s in q.states])
 
     def finisher_state(self, finisher: str) -> str:
         """The state a rule moves to for End(), Reset() or ResetDaily(): the source's end or done when it has one

@@ -18,7 +18,13 @@
         "reward": 3,
         "done": 4
       },
-      "counters": {}
+      "counters": {},
+      "source_states": [
+        "begin",
+        "fetch",
+        "back",
+        "reward"
+      ]
     },
     "2": {
       "id": 2,
@@ -31,7 +37,15 @@
         "home": 4,
         "end": 5
       },
-      "counters": {}
+      "counters": {},
+      "source_states": [
+        "begin",
+        "walk",
+        "field",
+        "away",
+        "home",
+        "end"
+      ]
     },
     "7": {
       "id": 7,
@@ -44,7 +58,12 @@
       },
       "counters": {
         "hunt": 1
-      }
+      },
+      "source_states": [
+        "begin",
+        "hunt",
+        "report"
+      ]
     }
   },
   "pub_counts": {

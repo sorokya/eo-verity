@@ -1122,8 +1122,10 @@ class QuestTest(Folder):
                 self.assertEqual(len(found), 1, source)
                 self.assertIn(entry["reason"], found[0]["detail"])
                 continue
-            self.assertEqual(world_map[str(entry["id"])], {k: entry[k] for k in ("id", "version", "states",
-                                                                                 "counters")})
+            mapped = dict(world_map[str(entry["id"])])
+            source_states = mapped.pop("source_states")
+            self.assertEqual(mapped, {k: entry[k] for k in ("id", "version", "states", "counters")})
+            self.assertTrue(source_states and all(name in mapped["states"] for name in source_states), source)
             approximate = [i for i in self.issues(report, "quest_approximate") if i["file"] == f"data/quests/{source}"]
             self.assertEqual(len(approximate), 1 if entry["class"] == "approximate" else 0, source)
             self.assertEqual(os.path.isfile(os.path.join(self.to, "quests-source", source)),
@@ -1221,8 +1223,23 @@ class QuestTest(Folder):
         self.assertEqual(back.states[0].desc, "DESC ")
         self.assertEqual([a[1][1] for a in back.states[0].actions[:3]], [") ", "99999999999 ", "say 'hi'"])
         self.assertEqual(back.states[0].actions[3][1][2], "a, b; (c) {d}")  # kept whole inside its quotes
-        self.assertEqual(t.states, {"begin": 0, "state_state": 1})  # a state named like a keyword is renamed
+        # A state named like a keyword is renamed, and found by its source name as well.
+        self.assertEqual(t.states, {"begin": 0, "state_state": 1, "state": 1})
+        self.assertEqual(t.source_states, ["begin", "state"])
         self.assertEqual(len(t.differences), 6)
+
+    def test_source_states_are_the_source_files_order(self):
+        # REOSERV keeps a character's progress as the index of its state in the source file: source_states is that
+        # order, before the translation moves begin first and adds its own states; each name maps through states.
+        t = quest('state Two { desc "Two" action ShowHint("two") rule TalkedToNpc(1) goto Version }\n'
+                  'state begin { desc "Begin" rule TalkedToNpc(1) goto two }\n'
+                  'state version { desc "Last" action End() }')
+        self.assertNotEqual(t.cls, "untranslatable", t.reason)
+        self.assertEqual(t.source_states, ["two", "begin", "version"])
+        self.assertEqual(t.states["begin"], 0)  # the original starts at its first state
+        self.assertTrue(all(name in t.states for name in t.source_states))
+        self.assertEqual(t.states["version"], t.states["version_state"])  # renamed, found by both names
+        self.assertEqual(len(set(t.states.values())), len(t.states) - 1)  # only the renamed state has two names
 
     def test_what_cannot_be_expressed(self):
         cases = {

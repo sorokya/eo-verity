@@ -889,7 +889,8 @@ These are fixed. A change updates this document first, and both tools with it.
   "default_home": 0,
   "homes": { "newbland": 0, "aeven": 1 },
   "quests": {
-    "12": { "id": 34, "version": 1, "states": { "begin": 0, "killrats": 1 }, "counters": { "killrats": 0 } }
+    "12": { "id": 34, "version": 1, "states": { "begin": 0, "killrats": 1, "done": 2 },
+            "counters": { "killrats": 0 }, "source_states": [ "killrats", "begin" ] }
   },
   "pub_counts": { "eif": 1200, "enf": 300, "esf": 80, "ecf": 15 }
 }
@@ -899,6 +900,13 @@ These are fixed. A change updates this document first, and both tools with it.
 - `quests`: by source quest id, the translated quest's id (its NPC's vendor id), its version, each state name
   (lower case) to its index, and each counting rule to a counter slot from 0 to 4. A quest that was not translated is
   absent.
+  - `source_states` (optional; readers ignore keys they do not know, so it needs no new `format`): the source
+    quest's state names, lower case, in the order of its file, before the translation moves `begin` first and adds
+    states of its own (`done` above). REOSERV keeps a character's progress as an index into that order. Every name in
+    it is a key of `states`.
+  - A source state whose name is a keyword of the original's (`questname`, `version`, `state`) is written under a
+    new name (`state_state`); `states` and `counters` hold it under both names, so progress kept by the source's
+    name is found.
 - `pub_counts`: lets the database import flag item, NPC and spell ids past the pubs (`item_unknown`).
 - A change bumps `format`. `verity-dbtool` refuses a format it does not know (exit 5).
 

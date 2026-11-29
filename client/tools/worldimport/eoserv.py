@@ -728,7 +728,7 @@ class WorldImport:
                 continue
             self.files[f"quests/{quest_id:05d}.txt"] = result.text
             self.quest_map[str(quest_id)] = {"id": quest_id, "version": result.version, "states": result.states,
-                                             "counters": result.counters}
+                                             "counters": result.counters, "source_states": result.source_states}
             r.count("quests", written=1)
             if result.cls == "approximate":
                 self.copies.append((path, "quests-source/" + name))
