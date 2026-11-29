@@ -14,6 +14,7 @@ author to approve. Each quirk below is listed with the code that has it and wher
 | The bank deposit's limit is a balance over 100000000000, which the 32-bit balance can never hold, so the check never refuses a deposit, even one that takes the balance past 2^31 | `Packets.cpp`, the bank deposit (`OP_BANK AC_ADD`) | server ADAPTATIONS A-WARN-1 (the comparison kept as written) |
 | A login with the account name in another case works: the account lookup compares names without case (MySQL's case-insensitive collation) | `Packets.cpp`, the login (`WHERE account = '...'`); `MYSQL_CI` on SQLite | [docs/server/SCHEMA.md](server/SCHEMA.md) (the `MYSQL_CI` collation) |
 | A query that repeats one of the same player and kind still queued, or run within about 25 ms, is dropped | `Mysqltask.cpp`, `mySQLbuffer::EnqueueTask` | [docs/server/SEMANTICS.md](server/SEMANTICS.md) S-DBDEDUPE |
+| The item file's last record reads as type 0 (static), whatever type it was given: that item can't be equipped, and no other use that goes by an item's type works for it. Kept because the port is faithful to the original | `Itemvalues.cpp`, `ItemValues::GetType` (it answers only while `GetCount() > item_id`) | world_tests `WorldQuirks.TheItemFilesLastRecordReadsAsTypeZero`; the other world tests end their item lists with a filler record (`v03_items_test.cpp`, `v03_player_test.cpp`, `v03_shop_test.cpp`) |
 
 ## Client
 

@@ -7,8 +7,10 @@ What it runs (docs/server/BUILD.md "The developer suite"):
   2. ctest on that build, without the tests that open a socket or start a process (QUICK_EXCLUDED below; they stay in
      check.py's gate): the compat runtime against the C++Builder 5 measurements, the server's new code, the original
      units' rules, and world_tests, the whole server in the test process driven through its packets on authored data.
-  3. the Python tools' own unit tests (test_*.py next to this file).
-Nothing here needs the game data, the archive, a network, a port or another process. A test that needs an input it
+  3. the Python tools' own unit tests (test_*.py next to this file), with VERITY_DBTOOL and VERITY_SERVER naming the
+     build's programs for test_programs.py (verity-dbtool and verity-server on temporary folders, no port).
+Nothing here needs the game data, the archive, a network or a port, and no process but the build's own programs is
+started. A test that needs an input it
 does not have says so: each such test is printed as "SKIPPED: <what>: needs <input>". The last line is
 "test_quick: OK (<seconds> s)" with exit code 0, or "test_quick: FAILED: <step>" with exit code 1.
 
@@ -139,8 +141,12 @@ def main() -> int:
         for line in grouped(skipped_lines(output)):
             print(line, flush=True)
         print("== python tools", flush=True)
+        programs = REPO / "build" / args.preset / "server"
+        exe = ".exe" if check.IS_WINDOWS else ""
+        tools_env = {**env, "VERITY_DBTOOL": str(programs / f"verity-dbtool{exe}"),
+                     "VERITY_SERVER": str(programs / f"verity-server{exe}")}
         for test in python_tests:
-            check.run([sys.executable, "-I", str(test)], env)
+            check.run([sys.executable, "-I", str(test)], tools_env)
     except SystemExit as failure:
         print(str(failure), flush=True)
         return 1

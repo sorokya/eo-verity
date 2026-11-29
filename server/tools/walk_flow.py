@@ -53,6 +53,10 @@ SLOW_SPAWN_KIND = 7
 SNAKE = 6
 # How long a check may look for its npc: map 1's snakes spawn 30 s after the server starts (its map file).
 DEADLINE_S = 90
+# The character that hunts snakes: enough HP to outlive any hunt. With constitution 40 and 60 HP the snakes around
+# it killed it in one run in six: the server warped it to the respawn map (MAP REQUEST), and the hunt saw no more
+# snakes. Max HP is the base plus constitution x 1.25 below level 10 (Player::CalculateHP_TP_SP), so at least 500 here.
+FIGHTER = {"stat_constitution": 400, "hp_now": 500}
 
 failures: list[str] = []
 
@@ -90,7 +94,7 @@ def parse_refresh(data: bytes, name: bytes) -> View:
                                                   eo.dec_number(data[pos + 4:pos + 5]))
         pos += 6
     if own is None:
-        raise SystemExit(f"the refresh does not list {name!r}")
+        raise SystemExit(f"the refresh does not list {name!r}: it has left the map (died, or warped)")
     return View(own[0], own[1], npcs)
 
 
@@ -267,6 +271,7 @@ def join(server: Server, db: Path, label: str, columns: dict[str, int | str],
     name = f"walker{label}".encode()
     s = eo.Session.websocket("127.0.0.1", server.ws)
     s.init(version=version)
+    s.answer_pings = True  # the join may outlast two pings (eoproto.SILENCE_S), which the server would remove it for
     create(s, account, b"secret1")
     if login(s, account, b"secret1") != eo.LOGIN_OK:
         raise SystemExit(f"login {account!r} failed")
@@ -276,6 +281,7 @@ def join(server: Server, db: Path, label: str, columns: dict[str, int | str],
     place(db, character, columns)
     s = eo.Session.websocket("127.0.0.1", server.ws)
     s.init(version=version)
+    s.answer_pings = True
     if login(s, account, b"secret1", until_gone=True) != eo.LOGIN_OK:
         raise SystemExit(f"second login {account!r} failed")
     enter(s, character)
@@ -326,8 +332,7 @@ def refused_step(a, refresh: bool) -> None:
 
 
 def first_swing(a) -> None:
-    server, c, db = session(a, "swing", {}, {"nav_map": 1, "nav_x": 12, "nav_y": 9, "stat_constitution": 40,
-                                             "hp_now": 60})
+    server, c, db = session(a, "swing", {}, {"nav_map": 1, "nav_x": 12, "nav_y": 9, **FIGHTER})
     try:
         deadline = time.monotonic() + DEADLINE_S
         while time.monotonic() < deadline:

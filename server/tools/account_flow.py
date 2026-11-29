@@ -47,9 +47,10 @@ def create(s: eo.Session, name: bytes, password: bytes) -> dict:
     form = (eo.enc_number(session_id, 2) + bytes([eo.BREAK]) +
             eo.fields(name, password, b"Real Name", b"Location", b"mail@example.com", b"serialc", b"serialh"))
     # account_create_cooldown is 6 after the request and must be down to 4 when the create's query returns, or the
-    # original drops the create without a word (Packets.cpp, DbQueryType_AccountCreate); it counts down once a game
-    # second, which runs long on a starved server. The request is sent again until it is answered, as a player
-    # presses Create again (eoproto Session.request); its own result sets the cooldown back to 6, so a copy is dropped.
+    # original drops the create without a word (Packets.cpp, DbQueryType_AccountCreate): the create waits it out
+    # (eoproto.CREATE_COOLDOWN_S), and is sent again only after a long silence (eoproto Session.request). A copy that
+    # comes after the account is made would drop the connection: its query finds the account (RecordCount > 0).
+    time.sleep(eo.CREATE_COOLDOWN_S)
     return {"check": {"tail": "OK"},
             "create": reply_code(s.request(eo.OP_ACCOUNT, eo.AC_NEW, form, reply=(eo.OP_ACCOUNT, eo.AC_RESULT)))}
 

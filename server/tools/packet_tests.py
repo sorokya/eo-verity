@@ -247,6 +247,7 @@ def run_test(a, path: Path) -> str:
                 form = (eo.enc_number(eo.dec_number(checked[:2]), 2) + bytes([eo.BREAK]) +
                         eo.fields(name, password, b"Real Name", b"Location", b"mail@example.com", b"serialc",
                                   b"serialh"))
+                time.sleep(eo.CREATE_COOLDOWN_S)  # the check's cooldown (account_flow.create)
                 created = s.request(eo.OP_ACCOUNT, eo.AC_NEW, form, reply=(eo.OP_ACCOUNT, eo.AC_RESULT))
                 if eo.dec_number(created[:2]) != eo.ACCOUNT_CREATED:
                     raise Mismatch(f"account {name!r}: the create says {created.hex(' ')}")

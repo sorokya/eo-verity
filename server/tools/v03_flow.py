@@ -107,7 +107,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
 from account_flow import create  # noqa: E402
 from resume_flow import login  # noqa: E402
-from walk_flow import ANSWER_S, DEADLINE_S, SNAKE, beside, join, session, start, towards  # noqa: E402
+from walk_flow import ANSWER_S, DEADLINE_S, FIGHTER, SNAKE, beside, join, session, start, towards  # noqa: E402
 
 OP_ITEM = eo.OP_ITEM
 OP_PLAYER = 23
@@ -460,7 +460,7 @@ def boss_bar(a) -> None:
         # the watchers first, each reading from then on
         mate = Watcher(join(server, db, "mate", start_at, version=(0, 3, 29)))
         oldie = Watcher(join(server, db, "olden", start_at))
-        c = join(server, db, "boss", {**start_at, "stat_constitution": 40, "hp_now": 60}, version=(0, 3, 29))
+        c = join(server, db, "boss", {**start_at, **FIGHTER}, version=(0, 3, 29))
         c.s.answer_pings = True
         hits, kill = [], None
         # The snakes wander, and the walk to one is most of the time (towards: a wall only costs the try), so the
@@ -781,8 +781,7 @@ def captcha(a) -> None:
     b = bossed_root(a, SNAKE)
     env = {"VERITY_GAME_CLIENTS": "0.0.28, 0.3.29", "VERITY_V03_CAPTCHA_KILLS": "1",
            "VERITY_V03_CAPTCHA_REWARD_EXP": "77"}
-    server, c, db = session(b, "quiz", env, {"nav_map": 1, "nav_x": 12, "nav_y": 9, "stat_constitution": 40,
-                                            "hp_now": 60}, version=(0, 3, 29))
+    server, c, db = session(b, "quiz", env, {"nav_map": 1, "nav_x": 12, "nav_y": 9, **FIGHTER}, version=(0, 3, 29))
     try:
         c.s.answer_pings = True
         kills = []  # (the experience after the kill, the captcha packets with it)
@@ -1209,7 +1208,7 @@ def switches_off(a) -> None:
     # boss_bars = off: hits on a boss give no BOSS packet
     b = bossed_root(a, SNAKE)
     server, c, db = session(b, "nobar", {**mixed, "VERITY_V03_BOSS_BARS": "off"},
-                            {**place_at, "stat_constitution": 40, "hp_now": 60}, version=(0, 3, 29))
+                            {**place_at, **FIGHTER}, version=(0, 3, 29))
     try:
         c.s.answer_pings = True
         hits, bars = 0, []

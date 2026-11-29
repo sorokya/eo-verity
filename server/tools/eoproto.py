@@ -62,9 +62,21 @@ V03_REQUESTS = [
     (OP_ADMIN, AC_GET, "the #item and #npc lookups"),
 ]
 
-# Request: how long a request waits for its reply before it is sent again, and for how long in all.
+# Request: how long after a "not yet" reply (again_on) it is asked again, how long it waits for any reply before it is
+# sent again, and for how long in all. A copy of a request the server took but has not answered yet (its database is
+# slow on a busy host) can drop the connection in the original: a second LOGIN REQUEST once the account is logged in,
+# a second CHARACTER NEW while the first one's name is pending (Packets.cpp; pending_char_name). So a request is sent
+# again only after a silence no slow database explains; the one silent drop a flow meets, the create cooldown, is
+# waited out first (CREATE_COOLDOWN_S).
 RESEND_S = 3.0
+SILENCE_S = 20.0
 REQUEST_S = 60.0
+# account_create_cooldown: 6 after an account check or create, and a create while it is over 4 is dropped without a
+# word (Packets.cpp OP_ACCOUNT, OP_CHARACTER AC_NEW). It counts down once a game second: every 10 Game_Tick calls,
+# each 10 timer ticks of 15.625 ms (S-TIMER), so 1.5625 s. Two of them take at most 3.125 s, so 4 s pass before the
+# next create on the same connection; on a starved server, where they run longer still, the create may still be
+# dropped, and is then sent again after SILENCE_S.
+CREATE_COOLDOWN_S = 4.0
 
 LOGIN_WRONG_USER = 1
 LOGIN_WRONG_PASSWORD = 2
@@ -334,15 +346,17 @@ class Session:
                 return data
 
     def request(self, family: int, action: int, data: bytes, reply: tuple[int, int] | None = None,
-                again_on: tuple[bytes, ...] = (), every: float = RESEND_S, timeout: float = REQUEST_S) -> bytes:
+                again_on: tuple[bytes, ...] = (), every: float = RESEND_S, silence: float = SILENCE_S,
+                timeout: float = REQUEST_S) -> bytes:
         """Sends a request and returns its reply (`reply`: family and action, by default the family's RESULT).
 
         The original answers some requests only when it is ready for them and drops the others without a word: a
         create inside the create cooldown (it counts down once a game second, which runs long on a starved server),
         and a query the database queue drops (the same kind from the same player as the one it last ran, until its
-        thread has slept 25 ms after it). A request with no reply within `every` seconds is sent again, as a player
-        presses the button again. A reply whose data starts with one of `again_on` (a "not yet", such as LoggedIn
-        while the server still removes the account's last connection) is also asked again after `every` seconds.
+        thread has slept 25 ms after it). A request with no reply within `silence` seconds is sent again, as a player
+        presses the button again (not sooner: see SILENCE_S). A reply whose data starts with one of `again_on` (a
+        "not yet", such as LoggedIn while the server still removes the account's last connection) is asked again after
+        `every` seconds.
         Each is a request the original ignores or refuses with no change, so asking again is what a player does; a
         late copy of a reply to a request sent twice is dropped (expect). TimeoutError after `timeout` seconds."""
         family_out, action_out = reply or (family, AC_RESULT)
@@ -350,7 +364,7 @@ class Session:
         sent_again = False
         while True:
             self.send(family, action, data)
-            wait_end = min(end, time.time() + every)
+            wait_end = min(end, time.time() + silence)
             try:
                 answer = self.expect(family_out, action_out, max(0.1, wait_end - time.time()))
             except TimeoutError:

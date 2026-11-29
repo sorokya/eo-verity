@@ -132,7 +132,10 @@ The quick check a developer runs while working, from a fresh clone (`tools/test.
 It configures and builds the primary preset once (windows-clang, linux-clang elsewhere), runs ctest on it, then the
 Python tools' own tests (`server/tools/test_*.py`). About 50 s on a built tree; a first build adds the compile. It
 needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no archive, no network, no
-port, no other process. The last line is `test_quick: OK (<seconds> s)` or `test_quick: FAILED: <step>`.
+port. The only processes it starts are the build's own two programs, on temporary folders
+(`server/tools/test_programs.py`): verity-dbtool's init, import, export and verify, and verity-server making logs/ and
+stopping at its settings before it opens a port. The last line is `test_quick: OK (<seconds> s)` or
+`test_quick: FAILED: <step>`.
 
 - `world_tests` is its core: the whole server in the test process (tests/server/world). TGUI is built as the server
   builds it (LoadMainForm, FormCreate) in a fresh folder under the test's working folder, connections are in-process
@@ -147,6 +150,9 @@ port, no other process. The last line is `test_quick: OK (<seconds> s)` or `test
 - A test that needs an input it does not have prints `SKIPPED: <what>: needs <input>`, one line per input (for
   example the MariaDB backend's tests: `needs VERITY_TEST_MYSQL=host:port`); a skip that only another build can run
   says `needs another build (...)`.
+
+docs/server/COVERAGE.md maps each ADAPTATIONS.md row and each server CHANGELOG item to its tests, in this suite and
+in the gate; a row is never covered by a live flow alone.
 
 The long gates stay the release gates: check.py below (every compiler, the sanitizers, the live flows with `--root`,
 the fuzzer, the lockstep replays).

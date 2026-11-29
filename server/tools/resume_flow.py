@@ -101,8 +101,11 @@ def new_character(s: eo.Session, name: bytes) -> int:
     s.send(OP_CHARACTER, eo.AC_REQUEST, b"NEW")
     asked = s.expect(OP_CHARACTER, eo.AC_RESULT)
     session = eo.dec_number(asked[:2])
-    # The same create cooldown as an account's (account_flow.create): sent again until it is answered.
+    # The same create cooldown as an account's (account_flow.create), which an account made on this connection set:
+    # waited out, and sent again only after a long silence, since a copy while the first is pending drops the
+    # connection (pending_char_name, eoproto.SILENCE_S).
     form = eo.enc_number(session, 2) + bytes([1, 254, 2, 254, 1, 254, 1, 254, 255]) + name + bytes([255])
+    time.sleep(eo.CREATE_COOLDOWN_S)
     started = time.time()
     data = s.request(OP_CHARACTER, AC_NEW, form, reply=(OP_CHARACTER, eo.AC_RESULT))
     resent = s.stale == (OP_CHARACTER, eo.AC_RESULT, data)  # request() keeps the reply it got after a resend
@@ -161,6 +164,7 @@ class Player:
 def make_player(ws: int, name: str) -> Player:
     s = connect(ws)
     s.init()
+    s.answer_pings = True  # the join may outlast two pings (eoproto.SILENCE_S), which the server would remove it for
     create(s, name.encode(), b"secret1")
     if login(s, name.encode(), b"secret1") != eo.LOGIN_OK:
         raise SystemExit(f"login {name} failed")
