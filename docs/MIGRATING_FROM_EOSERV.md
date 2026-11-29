@@ -60,7 +60,7 @@ Where the three sources differ:
 |---|---|---|---|
 | `--source` | `eoserv` | `etheos` | `reoserv` |
 | `SOURCE_DIR` holds | `config.ini` and the files it names | `config.ini`, the files it names and `speech.ini` | `config/Config.toml` and `data/` |
-| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, or MySQL/MariaDB (SQL Server is not read in 1.3.0) | MySQL/MariaDB |
+| its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, or MySQL/MariaDB (SQL Server is not read in 1.3.0) | SQLite, or MySQL/MariaDB |
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
@@ -257,6 +257,11 @@ From inside `NEW_DIR`. `--from` names the source database:
 | MySQL or MariaDB | `mysql://USER@HOST:3306/DBNAME`, with the password in `VERITY_IMPORT_PASSWORD` (or `VERITY_IMPORT_PASSWORD_FILE`). A user that can only SELECT is enough |
 
 The target is `--to data/endless_db.sqlite` for SQLite, or `--config config/verity.ini` for MariaDB.
+
+REOSERV: leave out `--source-dir SOURCE_DIR` in this step and the next. Its passwords need no salt, and its homes
+and quests come from `import/world-map.json`. A REOSERV database from before its own migrations (`Account`,
+`Character` ... tables) is refused with exit 5: start REOSERV once, so it brings its database up to date, then run
+the import again.
 
 ```
 SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \

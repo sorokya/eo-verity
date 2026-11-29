@@ -62,8 +62,11 @@ Paths with no tag are in this repository. Claims about the original carry the ma
 | etheos | SQLite, MySQL/MariaDB, SQL Server ([T] `config/database/`, `install_sqlserver.sql`) | 0.7.1: `accounts.password_version`, `password` widened to VARCHAR(64), `command_audit` ([T] `upgrade/0.7.0_to_0.7.1.sql`, `install.sql:4-15`) | `password_version` present |
 | REOSERV | SQLite, MySQL/MariaDB ([R] `README.md`) | legacy PascalCase tables (`Account`, `Character`...); `0001-bootstrap`; `0002-legacy-migrate`; `0003-unique-character-name` ([R] `data/migrations/`) | `accounts.password_hash` present; `Account` present means legacy |
 
-A legacy REOSERV database is refused with a message: start REOSERV once, so its own migrations bring it up to date
-([R] `README.md`, "Database setup"). SQL Server (etheos) is read through a CSV export in step D4
+A legacy REOSERV database is refused, exit 5, with the note "this is a legacy REOSERV database (its Account,
+Character ... tables): start REOSERV once so that its own migrations bring it up to date, then import it" ([R]
+`README.md`, "Database setup"). A REOSERV report's `source.schema` is `reoserv`, or `reoserv-<the newest migration>`
+when REOSERV's `migrations` table is there (`reoserv-0003-unique-character-name`). Without `--source`, the kind is
+told from the tables. SQL Server (etheos) is read through a CSV export in step D4
 ([section 14](#14-delivery-steps)).
 
 The target is EO Verity's `endless_db`, the original's seven tables ([docs/server/SCHEMA.md](SCHEMA.md),
@@ -81,8 +84,8 @@ The target is EO Verity's `endless_db`, the original's seven tables ([docs/serve
 | `serial_c` CHAR(32) | `computer` | `computer` | the ACCOUNT CREATE field the original stores here [code: Packets.cpp:6328, 6343] |
 | `serial_h` CHAR(32) | `hdid` INTEGER | `hdid` | as decimal text [inferred] |
 | `signup` DATE | `created` (Unix time) | `created_at` | |
-| `lastvisit` DATE | `lastused` | (none) | |
-| `ipaddress` CHAR(15) | `lastip`, else `regip` | (none; `history.ip` holds it) | |
+| `lastvisit` DATE | `lastused` | `created_at` | REOSERV keeps no last visit |
+| `ipaddress` CHAR(15) | `lastip`, else `regip` | left empty | REOSERV keeps addresses only in `history`, which is not carried |
 | `banned` | an active `bans` row on the username | an active `bans` row on the account | see 1.6 |
 | `type` CHAR(8) | (none) | (none) | left empty |
 
@@ -149,7 +152,8 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 |---|---|---|
 | EOSERV: `username` set, `expires = 0` | `endl_accounts.banned = 1` | the original's account ban [code: Packets.cpp:839, 872] |
 | EOSERV: `ip` or `hdid` set, `expires = 0` | `endl_banlist` row, `permanent = 1` | `ip` is packed with the first octet in the high byte ([E] `src/socket.cpp:186-194`), stored as a signed int |
-| REOSERV: `duration` NULL | the same two rows | NULL is permanent; otherwise minutes ([R] `src/world/world/admin/ban_player.rs:60-66`) |
+| REOSERV: `duration` NULL or 0 | the same two rows: the account banned, the address on the banlist, with no executor | permanent; otherwise the ban ends at `created_at` + `duration` minutes ([R] `src/world/world/admin/ban_player.rs:60-66`) |
+| REOSERV: an older ban of the same account or address | nothing; `ban_expired_skipped`, "no longer in force: REOSERV reads only the newest ban of an account or an address" | REOSERV reads only the newest |
 | any ban that has expired | nothing | info only |
 | any ban still running, with an end date | nothing; a loss, `ban_timed_not_carried`, that lists it | the original has no end date: every temporary row is reloaded with one fixed duration at each start [code: Banned.cpp:17-27]. Carrying it would make it permanent. The operator re-bans by hand if wanted |
 
@@ -159,8 +163,9 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 |---|---|---|
 | EOSERV | `reports` | no table in the original |
 | etheos | `command_audit` | the same |
-| REOSERV | `account_sessions`, `history`, `character_auto_pickup` | the same; sessions are session state, as EO Verity's resume tokens are |
-| REOSERV | `board_posts` | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]; carried in step D4 |
+| REOSERV | `account_sessions`, `history`, `character_auto_pickup` (`table_not_carried`) | the same; sessions are session state, as EO Verity's resume tokens are |
+| REOSERV | `board_posts` (`table_not_carried`) | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]; carried in step D4 |
+| REOSERV | `migrations` | REOSERV's own bookkeeping; skipped without an issue |
 | all | `endl_resume_tokens` | the target's table stays empty; the server makes it at start-up (SCHEMA.md) |
 
 ## 2. Passwords
@@ -173,7 +178,7 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 | EOSERV with `SeoseCompat = yes` | the same over a Seose transform of the password | | [E] `src/handlers/Login.cpp:41-42` |
 | etheos, `password_version = 1` | hex SHA-256, as EOSERV | the same | [T] `src/hash.hpp:13-33`, `src/loginmanager.cpp:128-160` |
 | etheos, `password_version = 2` (default) | bcrypt, cost `BcryptWorkload` (12) | the same | [T] `src/hash.cpp`, `config/server.ini:61-77` |
-| REOSERV | Argon2id PHC string, RustCrypto defaults (m=19456, t=2, p=1) | `username + password`, no salt | [R] `src/player/player/account/password_hash.rs:3-24` |
+| REOSERV | Argon2id PHC string, RustCrypto defaults (m=19456, t=2, p=1) | the account name as stored + the password, no salt; the typed password is first converted from Windows-1252 to UTF-8, as eolib decodes it | [R] `src/player/player/account/password_hash.rs:3-24` |
 | EO Verity, argon2id | Argon2id PHC (libsodium), same defaults | the original's sanitised password: lower-case, 21 characters dropped | CONFIG.md, Security; [code: Packets.cpp:6159, Mysqlcontrols.cpp:380-394] |
 
 The salt sits in the source server's config, not its database. The importer reads it from the source folder
@@ -399,7 +404,10 @@ what does not translate is a loss with its own issue code ([section 13](#13-not-
 |---|---|---|
 | EOSERV `quest`: "id,State,{progress};" ([E] `src/character.cpp:198-335`) | `questcache` "id:state:version:c1:...:c5:" | the state name becomes the translated quest's state index; counters start at 0 unless the state has exactly one counting rule [inferred: the original's counter slots, Questcounter.cpp] |
 | EOSERV state `end` or `done` ([E] `src/quest.cpp:455-461`) | `questblob` (finished quests) | |
-| REOSERV `character_quest_progress`: `state` index, `npc_kills` JSON, `done_at` | the same | indexes are re-mapped through the translation's state table |
+| REOSERV `character_quest_progress`, no `done_at` | `questcache` at the mapped state | `state` is an index into the source file's order: `source_states[state]` (world-map.json, 14.1), then that name through `states`. A state with one KilledNpcs counter takes the kill count when `npc_kills` names a single NPC; any other kill count, and `player_kills`, are `quest_counter_reset` |
+| REOSERV, `done_at` set and `state` not 0, or `done_at` set, `state` 0 and no completion (End ran) | `questblob` only | |
+| REOSERV, `done_at` set, `state` 0 and `completions` > 0 (ResetDaily ran) | nothing | the original starts the quest again when its NPC is spoken to |
+| REOSERV progress the world map cannot place | nothing | `quest_progress_dropped`: "quest N was not translated", "... gives no source_states ...", or "... past the source quest's N states" |
 | a quest that was not translated | nothing | `quest_progress_dropped` per character |
 
 ## 7. etheos and REOSERV against EOSERV
@@ -457,7 +465,7 @@ MySQL dialect and the password code. (Decided, [section 12](#12-decisions).)
 ### 8.2 verity-dbtool import-eoserv
 
 ```
-verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --source-dir DIR
+verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--source-dir DIR | --salt-file FILE)
                             (--to DB.sqlite | --config config/verity.ini)
                             [--world-map FILE] [--salt-file FILE]
                             [--check | --dry-run] [--report json] [--report-file FILE]
@@ -466,9 +474,9 @@ verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --sourc
 
 | flag | meaning |
 |---|---|
-| `--source` | which reader and which checks |
+| `--source` | which reader and which checks; without it, the kind is told from the source's tables |
 | `--from` | `sqlite:PATH`, `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`), or `mysql://USER@HOST:PORT/DB` (the password from `VERITY_IMPORT_PASSWORD` or `VERITY_IMPORT_PASSWORD_FILE`). The source is opened read-only (SQLite `mode=ro`); a SELECT-only user is recommended |
-| `--source-dir` | the source server's folder, for the salt and `home.ini`; REOSERV: for `Config.toml` |
+| `--source-dir` | EOSERV and etheos: the source server's folder, for the salt and `home.ini`. A REOSERV source needs neither it nor `--salt-file`. With `--source eoserv` or `etheos` and no salt, exit 2 before anything is read |
 | `--to` / `--config` | the target, as the other subcommands take it |
 | `--check` | reads the source and the target, and runs the conversion without hashing: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty), and the same losses a dry run lists (exit 3 when there are any). Writes nothing. Without `--config` the report gives `target.password_hash` as `unknown`: the tool cannot see the server's setting |
 | `--dry-run` | the whole conversion into a scratch SQLite database, then deleted; reports every row-level issue. Exit 3 for losses not accepted, 0 with `--accept-loss` (or a file covering them all). Writes nothing |
