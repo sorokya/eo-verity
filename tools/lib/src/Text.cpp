@@ -9,22 +9,42 @@
 
 namespace verity::tools {
 
+namespace {
+
+// The path for a message: in the narrow encoding, or in UTF-8 when that cannot hold it.
+std::string PathForMessage(const std::filesystem::path& path)
+{
+    try {
+        return path.string();
+    } catch (const std::exception&) {
+        const std::u8string utf8 = path.u8string();
+        return std::string(utf8.begin(), utf8.end());
+    }
+}
+
+} // namespace
+
 std::string ReadFile(const std::filesystem::path& path)
 {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        std::string name;
-        try {
-            name = path.string();
-        } catch (const std::exception&) { // a name the narrow encoding cannot hold: say it in UTF-8
-            const std::u8string utf8 = path.u8string();
-            name.assign(utf8.begin(), utf8.end());
-        }
-        throw std::runtime_error("cannot read " + name);
+        throw std::runtime_error("cannot read " + PathForMessage(path));
     }
     std::ostringstream s;
     s << in.rdbuf();
     return s.str();
+}
+
+void WriteFile(const std::filesystem::path& path, std::string_view bytes)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (out) {
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+    }
+    if (!out) {
+        throw std::runtime_error("cannot write " + PathForMessage(path));
+    }
 }
 
 std::string Lower(std::string s)

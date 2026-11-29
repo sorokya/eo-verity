@@ -16,6 +16,7 @@ add_library(verity_toollib STATIC
     src/ReportEnvelope.cpp
     src/Terminal.cpp
     src/Text.cpp
+    src/TextLines.cpp
     src/ToolMain.cpp)
 target_include_directories(verity_toollib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(verity_toollib PRIVATE unofficial-sodium::sodium tomlplusplus::tomlplusplus)
@@ -24,6 +25,10 @@ if(WIN32)
 endif()
 verity_strict_warnings(verity_toollib)
 verity_semantics(verity_toollib)
+
+# Reproducible Windows builds: the libraries found above, by a path relative to the build folder
+# (cmake/VerityReproducible.cmake).
+verity_reproducible_imports()
 
 if(VERITY_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
@@ -37,6 +42,7 @@ if(VERITY_BUILD_TESTS)
         tests/owneronly_test.cpp
         tests/report_test.cpp
         tests/text_test.cpp
+        tests/textlines_test.cpp
         tests/toolmain_test.cpp)
     target_link_libraries(toollib_tests PRIVATE verity_toollib GTest::gtest GTest::gtest_main)
     verity_strict_warnings(toollib_tests)

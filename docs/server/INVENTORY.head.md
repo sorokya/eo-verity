@@ -1,8 +1,8 @@
 # 0.0.28 GameServer: inventory of the original
 
 Source of record: `endless-online-archive/0.0.x/0.0.28/GameServer` (read-only). The sections headed
-"Generated" are produced by `python -I server/tools/inventory.py <archive>/GameServer all`; regenerate them with
-`server/tools/gen_inventory.py` rather than editing them.
+"Generated" are produced by `verity-inventory <archive>/GameServer all` (tools/inventory); regenerate them with
+`verity-inventory --docs <archive>/GameServer`, run from the repository's root, rather than editing them.
 
 ## Summary
 
