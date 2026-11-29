@@ -17,8 +17,9 @@ What must be identical, and what may differ (the stated exceptions, counted in t
 - free text: why a source pub cannot be read (source_unreadable's detail: Python's errno text against the C++
   tool's own wording), the messages of a run that stops early, and the summary's "site" line (it names the C++
   assets tool); why a quest is not carried and the differences of an approximate one (the details of
-  quest_not_carried and quest_approximate, but their count and the folder they name), and the problem of a
-  translated quest in a verify line (the C++ tool quotes text its own way, where Python showed its repr());
+  quest_not_carried and quest_approximate, but their count and the folder they name), the problem of a
+  translated quest in a verify line, and the name in REOSERV's "new_character.home is ..." (the C++ tool quotes text
+  its own way, where Python showed its repr());
 - rules of the C++ tool's own, where Python's behaviour decided an output. A case that differs is run again on the
   Python side with the C++ rule put in; when that makes it identical, the case is a stated exception of that rule:
     fingerprint-order  the source fingerprint takes the files in the order of their path from the source with '/'
@@ -27,7 +28,16 @@ What must be identical, and what may differ (the stated exceptions, counted in t
     ini-lines          the base's server.ini lines end at CR, LF or CRLF, as the original's TStringList reads them
                        (Python's splitlines() also ended them at \\v, \\f, \\x1c to \\x1e and \\x85);
     speech-round       a speech chance on an exact half percent rounds up, as etheos's inclusive roll puts it
-                       (Python's round() went to the even one).
+                       (Python's round() went to the even one);
+    reoserv-settings   REOSERV's settings are config/Config.toml with config/Config.local.toml over it, each value
+                       as REOSERV's config crate converts it for its field (Python read Config.toml alone, with
+                       int() and str());
+    eolib-numbers      REOSERV's own server pubs are read with eolib's decode_number (Python: the original's,
+                       which ends a number at a 254 or a 0);
+    reoserv-globs      REOSERV loads data/maps/*.emf and data/quests/*.eqf as glob matches them, in the case
+                       written, and a map's name in ASCII digits (Python: any case, any Unicode digit);
+    json-range         a JSON number past a double's range is not JSON to REOSERV (serde_json), where Python read
+                       it as infinity or a big integer.
 
 Exit 0 when everything else is identical, 1 with the first differences when not.
 """
@@ -36,9 +46,11 @@ import argparse
 import contextlib
 import hashlib
 import io
+import decimal
 import json
 import math
 import os
+import re
 import random
 import shutil
 import subprocess
@@ -54,7 +66,7 @@ sys.path.insert(0, os.path.join(REPO, "tests", "tools"))
 
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
-from worldimport import eoserv  # noqa: E402
+from worldimport import eo, eoserv, reoserv, reoserv_json, serverpubs  # noqa: E402
 
 PATH_ARGS = ("--from", "--base", "--to", "--report-file", "--work-dir", "--accept-loss-file")
 MUTATION_TARGETS = ["data/pub/dat001.eif", "data/pub/dtn001.enf", "data/pub/dsl001.esf", "data/pub/dat001.ecf",
@@ -68,7 +80,7 @@ VARIANTS = [[], ["--check"], ["--dry-run"], ["--write-config"], ["--write-config
 # -- the cases --
 
 def capture_suite(cases_dir):
-    """Runs test_worldtool's tests, capturing each EOSERV or etheos import's folder and arguments before it runs."""
+    """Runs test_worldtool's tests, capturing each import's folder and arguments before it runs."""
     import test_worldtool
 
     original = test_worldtool.run_tool
@@ -76,7 +88,7 @@ def capture_suite(cases_dir):
 
     def capturing(*args):
         args = [str(a) for a in args]
-        if args[:1] == ["import"] and value_of(args, "--source") in ("eoserv", "etheos"):
+        if args[:1] == ["import"] and value_of(args, "--source") in ("eoserv", "etheos", "reoserv"):
             case = capture(cases_dir, len(cases), args)
             if case:
                 cases.append(case)
@@ -263,6 +275,130 @@ def quest_cases(cases_dir, seed, count):
     return cases
 
 
+REOSERV_TARGETS = ["config/Config.toml", "data/pub/dat001.eif", "data/pub/dtn001.enf", "data/pub/dsl001.esf",
+                   "data/pub/dat001.ecf", "data/pub/dts001.esf", "data/pub/dsm001.emf", "data/pub/din001.eid",
+                   "data/pub/dtd001.edf", "data/pub/ttd001.etf", "data/news.txt", "data/quests/00001.eqf",
+                   "data/quests/7.eqf", "data/maps/00001.emf"]
+REOSERV_SERVER_PUBS = ("data/pub/dts001.esf", "data/pub/dsm001.emf", "data/pub/din001.eid", "data/pub/dtd001.edf",
+                       "data/pub/ttd001.etf")
+# Config.toml settings the import reads, and values that test how REOSERV's config crate takes them.
+REOSERV_SETTINGS = {
+    ("server", "port"): ('"8077"', '8077', '"+8077"', '" 8077"', '"70000"', '"-1"', 'true', '80.5', '"abc"'),
+    ("server", "max_players"): ('120', '"120"', '12.5', '-2.5', '"yes"', 'false', '99999999999', '"1_000"', '[1, 2]'),
+    ("server", "generate_pub"): ('false', '0', '"no"', '"off"', '0.0', '"maybe"'),
+    ("server", "max_version"): ('"0.3.29"', '"0.0.28"', '0.3', '3', 'true'),
+    ("sln", "server_name"): ('"Caf\\u00e9 Reo"', '"\\u2605 Star"', '42', '1.5', 'false', '1e21'),
+    ("new_character", "spawn_map"): ('2', '"2"', '0', '"0"', '2.5', '0.49999999999999994', '99999999999', 'true',
+                                     '"x"', '[2]'),
+    ("new_character", "spawn_x"): ('6', '300', '-1', '6.5', '"6"'),
+    ("new_character", "home"): ('"Wanderer"', '"Nobody"', '42', 'true', '1.0', '"Caf\\u00e9"'),
+    ("jail", "map"): ('2', '"2"', '1.5', 'false'),
+}
+REOSERV_NAMES = {"data/maps": ("3.EMF", "٣.emf", "0004.emf", "00000.emf", "99999999999.emf", ".emf"),
+                 "data/quests": ("8.EQF", "+9.eqf", "-3.eqf", "0010.eqf", "x.eqf", "99999999999.eqf")}
+JSON_VALUES = ("1e400", "-1", "253", "254", "64009", '"text"', "true", "null", "1.5", "18446744073709551616",
+               "123456789012345678901234567890", "[]", "{}")
+
+
+def set_toml(text, section, key, value):
+    """`text` with section.key set to the TOML literal `value` (added to the section when it has none)."""
+    lines, current, done = text.split("\n"), None, False
+    for i, line in enumerate(lines):
+        if line.startswith("["):
+            if current == section and not done:
+                lines.insert(i, f"{key} = {value}")
+                done = True
+                break
+            current = line.strip("[]")
+        elif current == section and line.split("=")[0].strip() == key:
+            lines[i] = f"{key} = {value}"
+            done = True
+            break
+    if not done:
+        lines += [f"{key} = {value}"] if current == section else [f"[{section}]", f"{key} = {value}"]
+    return "\n".join(lines)
+
+
+def reoserv_cases(cases_dir, seed, count):
+    """REOSERV worlds, half of them as JSON pubs: broken files, settings in every type, Config.local.toml, and
+    file names REOSERV's globs take or not."""
+    rng = random.Random(seed)
+    cases = []
+    for json_pubs in (False, True):
+        pristine = os.path.join(cases_dir, f"pristine-reoserv-{int(json_pubs)}")
+        world.make_reoserv(os.path.join(pristine, "src"), json_pubs)
+        world.make_base(os.path.join(pristine, "base"))
+        for run in range(count):
+            name = f"reo-{'json' if json_pubs else 'bin'}-{run:04d}"
+            folder = os.path.join(cases_dir, name)
+            shutil.copytree(pristine, os.path.join(folder, "root"))
+            src = os.path.join(folder, "root", "src")
+            done = []
+            config = os.path.join(src, "config", "Config.toml")
+            if rng.random() < 0.5:
+                with open(config, encoding="utf-8") as handle:
+                    text = handle.read()
+                for section, key in rng.sample(sorted(REOSERV_SETTINGS), rng.randint(1, 3)):
+                    value = rng.choice(REOSERV_SETTINGS[(section, key)])
+                    if json_pubs and key == "generate_pub":
+                        continue
+                    text = set_toml(text, section, key, value)
+                    done.append(f"{section}.{key}={value}")
+                with open(config, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(text)
+            if rng.random() < 0.3:
+                local = ""
+                for section, key in rng.sample(sorted(REOSERV_SETTINGS), rng.randint(1, 2)):
+                    if key != "generate_pub":
+                        local = set_toml(local, section, key, rng.choice(REOSERV_SETTINGS[(section, key)]))
+                world.write_text(os.path.join(src, "config", "Config.local.toml"), local.strip("\n") + "\n")
+                done.append("local")
+            if rng.random() < 0.3:
+                where = rng.choice(sorted(REOSERV_NAMES))
+                new = rng.choice(REOSERV_NAMES[where])
+                first = sorted(os.listdir(os.path.join(src, *where.split("/"))))[1]
+                shutil.copyfile(os.path.join(src, *where.split("/"), first), os.path.join(src, *where.split("/"), new))
+                done.append(f"{where}/{new}")
+            if json_pubs and rng.random() < 0.5:
+                kinds = sorted(os.listdir(os.path.join(src, "data", "pub")))
+                kind = rng.choice(kinds)
+                files = sorted(os.listdir(os.path.join(src, "data", "pub", kind)))
+                target = os.path.join(src, "data", "pub", kind, rng.choice(files))
+                with open(target, encoding="utf-8") as handle:
+                    value = json.load(handle)
+                keys = sorted(value) if isinstance(value, dict) else []
+                if keys:
+                    key = rng.choice(keys)
+                    value[key] = "@@VALUE@@"
+                    raw = rng.choice(JSON_VALUES)
+                    with open(target, "w", encoding="utf-8", newline="") as handle:
+                        handle.write(json.dumps(value, indent=2).replace('"@@VALUE@@"', raw))
+                    done.append(f"{kind}.{key}={raw}")
+            if rng.random() < 0.4 or not done:
+                targets = [t for t in REOSERV_TARGETS if os.path.isfile(os.path.join(src, *t.split("/")))]
+                rel = rng.choice(targets)
+                path = os.path.join(src, *rel.split("/"))
+                with open(path, "rb") as handle:
+                    data = handle.read()
+                if rel in REOSERV_SERVER_PUBS and len(data) > 3 and rng.random() < 0.5:
+                    # eolib reads a 254 or a 0 as a 0 digit and goes on, where the original ends the number there.
+                    how, data = "pad", bytearray(data)
+                    for _ in range(rng.randint(1, 4)):
+                        data[rng.randrange(3, len(data))] = rng.choice((0, 254))
+                    data = bytes(data)
+                else:
+                    how, data = mutate(rng, data)
+                with open(path, "wb") as handle:
+                    handle.write(data)
+                done.append(f"{how} {rel}")
+            variant = VARIANTS[run % len(VARIANTS)] + (["--quests", "skip"] if run % 4 == 1 else [])
+            args = ["import", "--source", "reoserv", "--from", "@/src", "--base", "@/base", "--to", "@/out",
+                    "--report", "json", "--accept-loss", *variant]
+            cases.append({"name": f"{name} ({'; '.join(done)})", "folder": folder, "args": args})
+        shutil.rmtree(pristine)
+    return cases
+
+
 SPEECH_CHANCES = ("12.5%", "0.5%", "50%", "0.125", "2.5%", "-2.5%", "99.5%", "100.5%", "0.005", "33.333%", "1",
                   "7.5%", "62.5%", "abc", "")
 
@@ -372,11 +508,212 @@ def round_speech_half_up(value, digits=None):
     return round(value) if digits is None else round(value, digits)
 
 
+# -- REOSERV's rules --
+
+def eolib_decode(data):
+    """eolib's decode_number: each of the first four bytes a digit, 0 and 254 both 0, in i32."""
+    value = 0
+    for i, scale in enumerate((1, 253, 253 ** 2, 253 ** 3)):
+        digit = data[i] if i < len(data) and data[i] != 0 else 254
+        value += (1 if digit == 254 else digit) * scale - scale
+    value &= 0xFFFFFFFF
+    return value - 2 ** 32 if value >= 2 ** 31 else value
+
+
+class _EolibEo:
+    """The eo module with eolib's decode: REOSERV's own files, read as REOSERV reads them."""
+
+    decode = staticmethod(eolib_decode)
+
+    def __getattr__(self, name):
+        return getattr(eo, name)
+
+
+ORIGINAL_SERVER_PUB = reoserv.ReoservImport.server_pub
+
+
+def server_pub_eolib(self, what, name, read, read_epf):
+    saved = reoserv.eo, serverpubs.eo
+    reoserv.eo = serverpubs.eo = _EolibEo()
+    try:
+        return ORIGINAL_SERVER_PUB(self, what, name, read, read_epf)
+    finally:
+        reoserv.eo, serverpubs.eo = saved
+
+
+def rust_i64(text):
+    if not re.fullmatch(r"[+-]?[0-9]+", text, re.ASCII):
+        return None
+    value = int(text)
+    return value if -2 ** 63 <= value < 2 ** 63 else None
+
+
+def config_int(value):
+    """config-rs's into_int (config 0.15 src/value.rs); None where it refuses."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if math.isnan(value):
+            return 0
+        if math.isinf(value):
+            return 2 ** 63 - 1 if value > 0 else -2 ** 63
+        whole = int(decimal.Decimal(value).to_integral_value(rounding=decimal.ROUND_HALF_UP))
+        return max(min(whole, 2 ** 63 - 1), -2 ** 63)
+    if isinstance(value, str):
+        if value.lower() in ("true", "on", "yes"):
+            return 1
+        if value.lower() in ("false", "off", "no"):
+            return 0
+        return rust_i64(value)
+    return None
+
+
+def config_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        if value.lower() in ("1", "true", "on", "yes"):
+            return True
+        if value.lower() in ("0", "false", "off", "no"):
+            return False
+    return None
+
+
+def rust_float(value):
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    return format(decimal.Decimal(repr(value)).normalize(), "f")
+
+
+def config_str(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return rust_float(value)
+    if isinstance(value, (int, str)):
+        return str(value)
+    return None
+
+
+def in_i32(value):
+    return value is not None and -2 ** 31 <= value < 2 ** 31
+
+
+def as_reoserv_takes(key, value):
+    """A setting as REOSERV's config crate gives it to its typed field, in the form the Python import's own
+    handling then reads the same way: a number it cannot take reads as no number ("x", or "0" where only its being
+    there counts), text and flags as config-rs converts them."""
+    if key == "server.port":
+        text = config_str(value)
+        port = rust_i64(text) if text is not None else None
+        return port if port is not None and 0 <= port <= 65535 and not text.startswith("-") else "x"
+    if key in ("server.max_players", "server.max_connections"):
+        number = config_int(value)
+        return number if in_i32(number) else "x"
+    if key in ("new_character.spawn_map", "new_character.spawn_x", "new_character.spawn_y", "jail.map", "jail.x",
+               "jail.y"):
+        number = config_int(value)
+        return number if in_i32(number) else 0 if number is None or number == 0 else "0"
+    if key == "server.generate_pub":
+        return config_bool(value) is True
+    if key in ("new_character.home", "server.max_version", "sln.server_name"):
+        text = config_str(value)
+        return "" if text is None else text
+    return value
+
+
+ORIGINAL_CONVERT = reoserv.ReoservImport.convert
+ORIGINAL_FLATTEN = reoserv.flatten
+CONVERTING = []
+
+
+def convert_reoserv_settings(self):
+    CONVERTING.append(self)
+    try:
+        return ORIGINAL_CONVERT(self)
+    finally:
+        CONVERTING.pop()
+
+
+def flatten_reoserv_settings(table, prefix=""):
+    """Config.toml, then Config.local.toml over it key by key, as REOSERV reads its settings, each as REOSERV's
+    config crate converts it."""
+    out = ORIGINAL_FLATTEN(table, prefix)
+    if prefix or not CONVERTING:
+        return out
+    self = CONVERTING[-1]
+    local = os.path.join(self.source, "config", "Config.local.toml")
+    if os.path.isfile(local):
+        self.used.add(local)
+        with open(local, "rb") as handle:
+            out.update(ORIGINAL_FLATTEN(reoserv.tomllib.loads(handle.read().decode("utf-8"))))
+    return {key: as_reoserv_takes(key, value) for key, value in out.items()}
+
+
+ORIGINAL_CONVERT_MAPS = reoserv.ReoservImport.convert_maps
+ORIGINAL_QUEST_FILES = reoserv.ReoservImport.quest_files
+
+
+def convert_maps_globs(self):
+    """convert_maps with glob's case (".emf" as written) and ASCII digits, as load_maps.rs takes a name."""
+    folder = self._path("MapDir")
+    hidden = [n for n in (os.listdir(folder) if os.path.isdir(folder) else [])
+              if not n.endswith(".emf") or not (n.split(".")[0].isascii() and n.split(".")[0].isdigit())]
+    real_listdir = os.listdir
+    os.listdir = lambda path: [n for n in real_listdir(path) if n not in hidden] \
+        if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(folder)) else real_listdir(path)
+    try:
+        return ORIGINAL_CONVERT_MAPS(self)
+    finally:
+        os.listdir = real_listdir
+
+
+def quest_files_globs(self, folder):
+    """quest_files with glob's case: ".eqf" as written."""
+    loaded, ignored = ORIGINAL_QUEST_FILES(self, folder)
+    loaded = [(i, n) for i, n in loaded if n.endswith(".eqf")]
+    ignored = [(n, why) for n, why in ignored if n.endswith(".eqf")]
+    return loaded, ignored
+
+
+class _SerdeJson:
+    """json with serde_json's numbers: one past a double's range is an error."""
+
+    @staticmethod
+    def loads(text, **kwargs):
+        def real(digits):
+            value = float(digits)
+            if math.isinf(value):
+                raise ValueError("number out of range")
+            return value
+
+        def whole(digits):
+            try:
+                float(int(digits))
+            except OverflowError:
+                raise ValueError("number out of range") from None
+            return int(digits)
+
+        return json.loads(text, parse_float=real, parse_int=whole, **kwargs)
+
+
 RULES = {
     "speech-round": (eoserv, "round", round_speech_half_up),
     "fingerprint-order": (eoserv.WorldImport, "fingerprint", fingerprint_by_rel),
     "plain-sum": (eoserv, "sum", plain_sum),
     "ini-lines": (eoserv, "write_server_ini", write_server_ini_tstringlist),
+    "reoserv-settings": [(reoserv.ReoservImport, "convert", convert_reoserv_settings),
+                         (reoserv, "flatten", flatten_reoserv_settings)],
+    "eolib-numbers": (reoserv.ReoservImport, "server_pub", server_pub_eolib),
+    "reoserv-globs": [(reoserv.ReoservImport, "convert_maps", convert_maps_globs),
+                      (reoserv.ReoservImport, "quest_files", quest_files_globs)],
+    "json-range": (reoserv_json, "json", _SerdeJson()),
 }
 
 
@@ -384,9 +721,10 @@ RULES = {
 def rules(names):
     saved = []
     for name in names:
-        owner, attr, value = RULES[name]
-        saved.append((owner, attr, owner.__dict__.get(attr, None), attr in owner.__dict__))
-        setattr(owner, attr, value)
+        patches = RULES[name] if isinstance(RULES[name], list) else [RULES[name]]
+        for owner, attr, value in patches:
+            saved.append((owner, attr, owner.__dict__.get(attr, None), attr in owner.__dict__))
+            setattr(owner, attr, value)
     try:
         yield
     finally:
@@ -438,6 +776,8 @@ def free_detail(issue):
         return "<free text>"
     if code == "quest_not_carried" and not detail.startswith("not translated (--quests skip)"):
         return "<free text>" + detail[detail.rfind("; copied to "):]
+    if code == "defaulted" and detail.startswith("new_character.home is "):
+        return "new_character.home is <free text>" + detail[detail.rfind(", which no inn is"):]
     if code == "quest_approximate":
         return detail[:detail.find(": ")] + ": <free text>" + detail[detail.rfind("; the source is in "):]
     return None
@@ -528,12 +868,15 @@ def main(argv):
     parser.add_argument("--mutations", type=int, default=150)
     parser.add_argument("--quests", type=int, default=100)
     parser.add_argument("--speech", type=int, default=40)
-    parser.add_argument("--parts", default="suite,mutations,quests,speech",
-                        help="which cases to run, so that one run stays short: suite, mutations, quests, speech")
+    parser.add_argument("--reoserv", type=int, default=50, help="REOSERV cases of each kind (binary, JSON)")
+    parser.add_argument("--parts", default="suite,mutations,quests,speech,reoserv",
+                        help="which cases to run, so that one run stays short: suite, mutations, quests, speech, "
+                             "reoserv")
     options = parser.parse_args(argv)
     parts = set(options.parts.split(","))
-    if not parts <= {"suite", "mutations", "quests", "speech"}:
-        parser.error(f"unknown parts: {', '.join(sorted(parts - {'suite', 'mutations', 'quests', 'speech'}))}")
+    known = {"suite", "mutations", "quests", "speech", "reoserv"}
+    if not parts <= known:
+        parser.error(f"unknown parts: {', '.join(sorted(parts - known))}")
     probe = os.path.abspath(options.probe)
     version = verity_worldtool.tool_version()
     work = os.path.abspath(options.work) if options.work else tempfile.mkdtemp(prefix="import-parity-")
@@ -545,7 +888,8 @@ def main(argv):
     cases = ((capture_suite(cases_dir) if "suite" in parts else []) +
              (mutation_cases(cases_dir, options.seed, options.mutations) if "mutations" in parts else []) +
              (quest_cases(cases_dir, options.seed + 1, options.quests) if "quests" in parts else []) +
-             (speech_cases(cases_dir, options.seed + 2, options.speech) if "speech" in parts else []))
+             (speech_cases(cases_dir, options.seed + 2, options.speech) if "speech" in parts else []) +
+             (reoserv_cases(cases_dir, options.seed + 3, options.reoserv) if "reoserv" in parts else []))
     run_root = os.path.join(work, "run")
     stated = {name: 0 for name in RULES}
     stated["combined"] = 0

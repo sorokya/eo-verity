@@ -43,7 +43,7 @@ void putPlace(std::string& out, const Place& at)
 // SubString past the end gives what is there (maybe nothing), as AnsiString does.
 class Reader {
 public:
-    explicit Reader(std::string_view data) : data_(data) {}
+    Reader(std::string_view data, bool eolib) : data_(data), eolib_(eolib) {}
 
     std::string_view Sub(std::int64_t start, std::int64_t length) const
     {
@@ -53,23 +53,42 @@ public:
         }
         return data_.substr(from, static_cast<std::size_t>(length));
     }
-    std::int64_t Num(std::int64_t start, std::int64_t length) const { return DecodeField(Sub(start, length)); }
+    std::int64_t Num(std::int64_t start, std::int64_t length) const
+    {
+        return eolib_ ? DecodeEolibNumber(Sub(start, length)) : DecodeField(Sub(start, length));
+    }
     void Delete(std::int64_t length) { data_.remove_prefix(std::min(data_.size(), static_cast<std::size_t>(length))); }
     std::size_t Left() const { return data_.size(); }
 
 private:
     std::string_view data_;
+    bool eolib_;
 };
 
-std::optional<Reader> body(std::string_view data, std::string_view magic)
+std::optional<Reader> body(std::string_view data, std::string_view magic, bool eolib)
 {
     if (data.substr(0, 3) != magic) {
         return std::nullopt;
     }
-    return Reader(data.substr(3));
+    return Reader(data.substr(3), eolib);
 }
 
 } // namespace
+
+std::int64_t DecodeEolibNumber(std::string_view bytes)
+{
+    constexpr std::int64_t kScale[4] = {1, 253, 253 * 253, 253 * 253 * 253};
+    std::int64_t value = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        int digit = i < bytes.size() ? static_cast<unsigned char>(bytes[i]) : 254;
+        if (digit == 0 || digit == 254) {
+            digit = 1;
+        }
+        value += (digit - 1) * kScale[i];
+    }
+    // i32's wrapping arithmetic: 254 * 253^3 and more turn negative.
+    return static_cast<std::int32_t>(static_cast<std::uint32_t>(value));
+}
 
 std::vector<Drop>& DropsOf(DropTable& table, std::int64_t npc)
 {
@@ -172,7 +191,7 @@ std::string WriteTalk(const std::vector<Talk>& talk)
 
 std::optional<std::vector<Shop>> ReadShops(std::string_view data, bool eolib)
 {
-    std::optional<Reader> reader = body(data, "ESF");
+    std::optional<Reader> reader = body(data, "ESF", eolib);
     if (!reader) {
         return std::nullopt;
     }
@@ -212,7 +231,7 @@ std::optional<std::vector<Shop>> ReadShops(std::string_view data, bool eolib)
 
 std::optional<std::vector<Master>> ReadMasters(std::string_view data, bool eolib)
 {
-    std::optional<Reader> reader = body(data, "EMF");
+    std::optional<Reader> reader = body(data, "EMF", eolib);
     if (!reader) {
         return std::nullopt;
     }
@@ -249,7 +268,7 @@ std::optional<std::vector<Master>> ReadMasters(std::string_view data, bool eolib
 
 std::optional<std::vector<Inn>> ReadInns(std::string_view data, bool eolib)
 {
-    std::optional<Reader> reader = body(data, "EID");
+    std::optional<Reader> reader = body(data, "EID", eolib);
     if (!reader) {
         return std::nullopt;
     }
@@ -283,7 +302,7 @@ std::optional<std::vector<Inn>> ReadInns(std::string_view data, bool eolib)
 
 std::optional<DropTable> ReadDrops(std::string_view data, bool eolib)
 {
-    std::optional<Reader> reader = body(data, "EDF");
+    std::optional<Reader> reader = body(data, "EDF", eolib);
     if (!reader) {
         return std::nullopt;
     }
@@ -306,7 +325,7 @@ std::optional<DropTable> ReadDrops(std::string_view data, bool eolib)
 
 std::optional<std::vector<Talk>> ReadTalk(std::string_view data, bool eolib)
 {
-    std::optional<Reader> reader = body(data, "ETF");
+    std::optional<Reader> reader = body(data, "ETF", eolib);
     if (!reader) {
         return std::nullopt;
     }

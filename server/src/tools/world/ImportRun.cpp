@@ -4,6 +4,7 @@
 #include "tools/world/Files.h"
 #include "tools/world/Pubs.h"
 #include "tools/world/Quests.h"
+#include "tools/world/Reoserv.h"
 #include "tools/world/Report.h"
 #include "tools/world/ServerPubs.h"
 
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <random>
 #include <system_error>
 
@@ -250,9 +252,6 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
         return stop(kExitTarget,
                     "--to " + Shown(args.to) + " is not empty; the tool never writes into an existing folder");
     }
-    if (args.source != "eoserv" && args.source != "etheos") {
-        throw std::logic_error("--source " + args.source + " is not part of this build yet");
-    }
     ImportOptions options;
     options.kind = args.source;
     options.source = args.from;
@@ -260,9 +259,11 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
     options.quests = args.quests;
     options.writeConfig = args.writeConfig;
     options.writePort = args.writePort;
-    EoservImport world(options, report);
+    const std::unique_ptr<EoservImport> world = args.source == "reoserv"
+                                                    ? std::make_unique<ReoservImport>(options, report)
+                                                    : std::make_unique<EoservImport>(options, report);
     try {
-        world.Convert();
+        world->Convert();
     } catch (const SourceError& error) {
         return stop(kExitSource, error.what());
     }
@@ -279,7 +280,7 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
                 scratch = scratchFolder(work);
                 target = *scratch / "out";
             }
-            world.Write(target);
+            world->Write(target);
             const std::vector<std::string> problems = VerifyFolder(target);
             for (const std::string& problem : problems) {
                 err << "verify: " << problem << "\n";

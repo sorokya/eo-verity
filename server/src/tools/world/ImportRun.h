@@ -12,7 +12,7 @@
 namespace verity::tools::world {
 
 struct ImportArgs {
-    std::string source;               // eoserv or etheos
+    std::string source;               // eoserv, etheos or reoserv
     std::filesystem::path from;       // --from
     std::filesystem::path base;       // --base
     std::filesystem::path to;         // --to, as given
