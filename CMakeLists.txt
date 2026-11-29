@@ -67,8 +67,11 @@ endif()
 
 if(VERITY_BUILD_SERVER)
     add_subdirectory(server)
+    # verity-worldtool, the world tool the server packages ship (docs/server/EOSERV_IMPORT.md).
+    add_subdirectory(server/src/tools/world)
     if(VERITY_BUILD_TESTS)
         add_subdirectory(tests/server)
+        add_subdirectory(tests/tools/cpp)
     endif()
 endif()
 
