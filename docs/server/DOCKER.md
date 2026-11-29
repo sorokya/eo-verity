@@ -73,15 +73,63 @@ file. The common ones are:
 | `VERITY_DB_PASSWORD_FILE` | `/run/secrets/db_password` | the MySQL password read from a file (Docker/Compose secrets); a trailing newline is ignored |
 | `VERITY_SERVER_TICK_MS` | `10` | the game timer's period; the default 15.625 is the speed the original ran at, 10 runs it about 1.56x faster |
 
-Example with MariaDB. Create the tables once with `server/sql/schema.mysql.sql` (copied into the image at
-`/usr/share/verity/sql/`):
+Example with a MariaDB of your own. Make its database, tables and user once with `verity-dbtool setup --mysql`
+(CONFIG.md, "Moving data"), then:
 
 ```
 docker run -d --name eo -v /path/to/server:/srv/eo -p 8078:8078 -p 8079:8079 \
-  -e VERITY_DATABASE_BACKEND=mysql -e VERITY_DATABASE_MYSQL_HOST=db -e VERITY_DATABASE_MYSQL_USER=eo \
+  -e VERITY_DATABASE_BACKEND=mysql -e VERITY_DATABASE_MYSQL_HOST=db -e VERITY_DATABASE_MYSQL_USER=verity \
   -e VERITY_DB_PASSWORD_FILE=/run/secrets/db_password -v /path/to/db_password:/run/secrets/db_password:ro \
   verity-server
 ```
+
+## MariaDB with Compose
+
+`server/docker/compose.yml` runs the server on MariaDB 11.4 (an LTS line, pinned to its exact release), in three
+services:
+
+| service | what it does |
+|---|---|
+| `db` | MariaDB, its data in the volume `db_data`. It is reached only on the Compose network: no port of it is published |
+| `setup` | once, after `db` is healthy: `verity-dbtool setup --mysql` makes the database (latin1), every table, and the user `verity` with SELECT, INSERT, UPDATE and DELETE only. Running it again changes nothing |
+| `server` | `verity-server` on that database, as `verity`, after `setup` has finished without an error |
+
+The passwords are files in `server/docker/secrets/`, which git ignores; they never go into the repository, an image or
+an environment variable. MariaDB's entrypoint reads its file as the `mysql` user and the server's image runs as uid
+10001, so the files must be readable inside the containers; keep the folder itself closed:
+
+```
+cd server/docker
+mkdir -m 700 secrets
+openssl rand -hex 24 > secrets/db_root_password
+openssl rand -hex 24 > secrets/db_password
+chmod 444 secrets/db_root_password secrets/db_password
+VERITY_SERVER_DIR=/path/to/server docker compose up -d     # builds verity-server the first time
+```
+
+- Write each file with a plain `\n` ending, or none. MariaDB's entrypoint keeps a `\r`, so a file saved with a
+  Windows `\r\n` ending gives root a password with a carriage return in it, and setup is then refused.
+- `db_root_password` is MariaDB's root password. Only `db` and `setup` see it; the server holds only `db_password`,
+  the password of the user that can read and write the tables and do nothing else.
+- `VERITY_SERVER_DIR` is the server folder (The server folder, above), owned by uid 10001.
+- The game's ports are published on **127.0.0.1 only**: `VERITY_TCP_PORT` (default 8078, server.ini's TCP port) and
+  `VERITY_WS_PORT` (default 8079). Players reach them through a reverse proxy on the same host (CONFIG.md, "Behind a
+  proxy"), which passes their addresses on. To publish a port to the network instead, change its line in
+  compose.yml to `"8078:8078"` on purpose, and read "Players' addresses" above first.
+- MySQL 8 cannot take `db`'s place: it has no `ENCODE()`/`DECODE()`, which the original's login query calls. `setup`
+  tries the function and stops with exit code 4 on such a server.
+- `docker compose run --rm setup --check` reports whether the database is ready, and changes nothing.
+- An import from EOSERV, etheos or REOSERV (EOSERV_IMPORT.md) runs as one more one-shot, with the source mounted
+  read-only and the server stopped (`docker compose stop server`):
+
+  ```
+  docker compose run --rm -v /path/to/eoserv:/src:ro --entrypoint verity-dbtool server \
+    import-eoserv --from sqlite:/src/database.sdb --source-dir /src --config config/verity.ini --dry-run
+  ```
+
+  `config/verity.ini` in the server folder needs only `[database] backend = mysql` and the keys `setup
+  --write-config` adds; the environment above supplies the rest. A load that stops part-way is finished with the
+  same command and `--resume` (CONFIG.md, "Moving data").
 
 ## Stopping
 
