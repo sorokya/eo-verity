@@ -592,15 +592,38 @@ def barber_root(a, npc_id: int) -> argparse.Namespace:
 
 
 def find_barber(c) -> int | None:
-    """The map index of a barber (the retyped snake) in the player's view, walking toward the snakes until one is:
-    the map's npcs spawn over the first seconds."""
+    """The map index of a barber (the retyped snake) close enough for BARBER OPEN, walking toward the snakes until
+    one is: the map's npcs spawn over the first seconds. The refresh lists an npc up to 15 steps to the player's lower
+    right, but BARBER OPEN measures from the barber to the player (Packets.cpp Server_InViewRange(barber, player)),
+    where that npc is past the 12 steps of every other way and the original answers nothing: 12 steps is close
+    enough from either side."""
     deadline = time.monotonic() + DEADLINE_S
     while time.monotonic() < deadline:
         view = c.view()
-        barbers = [index for index, (npc_id, _, _) in view.npcs.items() if npc_id == SNAKE]
+        barbers = [index for index, (npc_id, x, y) in view.npcs.items()
+                   if npc_id == SNAKE and abs(x - view.x) + abs(y - view.y) <= 12]
         if barbers:
             return barbers[0]
         towards(c, view, {SNAKE})
+    return None
+
+
+def open_barber(c, label: str) -> bytes | None:
+    """BARBER OPEN's data from a barber in reach, or None when none comes into reach. The snake walks between the
+    refresh and the request, and a barber that has walked out of reach gets no answer from the original: a timeout
+    looks again and asks once more, and says so."""
+    for attempt in (1, 2):
+        shop = find_barber(c)
+        if shop is None:
+            return None
+        c.s.send(OP_BARBER, AC_OPEN, eo.enc_number(shop, 2))
+        try:
+            return c.s.expect(OP_BARBER, AC_OPEN)
+        except TimeoutError:
+            if attempt == 2:
+                raise
+            print(f"NOTE {label}: no BARBER OPEN from barber {shop} (it may have walked out of reach): looking again "
+                  f"and asking once more", flush=True)
     return None
 
 
@@ -612,12 +635,10 @@ def barber(a) -> None:
         for label, version, per_level in (("cut", (0, 3, 29), 20), ("oldcut", (0, 0, 28), 200)):
             server, c, db = session(b, label, mixed, columns, version=version)
             try:
-                shop = find_barber(c)
-                if shop is None:
-                    check(False, f"{label}: a barber (snake) in view")
+                opened = open_barber(c, label)
+                if opened is None:
+                    check(False, f"{label}: a barber (snake) in reach")
                     continue
-                c.s.send(OP_BARBER, AC_OPEN, eo.enc_number(shop, 2))
-                opened = c.s.expect(OP_BARBER, AC_OPEN)
                 fields = [eo.dec_number(opened[i:i + 2]) for i in (4, 6, 8)] if len(opened) == 10 else []
                 if version == (0, 3, 29):
                     check(fields == [20, 0, 20], f"0.3: BARBER OPEN carries 20 styles, base 0 and 20 a level "
@@ -742,11 +763,9 @@ def looks(a) -> None:
         refreshed = avatar_looks(oldie.s.expect(OP_REFRESH, AC_RESULT), kay.name)
         check(refreshed == (5, 0), f"0.0.28: its refresh shows them with style 5 and skin 0 ({refreshed})")
         watcher = Watcher(oldie)  # it reads from here on, while the 0.3 player finds a barber
-        shop = find_barber(kay)
-        if shop is None:
-            raise SystemExit("no barber (snake) came into view")
-        kay.s.send(OP_BARBER, AC_OPEN, eo.enc_number(shop, 2))
-        opened = kay.s.expect(OP_BARBER, AC_OPEN)
+        opened = open_barber(kay, "looks")
+        if opened is None:
+            raise SystemExit("no barber (snake) came into reach")
         kay.s.send(OP_BARBER, AC_BUY, eo.enc_number(23, 1) + eo.enc_number(0, 1) + opened[0:4])
         kay.s.expect(OP_BARBER, AC_UPDATE)
         kay.packets(QUIET_S)
