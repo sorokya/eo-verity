@@ -132,16 +132,17 @@ top-level `CMakeLists.txt` forces the server off under Emscripten.
 
 ## The developer suite
 
-    python -I server/tools/test_quick.py         # one build, every deterministic test; exit 0 or 1
+    verity-test --only server                    # one build, every deterministic test; exit 0 or 1
+    verity-test --only server -- --list          # what it would run; also --preset NAME and --jobs N (default 4)
 
-The quick check a developer runs while working, from a fresh clone (`verity-test` calls it for the server half).
-It configures and builds the primary preset once (windows-clang, linux-clang elsewhere), runs ctest on it, then the
-Python tools' own tests (`server/tools/test_*.py`). About 50 s on a built tree; a first build adds the compile. It
-needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no archive, no network, no
-port. The only processes it starts are the build's own two programs, on temporary folders
+The quick check a developer runs while working, from a fresh clone: the server half of `verity-test`
+(tools/test/ServerHalf.h). It configures and builds the primary preset once (windows-clang, linux-clang elsewhere),
+runs ctest on it, then the Python tests that remain (`server/tools/test_*.py`). About 50 s on a built tree; a first
+build adds the compile. It needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no
+archive, no network, no port. The only processes it starts are the build's own two programs, on temporary folders
 (`server/tools/test_programs.py`): verity-dbtool's init, import, export and verify, and verity-server making logs/ and
-stopping at its settings before it opens a port. The last line is `test_quick: OK (<seconds> s)` or
-`test_quick: FAILED: <step>`.
+stopping at its settings before it opens a port. The half's last line is `server: OK (<seconds> s)` or
+`server: FAILED: <step>`.
 
 - `world_tests` is its core: the whole server in the test process (tests/server/world). TGUI is built as the server
   builds it (LoadMainForm, FormCreate) in a fresh folder under the test's working folder, connections are in-process

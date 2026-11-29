@@ -1,7 +1,7 @@
 # Test coverage: every adaptation and every server change
 
 Each row of ADAPTATIONS.md and each server item of CHANGELOG.md 1.1.0 and 1.0.1, and the tests that check it. The
-**quick** column is what `server/tools/test_quick.py` runs (no network, port or game data, and no process but the
+**quick** column is what `verity-test --only server` runs (no network, port or game data, and no process but the
 build's own programs on temporary folders: BUILD.md, "The developer suite"); the **gate** column is what only
 verity-check runs (the socket and process suites on every preset, and the live flows with `--root`). No ADAPTATIONS.md
 row and no CHANGELOG item is covered by a live flow alone.
