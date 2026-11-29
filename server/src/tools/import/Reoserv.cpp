@@ -497,7 +497,7 @@ private:
         put("skillblob", text(skill1));
         put("skillblob2", text(skill2));
         put("skillblob3", text(""));
-        const QuestColumns columns = quests(questProgress(quests_[id], key), key, "quests");
+        const QuestColumns columns = quests(questProgress(quests_[id], key), key, "quest");
         put("questblob", text(columns.history1));
         put("questblob2", text(columns.history2));
         put("questcache", text(columns.cache));
@@ -634,7 +634,7 @@ private:
         try {
             kills = ParseJson(p.npcKills);
         } catch (const JsonError&) {
-            issue("quest_counter_reset", "characters", key, "quests",
+            issue("quest_counter_reset", "characters", key, "quest",
                   where + ": its npc_kills is not JSON: counts start at 0");
             return 0;
         }
