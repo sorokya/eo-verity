@@ -5,17 +5,6 @@ EO Verity's version is the `VERSION` file at the top of the repository. The serv
 packages carry it in their names. Versions follow [Semantic Versioning](https://semver.org/): a new major version
 when an operator has to change something to upgrade (a configuration key, the database, the site's files).
 
-## Unreleased
-
-### Client
-
-- On phones and tablets, the Sit button reads Stand while your character sits, on the floor or on a chair, in both
-  clients. It follows the game's own state after the server answers, so a refused sit, a warp or a reconnect shows
-  correctly.
-- Fixed: on phones and tablets, one tap on Buy, Sell or Craft in a shop (or on Learn at a skill master) showed
-  nothing until the next tap, and that tap landed on the first item of the list. Every click is drawn at once, in
-  both clients.
-
 ## 1.2.1
 
 A small fix release. Upgrading needs no changes to your files.
