@@ -33,6 +33,7 @@ Presets:
 | Debug (development: the debug CRT and checked iterators on Windows) | `windows-clang`, `windows-msvc`, `windows-mingw-gcc`, `linux-clang`, `linux-gcc` |
 | Sanitizers | `windows-clang-asan`, `windows-clang-ubsan`, `linux-clang-asan`, `linux-clang-ubsan` |
 | Lockstep replay hooks (Debug; never for players) | `windows-clang-hooks`, `linux-clang-hooks` |
+| macOS (builds on macOS: not verified on this project's machines) | `macos-clang`, `macos-clang-release` |
 | Uninitialised-memory probe (never for players) | any clang or gcc preset with `-DVERITY_UNINIT_PROBE=stack` (locals filled with 0xAA) or `"-DVERITY_UNINIT_PROBE=stack;heap"` (operator new fills 0xA5 instead of zero) into its own build folder (`-B build/probe-stack`); a test or replay that passes normally and fails there reads memory before writing it (SEMANTICS.md S-UNINIT) |
 
 `windows-clang-asan` needs no ASan component in Visual Studio (`cmake/VeritySanitizers.cmake`). It builds without the
@@ -55,7 +56,8 @@ code 3 without a message box or Windows Error Reporting dialog.
 
 The presets turn on all of the server's optional parts:
 
-- vcpkg features `server;mysql;tls;tests`;
+- vcpkg features `server;mysql;tls;tools;tests` (`tools`: what the host tools' library, `tools/lib`, uses: libsodium,
+  toml++, zlib and brotli);
 - `VERITY_WITH_MYSQL`: the MariaDB/MySQL backend, through Boost.MySQL (BSL-1.0);
 - `VERITY_WITH_TLS`: wss:// for the WebSocket listener, through OpenSSL.
 

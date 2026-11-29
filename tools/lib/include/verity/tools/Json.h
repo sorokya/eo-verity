@@ -1,6 +1,6 @@
-// The little JSON the import tools need (docs/server/EOSERV_IMPORT.md, 8.5 and 14.1): string escaping for the report
-// they write, and a reader for import/world-map.json. Not a general library: numbers are integers, and the reader
-// takes UTF-8 text with no comments.
+// The little JSON verity-dbtool and verity-worldtool need (docs/server/EOSERV_IMPORT.md, 8.5 and 14.1): string
+// escaping for the reports they write, and a reader for world-map.json and --accept-loss-file. Not a general
+// library: numbers are integers, and the reader takes UTF-8 text with no comments.
 #pragma once
 
 #include <cstdint>
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace verity::import {
+namespace verity::tools {
 
 // A JSON string literal for `text` (its bytes as they are, quotes, backslashes and control characters escaped).
 std::string JsonString(const std::string& text);
@@ -36,4 +36,4 @@ public:
 // Parses one JSON document. Throws JsonError with the byte offset of the problem.
 JsonValue ParseJson(const std::string& text);
 
-} // namespace verity::import
+} // namespace verity::tools

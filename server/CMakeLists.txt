@@ -139,14 +139,12 @@ add_library(verity_import STATIC
     src/tools/import/Command.cpp
     src/tools/import/Convert.cpp
     src/tools/import/Eoserv.cpp
-    src/tools/import/Json.cpp
     src/tools/import/Load.cpp
     src/tools/import/Report.cpp
     src/tools/import/Reoserv.cpp
     src/tools/import/Source.cpp
-    src/tools/OwnerOnlyFile.cpp
     src/tools/Setup.cpp)
-target_link_libraries(verity_import PUBLIC verity_vcl)
+target_link_libraries(verity_import PUBLIC verity_toollib verity_vcl)
 verity_strict_warnings(verity_import)
 verity_semantics(verity_import)
 

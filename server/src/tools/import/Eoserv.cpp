@@ -3,7 +3,9 @@
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
-#include "tools/import/Json.h"
+#include "verity/tools/Fingerprint.h"
+#include "verity/tools/Json.h"
+#include "verity/tools/Text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -14,18 +16,20 @@
 
 namespace verity::import {
 
+using tools::JsonError;
+using tools::JsonValue;
+using tools::ParseJson;
+
 namespace {
 
 using detail::ConverterBase;
 using detail::date;
-using detail::lower;
 using detail::nameKey;
 using detail::number;
 using detail::QuestProgress;
 using detail::text;
 using detail::toInt;
 using detail::toText;
-using detail::trim;
 
 // ---- the conversion: EOSERV and etheos ---------------------------------------------------------------------------
 
@@ -67,7 +71,7 @@ private:
         for (const Row* sourceRow : ordered(*t, {"created", "tag"})) {
             const Row& r = *sourceRow;
             ++count.read;
-            const std::string tag = trim(toText(get(*t, r, "tag")));
+            const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
             std::string name = clientText(get(*t, r, "name"), "guilds", key, "name");
             guildNames_[nameKey(tag)] = fit(name, 24, "guilds", key, "name");
@@ -146,12 +150,12 @@ private:
             row.emplace_back("serial_c",
                              text(fit(OriginalSanitize(clientText(get(*t, r, "computer"), "accounts", key, "computer")),
                                       32, "accounts", key, "computer")));
-            const std::string hdid = trim(toText(get(*t, r, "hdid")));
+            const std::string hdid = tools::Trim(toText(get(*t, r, "hdid")));
             row.emplace_back("serial_h", text(fit(hdid, 32, "accounts", key, "hdid")));
             accountsByHdid_[hdid].push_back(account);
-            std::string ip = trim(toText(get(*t, r, "lastip")));
+            std::string ip = tools::Trim(toText(get(*t, r, "lastip")));
             if (ip.empty()) {
-                ip = trim(toText(get(*t, r, "regip")));
+                ip = tools::Trim(toText(get(*t, r, "regip")));
             }
             row.emplace_back("ipaddress", text(fit(ip, 15, "accounts", key, "lastip")));
             row.emplace_back("banned", number(0));
@@ -163,7 +167,7 @@ private:
 
     void password(long long ident, const std::string& account, const std::string& key, const Table& t, const Row& r)
     {
-        const std::string stored = trim(toText(get(t, r, "password")));
+        const std::string stored = tools::Trim(toText(get(t, r, "password")));
         const long long version = t.has("password_version") ? toInt(get(t, r, "password_version"), 1) : 1;
         // etheos HashFunc: 1 is SHA-256 (EOSERV's only kind), 2 is bcrypt.
         constexpr long long kSha256 = 1;
@@ -222,8 +226,8 @@ private:
             ++count.read;
             const Value ipValue = get(*t, r, "ip");
             const Value hdidValue = get(*t, r, "hdid");
-            const std::string username = trim(toText(get(*t, r, "username")));
-            const std::string setter = trim(toText(get(*t, r, "setter")));
+            const std::string username = tools::Trim(toText(get(*t, r, "username")));
+            const std::string setter = tools::Trim(toText(get(*t, r, "setter")));
             const long long expires = toInt(get(*t, r, "expires"));
             const bool hasIp = ipValue && !ipValue->empty() && toInt(ipValue) != 0;
             const bool hasHdid = hdidValue && !hdidValue->empty() && toInt(hdidValue) != 0;
@@ -232,7 +236,7 @@ private:
                 key += std::string(key.empty() ? "" : " ") + "ip=" + dotted(toInt(ipValue));
             }
             if (hasHdid) {
-                key += std::string(key.empty() ? "" : " ") + "hdid=" + trim(*hdidValue);
+                key += std::string(key.empty() ? "" : " ") + "hdid=" + tools::Trim(*hdidValue);
             }
             if (expires != 0) {
                 if (expires <= options_.now) {
@@ -260,12 +264,13 @@ private:
                 row.emplace_back("permanent", number(1));
                 row.emplace_back("executor", text(fit(OriginalSanitize(setter), 16, "bans", key, "setter")));
                 row.emplace_back("ipaddress", text(dotted(toInt(ipValue))));
-                row.emplace_back("serial_h", text(hasHdid ? fit(trim(*hdidValue), 32, "bans", key, "hdid") : ""));
+                row.emplace_back("serial_h",
+                                 text(hasHdid ? fit(tools::Trim(*hdidValue), 32, "bans", key, "hdid") : ""));
                 row.emplace_back("reason", text(""));
                 out_.banlist.push_back(std::move(row));
                 carried = true;
             } else if (hasHdid) {
-                const std::string hdid = trim(*hdidValue);
+                const std::string hdid = tools::Trim(*hdidValue);
                 std::string detail = "hdid " + hdid + ", set by " +
                                      (setter.empty() ? std::string("(nobody named)") : setter) +
                                      ": the original's ban rows need an ip; accounts made from that hdid: ";
@@ -365,7 +370,7 @@ private:
         auto put = [&](const char* column, Value v) { row.emplace_back(column, std::move(v)); };
         auto intOf = [&](const char* column) { return toInt(get(t, r, column)); };
         // guild (1.3, 1.4)
-        const std::string tag = trim(toText(get(t, r, "guild")));
+        const std::string tag = tools::Trim(toText(get(t, r, "guild")));
         std::string guildName;
         long long rank = 0;
         std::string rankName;
@@ -396,7 +401,8 @@ private:
         put("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
         put("privilege", number(clamp(intOf("admin"), 0, 4, table, key, "admin")));
         put("citizenship", number(home(t, r, key)));
-        put("partner", text(fit(OriginalSanitize(trim(toText(get(t, r, "partner")))), 16, table, key, "partner")));
+        put("partner",
+            text(fit(OriginalSanitize(tools::Trim(toText(get(t, r, "partner")))), 16, table, key, "partner")));
         put("title", text(fit(clientText(get(t, r, "title"), table, key, "title"), 16, table, key, "title")));
         put("guild", text(guildName));
         put("rank", text(rankName));
@@ -448,7 +454,7 @@ private:
         put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
         // what the original has no place for (13)
-        if (!trim(toText(get(t, r, "fiance"))).empty()) {
+        if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
             issue("field_dropped", table, key, "fiance", "the original has no fiance");
         }
         if (intOf("hidden") != 0) {
@@ -457,7 +463,7 @@ private:
         if (intOf("nointeract") != 0) {
             issue("field_dropped", table, key, "nointeract", "the original has no no-interact flag");
         }
-        if (!trim(toText(get(t, r, "vars"))).empty()) {
+        if (!tools::Trim(toText(get(t, r, "vars"))).empty()) {
             issue("field_dropped", table, key, "vars", "the original has no quest variables");
         }
     }
@@ -482,11 +488,11 @@ private:
                 continue; // QuestUnserialize skips it too
             }
             QuestProgress q;
-            q.questId = toInt(trim(part.substr(0, comma)));
+            q.questId = toInt(tools::Trim(part.substr(0, comma)));
             const std::size_t next = part.find(',', comma + 1);
-            const std::string state =
-                lower(trim(part.substr(comma + 1, next == std::string::npos ? std::string::npos : next - comma - 1)));
-            const std::string progress = next == std::string::npos ? "" : trim(part.substr(next + 1));
+            const std::string state = tools::Lower(
+                tools::Trim(part.substr(comma + 1, next == std::string::npos ? std::string::npos : next - comma - 1)));
+            const std::string progress = next == std::string::npos ? "" : tools::Trim(part.substr(next + 1));
             if (state == "end") {
                 q.kind = QuestProgress::Kind::Ended;
             } else if (state == "done") {
@@ -516,8 +522,8 @@ private:
             if (equals == std::string::npos) {
                 continue;
             }
-            const std::string name = trim(pair.substr(0, equals));
-            const long long value = toInt(trim(pair.substr(equals + 1)));
+            const std::string name = tools::Trim(pair.substr(0, equals));
+            const long long value = toInt(tools::Trim(pair.substr(equals + 1)));
             if (value == 0) {
                 continue;
             }
@@ -533,7 +539,7 @@ private:
 
     long long home(const Table& t, const Row& r, const std::string& key)
     {
-        const std::string name = lower(trim(toText(get(t, r, "home"))));
+        const std::string name = tools::Lower(tools::Trim(toText(get(t, r, "home"))));
         if (name.empty()) {
             return options_.world.defaultHome;
         }
@@ -559,7 +565,7 @@ private:
         std::string part;
         std::size_t i = 0;
         while (i < 15 && std::getline(parts, part, ',')) {
-            const long long id = toInt(Value(trim(part)));
+            const long long id = toInt(Value(tools::Trim(part)));
             // EOSERV DollUnserialize discards an id outside 0..65535 and moves on
             ids[i] = id >= 0 && id <= 65535 ? id : 0;
             ++i;
@@ -583,8 +589,8 @@ private:
             if (comma == std::string::npos) {
                 continue;
             }
-            const long long id = toInt(Value(trim(part.substr(0, comma))));
-            long long n = toInt(Value(trim(part.substr(comma + 1))));
+            const long long id = toInt(Value(tools::Trim(part.substr(0, comma))));
+            long long n = toInt(Value(tools::Trim(part.substr(comma + 1))));
             if (id < 1 || id > 65535 || n < 1) {
                 continue;
             }
@@ -641,7 +647,7 @@ WorldQuest readQuest(const std::string& path, const std::string& where, const Js
             if (index.kind != JsonValue::Kind::Number) {
                 throw bad(std::string(".") + key + "." + name + " is not a number");
             }
-            out[lower(name)] = static_cast<int>(index.number);
+            out[tools::Lower(name)] = static_cast<int>(index.number);
         }
     };
     indexes("states", quest.states);
@@ -655,7 +661,7 @@ WorldQuest readQuest(const std::string& path, const std::string& where, const Js
             if (name.kind != JsonValue::Kind::String) {
                 throw bad(".source_states holds something other than a state name");
             }
-            quest.sourceStates.push_back(lower(name.text));
+            quest.sourceStates.push_back(tools::Lower(name.text));
         }
     }
     return quest;
@@ -691,7 +697,7 @@ WorldMap ReadWorldMap(const std::string& path)
             if (index.kind != JsonValue::Kind::Number) {
                 throw SourceError(path + ": homes." + name + " is not a number");
             }
-            map.homes[lower(name)] = static_cast<int>(index.number);
+            map.homes[tools::Lower(name)] = static_cast<int>(index.number);
         }
     }
     if (const JsonValue* quests = doc.find("quests"); quests != nullptr && quests->kind == JsonValue::Kind::Object) {
@@ -790,21 +796,20 @@ Converted Convert(const Source& source, const Options& options, Report& report)
 
 std::string Fingerprint(const Source& source, const std::string& options)
 {
-    std::string all;
+    tools::Fingerprint fingerprint;
     for (const auto& [name, table] : source.tables) {
-        all += "T" + std::to_string(name.size()) + ":" + name;
+        fingerprint.table(name);
         for (const auto& c : table.columns) {
-            all += "C" + std::to_string(c.size()) + ":" + c;
+            fingerprint.column(c);
         }
         for (const auto& row : table.rows) {
-            all += "R";
+            fingerprint.row();
             for (const auto& v : row) {
-                all += v ? "V" + std::to_string(v->size()) + ":" + *v : std::string("N");
+                fingerprint.value(v);
             }
         }
     }
-    all += "O" + options;
-    return "sha256:" + security::Sha256Hex(all);
+    return fingerprint.finish(options);
 }
 
 std::string OriginalSanitize(const std::string& text)

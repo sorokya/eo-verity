@@ -4,11 +4,11 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "security/Password.h"
-#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
-#include "tools/import/Json.h"
 #include "tools/import/Report.h"
+#include "verity/tools/Json.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include "eoserv_source.h"
 
@@ -218,7 +218,7 @@ TEST(ImportCommand, CheckAndDryRunWriteNothingAndALossIsExitThreeUntilAccepted)
 
     const Outcome check = op.import({"--check", "--report", "json"});
     EXPECT_EQ(check.code, imp::kExitLoss);
-    const imp::JsonValue report = imp::ParseJson(check.out);
+    const verity::tools::JsonValue report = verity::tools::ParseJson(check.out);
     EXPECT_EQ(report.find("mode")->text, "check");
     EXPECT_EQ(report.find("result")->text, "loss");
     EXPECT_EQ(report.find("exit_code")->number, 3);
@@ -252,7 +252,7 @@ TEST(ImportCommand, AnImportBacksUpFirstThenWritesAndASecondRunChangesNothing)
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_characters"), "1");
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_passwords"), "1");
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_import_runs"), "1");
-    EXPECT_EQ(imp::ParseJson(bytesOf(reportFile)).find("result")->text, "ok");
+    EXPECT_EQ(verity::tools::ParseJson(bytesOf(reportFile)).find("result")->text, "ok");
     EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(reportFile.string())); // names are in it
 
     const std::string after = bytesOf(op.target());
@@ -445,7 +445,7 @@ TEST(ImportCommand, AnAcceptLossFileThatCoversEveryLossLetsTheImportGoOn)
     EXPECT_EQ(check.code, imp::kExitDone) << check.all();
     const Outcome imported = op.import({"--accept-loss-file", every.string(), "--report", "json"});
     ASSERT_EQ(imported.code, imp::kExitDone) << imported.all();
-    const imp::JsonValue report = imp::ParseJson(imported.out);
+    const verity::tools::JsonValue report = verity::tools::ParseJson(imported.out);
     EXPECT_EQ(report.find("accepted_by")->text, every.string());
     EXPECT_EQ(report.find("summary")->find("loss")->number, 1) << "the accepted loss stays in the report";
     EXPECT_EQ(op.count("SELECT COUNT(*) FROM endl_characters"), "1");
@@ -458,8 +458,8 @@ TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
     ASSERT_EQ(op.setup().code, imp::kExitDone);
     op.source().character("ghost", "nobody");                 // character_orphaned
     op.source().character("veteran", "alice", "level = 300"); // level_clamped
-    auto lossesOf = [](const imp::JsonValue& report) {
-        std::vector<const imp::JsonValue*> found;
+    auto lossesOf = [](const verity::tools::JsonValue& report) {
+        std::vector<const verity::tools::JsonValue*> found;
         for (const auto& issue : report.find("issues")->items) {
             if (issue.find("severity")->text == "loss") {
                 found.push_back(&issue);
@@ -468,7 +468,7 @@ TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
         return found;
     };
     const Outcome refused = op.import({"--check", "--report", "json"});
-    const imp::JsonValue none = imp::ParseJson(refused.out);
+    const verity::tools::JsonValue none = verity::tools::ParseJson(refused.out);
     EXPECT_EQ(none.find("result")->text, "loss");
     for (const auto* issue : lossesOf(none)) {
         EXPECT_EQ(issue->find("accepted"), nullptr);
@@ -477,7 +477,7 @@ TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
 
     const Outcome plain = op.import({"--check", "--accept-loss", "--report", "json"});
     ASSERT_EQ(plain.code, imp::kExitDone) << plain.all();
-    const imp::JsonValue all = imp::ParseJson(plain.out);
+    const verity::tools::JsonValue all = verity::tools::ParseJson(plain.out);
     EXPECT_EQ(all.find("result")->text, "accepted");
     ASSERT_EQ(lossesOf(all).size(), 2U);
     for (const auto* issue : lossesOf(all)) {
@@ -490,7 +490,7 @@ TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
                                 {"code": "character_orphaned"}, {"code": "level_clamped"}]})";
     const Outcome listed = op.import({"--check", "--accept-loss-file", list.string(), "--report", "json"});
     ASSERT_EQ(listed.code, imp::kExitDone) << listed.all();
-    const imp::JsonValue byList = imp::ParseJson(listed.out);
+    const verity::tools::JsonValue byList = verity::tools::ParseJson(listed.out);
     EXPECT_EQ(byList.find("result")->text, "accepted");
     for (const auto* issue : lossesOf(byList)) {
         EXPECT_TRUE(issue->find("accepted")->boolean);
@@ -503,7 +503,7 @@ TEST(ImportCommand, EachAcceptedLossIsMarkedAndTheResultIsAccepted)
     std::ofstream(partial) << R"({"format": 1, "accept": [{"code": "character_orphaned"}]})";
     const Outcome stopped = op.import({"--check", "--accept-loss-file", partial.string(), "--report", "json"});
     EXPECT_EQ(stopped.code, imp::kExitLoss);
-    const imp::JsonValue part = imp::ParseJson(stopped.out);
+    const verity::tools::JsonValue part = verity::tools::ParseJson(stopped.out);
     EXPECT_EQ(part.find("result")->text, "loss");
     for (const auto* issue : lossesOf(part)) {
         const bool orphan = issue->find("code")->text == "character_orphaned";
@@ -545,8 +545,8 @@ TEST(ImportCommand, AnUncoveredLossStopsEveryModeAndIsListedAfterTheFullConversi
         }
         const Outcome r = op.import(args);
         EXPECT_EQ(r.code, imp::kExitLoss) << mode;
-        const imp::JsonValue report = imp::ParseJson(r.out);
-        const imp::JsonValue* uncovered = report.find("uncovered");
+        const verity::tools::JsonValue report = verity::tools::ParseJson(r.out);
+        const verity::tools::JsonValue* uncovered = report.find("uncovered");
         ASSERT_NE(uncovered, nullptr) << mode;
         ASSERT_EQ(uncovered->items.size(), 1U) << mode;
         EXPECT_EQ(uncovered->items[0].find("code")->text, "level_clamped");
@@ -554,7 +554,7 @@ TEST(ImportCommand, AnUncoveredLossStopsEveryModeAndIsListedAfterTheFullConversi
         EXPECT_EQ(report.find("accepted_by"), nullptr);
         // the conversion ran to its end: every character was read, and a check or dry run converted the two it keeps
         // (an import that stops writes none, and says so)
-        const imp::JsonValue* characters = report.find("counts")->find("characters");
+        const verity::tools::JsonValue* characters = report.find("counts")->find("characters");
         EXPECT_EQ(characters->find("read")->number, 3) << mode;
         EXPECT_EQ(characters->find("written")->number, *mode != '\0' ? 2 : 0) << mode;
         EXPECT_NE(r.err.find("not accepted level_clamped"), std::string::npos) << mode;

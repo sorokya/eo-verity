@@ -4,7 +4,8 @@
 #include "security/ImportedPassword.h"
 #include "tools/import/Convert.h"
 #include "tools/import/Eoserv.h"
-#include "tools/import/Json.h"
+#include "verity/tools/Json.h"
+#include "verity/tools/Text.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,10 @@
 #include <set>
 
 namespace verity::import {
+
+using tools::JsonError;
+using tools::JsonValue;
+using tools::ParseJson;
 
 namespace detail {
 
@@ -152,7 +157,7 @@ private:
         for (const auto& r : t->rows) {
             ++count.read;
             const long long id = toInt(get(*t, r, "id"));
-            const std::string tag = trim(toText(get(*t, r, "tag")));
+            const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
             Guild& guild = guildById_[id];
             guild.tag = fit(tag, 3, "guilds", key, "tag");
@@ -217,7 +222,8 @@ private:
             // REOSERV keeps no last visit: its account's creation is the last one known
             row.emplace_back("lastvisit", date(created));
             field("computer", "serial_c", 32);
-            row.emplace_back("serial_h", text(fit(trim(toText(get(*t, r, "hdid"))), 32, "accounts", key, "hdid")));
+            row.emplace_back("serial_h",
+                             text(fit(tools::Trim(toText(get(*t, r, "hdid"))), 32, "accounts", key, "hdid")));
             // REOSERV keeps the address only in its history table, which is not carried (1.7)
             row.emplace_back("ipaddress", text(""));
             row.emplace_back("banned", number(0));
@@ -229,7 +235,7 @@ private:
 
     void password(long long ident, const std::string& sourceName, const std::string& key, const std::string& stored)
     {
-        if (!security::IsArgon2idPhc(trim(stored))) {
+        if (!security::IsArgon2idPhc(tools::Trim(stored))) {
             issue("password_reset_required", "accounts", key, "password_hash",
                   "the stored value is not an Argon2id PHC string; set a password with verity-dbtool set-password");
             ++report_.passwords["reset_required"];
@@ -239,7 +245,7 @@ private:
         p.ident = ident;
         p.scheme = security::kSchemeReoservArgon2id;
         p.salt = sourceName; // REOSERV hashes the name it stored, as it is (password_hash.rs)
-        p.stored = trim(stored);
+        p.stored = tools::Trim(stored);
         p.source = p.stored;
         ++report_.passwords[p.scheme];
         out_.passwords.push_back(std::move(p));
@@ -263,7 +269,7 @@ private:
         };
         for (std::size_t i = 0; i < t->rows.size(); ++i) {
             const Value account = get(*t, t->rows[i], "account_id");
-            const std::string ip = trim(toText(get(*t, t->rows[i], "ip")));
+            const std::string ip = tools::Trim(toText(get(*t, t->rows[i], "ip")));
             if (account && !account->empty()) {
                 const auto at = newestByAccount.find(toInt(account));
                 if (at == newestByAccount.end() || newer(i, at->second)) {
@@ -283,7 +289,7 @@ private:
             const Value accountValue = get(*t, r, "account_id");
             const bool hasAccount = accountValue && !accountValue->empty();
             const long long accountId = toInt(accountValue);
-            const std::string ip = trim(toText(get(*t, r, "ip")));
+            const std::string ip = tools::Trim(toText(get(*t, r, "ip")));
             std::string key;
             if (hasAccount) {
                 const auto name = accountName_.find(accountId);
@@ -371,7 +377,7 @@ private:
                 p.state = toInt(get(*t, r, "state"));
                 p.npcKills = toText(get(*t, r, "npc_kills"));
                 p.playerKills = toInt(get(*t, r, "player_kills"));
-                p.done = !trim(toText(get(*t, r, "done_at"))).empty();
+                p.done = !tools::Trim(toText(get(*t, r, "done_at"))).empty();
                 p.completions = toInt(get(*t, r, "completions"));
                 quests_[toInt(get(*t, r, "character_id"))].push_back(std::move(p));
             }
@@ -573,8 +579,8 @@ private:
         put("ident_class", number(clamp(cls, 0, 2147483647, table, key, "class")));
         put("privilege", number(clamp(intOf("admin_level"), 0, 4, table, key, "admin_level")));
         put("citizenship", number(home(t, r, key)));
-        put("partner", text(fit(OriginalSanitize(trim(clientText(get(t, r, "partner"), table, key, "partner"))), 16,
-                                table, key, "partner")));
+        put("partner", text(fit(OriginalSanitize(tools::Trim(clientText(get(t, r, "partner"), table, key, "partner"))),
+                                16, table, key, "partner")));
         put("title", text(fit(clientText(get(t, r, "title"), table, key, "title"), 16, table, key, "title")));
         put("guild", text(guildName));
         put("rank", text(rankName));
@@ -625,7 +631,7 @@ private:
         put("questblob2", text(columns.history2));
         put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
-        if (!trim(toText(get(t, r, "fiance"))).empty()) {
+        if (!tools::Trim(toText(get(t, r, "fiance"))).empty()) {
             issue("field_dropped", table, key, "fiance", "the original has no fiance");
         }
         if (intOf("hidden") != 0) {
@@ -636,7 +642,7 @@ private:
     long long home(const Table& t, const Row& r, const std::string& key)
     {
         // an inn's name (get_spawn_coords.rs), which world-map.json maps to its index in din001.eid
-        const std::string name = lower(trim(clientText(get(t, r, "home"), "characters", key, "home")));
+        const std::string name = tools::Lower(tools::Trim(clientText(get(t, r, "home"), "characters", key, "home")));
         if (name.empty()) {
             return options_.world.defaultHome;
         }
@@ -750,7 +756,7 @@ private:
     // none.
     long long npcKills(const Progress& p, const std::string& key, const std::string& where)
     {
-        if (trim(p.npcKills).empty()) {
+        if (tools::Trim(p.npcKills).empty()) {
             return 0;
         }
         JsonValue kills;

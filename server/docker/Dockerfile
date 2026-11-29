@@ -40,7 +40,7 @@ COPY cmake/vcpkg-overlay cmake/vcpkg-overlay
 # vcpkg's binary cache lives in a BuildKit cache mount: a manifest change rebuilds only the ports it touches.
 RUN --mount=type=cache,target=/root/.cache/vcpkg \
     "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root=/opt/vcpkg_installed \
-      --x-feature=server --x-feature=mysql --x-feature=tls --x-feature=tests
+      --x-feature=server --x-feature=mysql --x-feature=tls --x-feature=tools --x-feature=tests
 
 FROM deps AS build
 WORKDIR /src

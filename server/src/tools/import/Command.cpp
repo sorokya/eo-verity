@@ -6,13 +6,15 @@
 #include "db/PasswordStore.h"
 #include "security/ImportedPassword.h"
 #include "security/Password.h"
-#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Boards.h"
 #include "tools/import/Eoserv.h"
 #include "tools/import/Load.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
+#include "verity/tools/Config.h"
+#include "verity/tools/OwnerOnlyFile.h"
+#include "verity/tools/Text.h"
 
 #include <algorithm>
 #include <chrono>
@@ -56,17 +58,6 @@ const char* const kUsage =
 const char* const kDumpCommand =
     "mysqldump --single-transaction --default-character-set=utf8mb4 --hex-blob --no-tablespaces DBNAME > DUMP.sql";
 
-std::string readFile(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
-}
-
 std::string utcStamp()
 {
     const std::time_t t = std::time(nullptr);
@@ -86,14 +77,6 @@ std::string utcStamp()
 std::string sqlPath(const std::string& path)
 {
     return db::MysqlLiteral(path, db::FieldKind::Text);
-}
-
-std::string lowerCase(std::string v)
-{
-    for (char& c : v) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return v;
 }
 
 bool yes(std::string v)
@@ -223,43 +206,20 @@ struct Inputs {
 // settings read it (src/settings.rs). `from` names the file it was read from; 5, REOSERV's default, when none has it.
 long long reoservAdminBoard(const std::string& sourceDir, std::string& from)
 {
-    long long board = 5;
     from.clear();
     if (sourceDir.empty()) {
-        return board;
+        return 5;
     }
-    for (const char* name : {"config/Config.toml", "config/Config.local.toml"}) {
-        const fs::path file = fs::path(sourceDir) / name;
-        if (!fs::is_regular_file(file)) {
-            continue;
-        }
-        std::istringstream lines(readFile(file.string()));
-        std::string line;
-        std::string section;
-        while (std::getline(lines, line)) {
-            line = line.substr(0, line.find('#'));
-            const std::size_t a = line.find_first_not_of(" \t\r");
-            if (a == std::string::npos) {
-                continue;
-            }
-            line = line.substr(a, line.find_last_not_of(" \t\r") - a + 1);
-            if (line.front() == '[') {
-                section = line;
-                continue;
-            }
-            const std::size_t eq = line.find('=');
-            if (section != "[board]" || eq == std::string::npos) {
-                continue;
-            }
-            std::string key = line.substr(0, eq);
-            key = key.substr(0, key.find_last_not_of(" \t") + 1);
-            if (key == "admin_board") {
-                board = std::stoll(line.substr(eq + 1));
-                from = (fs::path(name)).generic_string() + " [board]";
-            }
-        }
+    const tools::TomlSettings settings = tools::ReadReoservSettings(sourceDir);
+    const tools::TomlSetting* board = settings.find("board.admin_board");
+    if (board == nullptr) {
+        return 5;
     }
-    return board;
+    if (board->kind != tools::TomlSetting::Kind::Integer) {
+        throw std::runtime_error(board->file + ": [board] admin_board is not a whole number");
+    }
+    from = board->file + " [board]";
+    return board->integer;
 }
 
 // The source read and recognised (1.1), and the options its conversion takes: the salt, SeoseCompat, the world map,
@@ -304,7 +264,7 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
     std::string optionText = "kind=" + report.sourceKind + ";";
     try {
         if (!in.saltFile.empty()) {
-            options.salt = readFile(in.saltFile);
+            options.salt = tools::ReadFile(in.saltFile);
             while (!options.salt.empty() && (options.salt.back() == '\n' || options.salt.back() == '\r')) {
                 options.salt.pop_back();
             }
@@ -313,15 +273,14 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
             return usage("--source-dir " + in.sourceDir + " is not a folder");
         }
         if (!in.sourceDir.empty() && report.sourceKind != "reoserv") {
-            const auto settings = ReadEoservConfig(in.sourceDir);
+            const tools::EoservConfig settings = tools::ReadEoservConfig(in.sourceDir);
             if (in.saltFile.empty()) {
-                const auto it = settings.find("PasswordSalt");
-                if (it != settings.end()) {
-                    options.salt = it->second;
+                if (const std::string* salt = settings.get("PasswordSalt")) {
+                    options.salt = *salt;
                 }
             }
-            const auto seose = settings.find("SeoseCompat");
-            options.seoseCompat = seose != settings.end() && yes(seose->second);
+            const std::string* seose = settings.get("SeoseCompat");
+            options.seoseCompat = seose != nullptr && yes(*seose);
         }
         if (in.boards) {
             options.boards = true;
@@ -329,10 +288,13 @@ int readInputs(const Inputs& in, const char* command, Report& report, Source& so
         }
         if (!in.worldMap.empty()) {
             options.world = ReadWorldMap(in.worldMap);
-            optionText += "world=" + readFile(in.worldMap) + ";";
+            optionText += "world=" + tools::ReadFile(in.worldMap) + ";";
         }
     } catch (const SourceError& e) {
         report.note = e.what();
+        return stop(kExitSourceUnknown);
+    } catch (const tools::ConfigError& e) {
+        report.note = e.what(); // the source's own settings
         return stop(kExitSourceUnknown);
     } catch (const std::exception& e) {
         report.note = e.what();
@@ -384,7 +346,7 @@ int readTarget(const std::string& to, const std::string& config, Report& report,
 // its guilds by them, so two of one name cannot both be kept.
 std::string nameKeyOf(const std::optional<std::string>& v)
 {
-    std::string s = lowerCase(v.value_or(""));
+    std::string s = tools::Lower(v.value_or(""));
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
         s.pop_back();
     }
@@ -620,7 +582,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     std::vector<AcceptedLoss> accepted;
     if (!acceptFile.empty()) {
         try {
-            accepted = ReadAcceptedLosses(readFile(acceptFile), report.tool);
+            accepted = ReadAcceptedLosses(tools::ReadFile(acceptFile), report.tool);
         } catch (const std::exception& e) {
             return usage("--accept-loss-file " + acceptFile + ": " + e.what());
         }
@@ -759,7 +721,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             report.note = "--boards-to: the folder " + file.parent_path().string() + " does not exist";
             return finish(report, kExitTargetNotReady, json, reportFile, context);
         }
-        if (fs::exists(file, ec) && !IsEmptyBoardsFile(readFile(file.string()))) {
+        if (fs::exists(file, ec) && !IsEmptyBoardsFile(tools::ReadFile(file.string()))) {
             report.note = "--boards-to: " + file.string() +
                           " holds boards already (its own posts, or a file the original did not write): the import "
                           "never writes over them. Move it away, or give another path";
@@ -815,29 +777,13 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     if (losses && !acceptFile.empty()) {
         // every loss must be on the operator's list; then the list stands for --accept-loss. Each loss it covers
         // names the first entry that does (8.5, accepted_entry).
-        for (Issue& issue : report.issues) {
-            if (SeverityOf(issue.code) != Severity::Loss) {
-                continue;
-            }
-            for (std::size_t i = 0; i < accepted.size(); ++i) {
-                if (accepted[i].covers(issue)) {
-                    issue.accepted = true;
-                    issue.acceptedEntry = i;
-                    break;
-                }
-            }
-            if (!issue.accepted) {
-                report.uncovered.push_back(issue);
-            }
-        }
+        report.uncovered = tools::AcceptLosses(report.issues, &accepted);
         if (report.uncovered.empty()) {
             acceptLoss = true;
             report.acceptedBy = acceptFile;
         }
     } else if (losses && acceptLoss) {
-        for (Issue& issue : report.issues) {
-            issue.accepted = SeverityOf(issue.code) == Severity::Loss;
-        }
+        tools::AcceptLosses(report.issues, nullptr);
     }
     if (report.mode == "check") {
         const bool stop = losses && !acceptLoss;
@@ -1198,7 +1144,7 @@ int VerifyImport(const std::vector<std::string>& args, const Context& context)
                         found->second.count("stored") != 0 ? found->second.at("stored").value_or("") : std::string();
                     const std::string& from = sourceValue[key];
                     const bool same = schemeOf[key] == security::kSchemeEoservSha256
-                                          ? security::Verify(stored, lowerCase(from))
+                                          ? security::Verify(stored, tools::Lower(from))
                                           : stored == from;
                     if (!same) {
                         differences.push_back(where + " stored: the target's value does not take the source's " +
@@ -1280,7 +1226,7 @@ int SetPassword(const std::vector<std::string>& args, const Context& context)
         }
         std::string password;
         if (const char* file = std::getenv("VERITY_SET_PASSWORD_FILE"); file != nullptr && *file != '\0') {
-            std::istringstream lines(readFile(file));
+            std::istringstream lines(tools::ReadFile(file));
             std::getline(lines, password);
         } else if (context.in != nullptr) {
             std::getline(*context.in, password);

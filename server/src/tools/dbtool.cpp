@@ -43,6 +43,8 @@
 #include "tools/import/Command.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
+#include "verity/tools/Text.h"
+#include "verity/tools/ToolMain.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -64,17 +66,6 @@ extern const char* const kVerityMysqlSchema;  // generated from server/sql/schem
 namespace {
 
 using Row = std::vector<std::optional<std::string>>;
-
-std::string readFile(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot read " + path);
-    }
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
-}
 
 // The dump's statements and INSERTs, read as import-eoserv reads them (tools/import/Source.h).
 std::vector<std::string> splitStatements(const std::string& text)
@@ -105,27 +96,20 @@ std::vector<Row> insertRows(const std::string& s)
 // A file or database a command needs is not there: the exit codes import-eoserv gives a missing input
 // (EOSERV_IMPORT.md 8.6), 5 for what a command reads from and 4 for the database it changes. Each is checked before
 // anything is opened, as SQLite would make an empty database at a path that has none.
-class MissingInput : public std::runtime_error {
-public:
-    MissingInput(const std::string& what, int code) : std::runtime_error(what), code_(code) {}
-    int code() const { return code_; }
-
-private:
-    int code_;
-};
-
 void needInput(const std::string& path, const char* what)
 {
     if (!std::filesystem::is_regular_file(path)) {
-        throw MissingInput(std::string(what) + " " + path + " does not exist", verity::import::kExitSourceUnknown);
+        throw verity::tools::ExitError(std::string(what) + " " + path + " does not exist",
+                                       verity::tools::kExitSourceUnknown);
     }
 }
 
 void needTarget(const std::string& path)
 {
     if (!std::filesystem::is_regular_file(path)) {
-        throw MissingInput("the database " + path + " does not exist: make it with verity-dbtool init or setup",
-                           verity::import::kExitTargetNotReady);
+        throw verity::tools::ExitError("the database " + path +
+                                           " does not exist: make it with verity-dbtool init or setup",
+                                       verity::tools::kExitTargetNotReady);
     }
 }
 
@@ -265,7 +249,7 @@ int passwordCommand(const std::vector<std::string>& args)
     }
     if (args[0] == "restore-accounts" && t.rest.size() == 1) {
         needInput(t.rest[0], "the backup file");
-        const std::size_t rows = verity::db::RestoreAccounts(*t.connection, readFile(t.rest[0]));
+        const std::size_t rows = verity::db::RestoreAccounts(*t.connection, verity::tools::ReadFile(t.rest[0]));
         std::printf("restored %zu accounts\n", rows);
         return 0;
     }
@@ -296,7 +280,7 @@ int run(const std::vector<std::string>& args)
         c->open();
         std::map<std::string, std::size_t> counts;
         c->exec("BEGIN");
-        for (const auto& statement : splitStatements(readFile(args[1]))) {
+        for (const auto& statement : splitStatements(verity::tools::ReadFile(args[1]))) {
             if (!startsWithWord(statement, "INSERT")) {
                 continue;
             }
@@ -341,7 +325,7 @@ int run(const std::vector<std::string>& args)
         needInput(args[1], "the dump");
         needInput(args[2], "the database");
         std::map<std::string, std::vector<Row>> dump;
-        for (const auto& statement : splitStatements(readFile(args[1]))) {
+        for (const auto& statement : splitStatements(verity::tools::ReadFile(args[1]))) {
             if (startsWithWord(statement, "INSERT")) {
                 auto rows = insertRows(statement);
                 auto& list = dump[insertTable(statement)];
@@ -413,14 +397,12 @@ int run(const std::vector<std::string>& args)
 
 namespace {
 
-// Every command ends with "exit N", so what it did needs no `echo $?` (docs/MIGRATING_FROM_EOSERV.md): on stdout, or
-// on stderr after the summary when import-eoserv --report json keeps stdout for the JSON report (its exit_code). A
-// usage error ends with it too. Only --version is left alone: it prints the version and nothing else, which
-// tools/release.py reads.
-enum class ExitLine { None, Stdout, Stderr };
-
-ExitLine exitLineOf(const std::vector<std::string>& args)
+// Every command ends with "exit N" (verity/tools/ToolMain.h): on stdout, or on stderr after the summary when
+// import-eoserv --report json keeps stdout for the JSON report (its exit_code). A usage error ends with it too. Only
+// --version is left alone: it prints the version and nothing else, which tools/release.py reads.
+verity::tools::ExitLine exitLineOf(const std::vector<std::string>& args)
 {
+    using verity::tools::ExitLine;
     if (args.size() == 1 && args[0] == "--version") {
         return ExitLine::None;
     }
@@ -440,25 +422,5 @@ int main(int argc, char** argv)
 {
     verity::app::InstallCrashReporting(); // a crash logs and exits, never a dialog
     const std::vector<std::string> args(argv + 1, argv + argc);
-    int code = 1;
-    try {
-        code = run(args);
-    } catch (const MissingInput& e) {
-        std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
-        code = e.code();
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
-        code = 1;
-    }
-    if (const ExitLine line = exitLineOf(args); line != ExitLine::None) {
-        // after everything else the command wrote, on either stream
-        std::cout.flush();
-        std::cerr.flush();
-        std::fflush(stdout);
-        std::fflush(stderr);
-        std::FILE* stream = line == ExitLine::Stdout ? stdout : stderr;
-        std::fprintf(stream, "exit %d\n", code);
-        std::fflush(stream);
-    }
-    return code;
+    return verity::tools::ToolMain("verity-dbtool", [&args] { return run(args); }, exitLineOf(args));
 }

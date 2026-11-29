@@ -1,5 +1,6 @@
 #include "tools/import/Source.h"
 
+#include "verity/tools/Text.h"
 #include <sqlite3.h>
 
 #include <algorithm>
@@ -16,33 +17,14 @@ namespace verity::import {
 
 namespace {
 
-std::string lower(std::string s)
-{
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
-
+// A source file: one that cannot be read is the source's error (exit 5).
 std::string readFile(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw SourceError("cannot read " + path);
+    try {
+        return tools::ReadFile(path);
+    } catch (const std::runtime_error& e) {
+        throw SourceError(e.what());
     }
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
-}
-
-std::string trim(const std::string& s)
-{
-    const std::size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) {
-        return "";
-    }
-    const std::size_t b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
 }
 
 std::size_t findWord(const std::string& s, const char* upper, std::size_t from = 0)
@@ -137,7 +119,7 @@ Source ReadSqliteSource(const std::string& path)
         Table table;
         const int n = sqlite3_column_count(st.get());
         for (int i = 0; i < n; ++i) {
-            table.columns.push_back(lower(sqlite3_column_name(st.get(), i)));
+            table.columns.push_back(tools::Lower(sqlite3_column_name(st.get(), i)));
         }
         int step = 0;
         while ((step = sqlite3_step(st.get())) == SQLITE_ROW) {
@@ -158,7 +140,7 @@ Source ReadSqliteSource(const std::string& path)
         if (step != SQLITE_DONE) {
             throw SourceError("cannot read " + path + " table " + name + ": " + sqlite3_errmsg(db.get()));
         }
-        source.tables[lower(name)] = std::move(table);
+        source.tables[tools::Lower(name)] = std::move(table);
     }
     return source;
 }
@@ -200,7 +182,7 @@ Source ReadDumpSource(const std::string& path)
                     name = w; // the last word before '(' (after TABLE and IF NOT EXISTS)
                 }
             }
-            auto& table = source.tables[lower(name)];
+            auto& table = source.tables[tools::Lower(name)];
             if (table.columns.empty()) {
                 table.columns = CreateColumns(statement);
             }
@@ -209,14 +191,14 @@ Source ReadDumpSource(const std::string& path)
         if (!StartsWithWord(statement, "INSERT")) {
             continue; // DROP, LOCK, SET ... are not run and not needed
         }
-        const std::string name = lower(InsertTable(statement));
+        const std::string name = tools::Lower(InsertTable(statement));
         auto& table = source.tables[name];
         const auto columns = InsertColumns(statement);
         auto rows = InsertRows(statement);
         if (!columns.empty()) {
             std::vector<std::string> named;
             for (const auto& c : columns) {
-                named.push_back(lower(c));
+                named.push_back(tools::Lower(c));
             }
             if (table.columns.empty()) {
                 table.columns = named;
@@ -325,31 +307,6 @@ std::vector<Row> CsvRecords(const std::string& text, const std::string& where)
 
 namespace {
 
-// True when `bytes` has a byte above 0x7F and every such byte is part of a well-formed UTF-8 sequence.
-bool readsAsUtf8(const std::string& bytes)
-{
-    bool wide = false;
-    for (std::size_t i = 0; i < bytes.size();) {
-        const auto b = static_cast<unsigned char>(bytes[i]);
-        const std::size_t len = b < 0x80               ? 1
-                                : (b & 0xE0U) == 0xC0U ? 2
-                                : (b & 0xF0U) == 0xE0U ? 3
-                                : (b & 0xF8U) == 0xF0U ? 4
-                                                       : 0;
-        if (len == 0 || (len == 2 && b < 0xC2) || i + len > bytes.size()) {
-            return false;
-        }
-        for (std::size_t k = 1; k < len; ++k) {
-            if ((static_cast<unsigned char>(bytes[i + k]) & 0xC0U) != 0x80U) {
-                return false;
-            }
-        }
-        wide = wide || len > 1;
-        i += len;
-    }
-    return wide;
-}
-
 } // namespace
 
 Source ReadCsvSource(const std::string& folder)
@@ -363,7 +320,7 @@ Source ReadCsvSource(const std::string& folder)
     source.path = folder;
     std::vector<fs::path> files;
     for (const auto& entry : fs::directory_iterator(folder)) {
-        if (entry.is_regular_file() && lower(entry.path().extension().string()) == ".csv") {
+        if (entry.is_regular_file() && tools::Lower(entry.path().extension().string()) == ".csv") {
             files.push_back(entry.path());
         }
     }
@@ -373,7 +330,7 @@ Source ReadCsvSource(const std::string& folder)
     }
     std::string encoding;
     for (const auto& file : files) {
-        const std::string name = lower(file.stem().string());
+        const std::string name = tools::Lower(file.stem().string());
         const std::string where = file.filename().string();
         if (source.tables.count(name) != 0) {
             throw SourceError(folder + " holds two files of the table " + name);
@@ -384,7 +341,7 @@ Source ReadCsvSource(const std::string& folder)
         if (text.rfind("\xEF\xBB\xBF", 0) == 0) {
             text.erase(0, 3);
             fileEncoding = "utf-8";
-        } else if (readsAsUtf8(text)) {
+        } else if (tools::ReadsAsUtf8(text)) {
             throw SourceError(where +
                               " reads as UTF-8 but has no byte order mark, so its text cannot be told apart "
                               "from Windows-1252: export it again with the mark (Export-Csv -Encoding utf8BOM)");
@@ -410,7 +367,7 @@ Source ReadCsvSource(const std::string& folder)
             continue;
         }
         for (const auto& column : records.front()) {
-            table.columns.push_back(lower(trim(column.value_or(""))));
+            table.columns.push_back(tools::Lower(tools::Trim(column.value_or(""))));
         }
         for (std::size_t r = 1; r < records.size(); ++r) {
             if (records[r].size() != table.columns.size()) {
@@ -624,7 +581,7 @@ std::vector<Row> InsertRows(const std::string& s)
                 while (i < s.size() && s[i] != ',' && s[i] != ')') {
                     v += s[i++];
                 }
-                v = trim(v);
+                v = tools::Trim(v);
                 if (v.empty()) {
                     throw SourceError("an empty value in VALUES");
                 }
@@ -695,7 +652,7 @@ std::vector<std::string> CreateColumns(const std::string& s)
                                                      "FOREIGN", "FULLTEXT", "SPATIAL", "CHECK"};
     std::vector<std::string> columns;
     for (const auto& p : parts) {
-        const std::string t = trim(p);
+        const std::string t = tools::Trim(p);
         if (t.empty()) {
             continue;
         }
@@ -715,57 +672,9 @@ std::vector<std::string> CreateColumns(const std::string& s)
                 continue;
             }
         }
-        columns.push_back(lower(name));
+        columns.push_back(tools::Lower(name));
     }
     return columns;
-}
-
-std::map<std::string, std::string> ReadEoservConfig(const std::string& folder)
-{
-    std::map<std::string, std::string> config;
-    std::set<std::string> reading; // a file that includes itself is read once
-    std::function<void(const std::string&)> read = [&](const std::string& name) {
-        const std::filesystem::path file = std::filesystem::path(folder) / name;
-        const std::string key = std::filesystem::absolute(file).lexically_normal().string();
-        if (reading.count(key) != 0 || !std::filesystem::is_regular_file(file)) {
-            return;
-        }
-        reading.insert(key);
-        std::istringstream lines(readFile(file.string()));
-        std::string line;
-        while (std::getline(lines, line)) {
-            line = trim(line);
-            if (line.empty() || line[0] == '#') {
-                continue;
-            }
-            const std::size_t eq = line.find('=');
-            if (eq == std::string::npos) {
-                continue;
-            }
-            const std::string k = trim(line.substr(0, eq));
-            std::string v = trim(line.substr(eq + 1));
-            if (k == "INCLUDE" || k == "INCLUDE_NOWARN" || k == "REQUIRE") {
-                read(v);
-                continue;
-            }
-            std::string unescaped;
-            for (std::size_t i = 0; i < v.size(); ++i) {
-                if (v[i] == '\\' && i + 1 < v.size()) {
-                    const char e = v[i + 1];
-                    if (e == 't' || e == 'r' || e == 'n' || e == '\\') {
-                        unescaped += e == 't' ? '\t' : e == 'r' ? '\r' : e == 'n' ? '\n' : '\\';
-                        ++i;
-                        continue;
-                    }
-                }
-                unescaped += v[i];
-            }
-            config[k] = unescaped;
-        }
-        reading.erase(key);
-    };
-    read("config.ini");
-    return config;
 }
 
 } // namespace verity::import

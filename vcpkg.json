@@ -34,6 +34,15 @@
         "openssl"
       ]
     },
+    "tools": {
+      "description": "The host tools' library and the tools on it (tools/): SHA-256 (libsodium), TOML (toml++), zlib and brotli for the assets",
+      "dependencies": [
+        "libsodium",
+        "tomlplusplus",
+        "zlib",
+        "brotli"
+      ]
+    },
     "tests": {
       "description": "Unit and integration tests",
       "dependencies": [

@@ -27,6 +27,9 @@ else()
     set(_verity_server_default ON)
 endif()
 option(VERITY_BUILD_SERVER "Build the 0.0.28 game server" ${_verity_server_default})
+# The host tools (tools/): the shared tools library and the programs built on it. They run on the build machine, so
+# a browser build has none; build them from a host preset.
+option(VERITY_BUILD_TOOLS "Build the host tools and their shared library (tools/)" ${_verity_server_default})
 option(VERITY_BUILD_CLIENT "Build the 0.0.28 game client" OFF)
 option(VERITY_BUILD_TESTS "Build the unit and integration tests" ON)
 option(VERITY_WITH_MYSQL "Build the MariaDB/MySQL database backend (vcpkg feature mysql)" OFF)
@@ -54,6 +57,13 @@ if(VERITY_BUILD_TESTS)
 endif()
 
 add_subdirectory(compat/core)
+
+# before server/ and client/, whose tools link verity_toollib
+if(VERITY_BUILD_TOOLS)
+    add_subdirectory(tools)
+elseif(VERITY_BUILD_SERVER)
+    message(FATAL_ERROR "VERITY_BUILD_SERVER needs VERITY_BUILD_TOOLS: verity-dbtool links verity_toollib")
+endif()
 
 if(VERITY_BUILD_SERVER)
     add_subdirectory(server)

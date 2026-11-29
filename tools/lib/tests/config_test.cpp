@@ -1,0 +1,136 @@
+#include "verity/tools/Config.h"
+
+#include "test_folder.h"
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+namespace {
+
+using verity::tools::ConfigError;
+using verity::tools::EoservConfig;
+using verity::tools::ReadEoservConfig;
+using verity::tools::ReadReoservSettings;
+using verity::tools::TomlSetting;
+using verity::tools::test::Folder;
+
+TEST(EoservConfig, IncludesAreReadInOrderAndALaterKeyWins)
+{
+    Folder f;
+    f.write("config.ini", "# EOSERV\nINCLUDE = ./config/server.ini\nINCLUDE_NOWARN = ./config_local/server.ini\n"
+                          "INCLUDE_NOWARN = ./missing.ini\nServerName = main\n");
+    f.write("config/server.ini", "PasswordSalt = ChangeMe\r\nSeoseCompat = no\r\nno equals sign\n");
+    f.write("config_local/server.ini", "  PasswordSalt   =   a\\tsalt\\\\ \\x  \n");
+    const EoservConfig config = ReadEoservConfig(f.path().string());
+    EXPECT_EQ(*config.get("PasswordSalt"), "a\tsalt\\ \\x");
+    EXPECT_EQ(*config.get("SeoseCompat"), "no");
+    EXPECT_EQ(config.get("no equals sign"), nullptr);
+    EXPECT_EQ(config.files(), (std::vector<std::string>{"config.ini", "config/server.ini", "config_local/server.ini"}));
+    EXPECT_EQ(config.where("PasswordSalt"), "config_local/server.ini");
+    EXPECT_EQ(config.where("ServerName"), "config.ini");
+    EXPECT_EQ(config.keys(), (std::vector<std::string>{"PasswordSalt", "SeoseCompat", "ServerName"}));
+}
+
+TEST(EoservConfig, AFolderWithoutConfigIniHasNoSettings)
+{
+    Folder f;
+    const EoservConfig config = ReadEoservConfig(f.path().string());
+    EXPECT_TRUE(config.values().empty());
+    EXPECT_TRUE(config.files().empty());
+}
+
+TEST(EoservConfig, RequireAndIncludeNeedTheirFile)
+{
+    Folder f;
+    f.write("a.ini", "REQUIRE = missing.ini\n");
+    f.write("b.ini", "INCLUDE = missing.ini\nKey = 1\n");
+    EoservConfig a(f.path().string());
+    EXPECT_THROW(a.read("a.ini"), ConfigError);
+    EoservConfig b(f.path().string());
+    EXPECT_THROW(b.read("b.ini"), ConfigError);
+    EoservConfig c(f.path().string());
+    EXPECT_FALSE(c.read("missing.ini", false));
+}
+
+TEST(EoservConfig, AFileThatIncludesItselfIsRefused)
+{
+    Folder f;
+    f.write("config.ini", "INCLUDE = other.ini\n");
+    f.write("other.ini", "INCLUDE = ./config.ini\n");
+    EXPECT_THROW(ReadEoservConfig(f.path().string()), ConfigError);
+}
+
+TEST(EoservConfig, ALongLineIsReadInPiecesAsFgetsReadsIt)
+{
+    Folder f;
+    const std::string value(5000, 'v');
+    f.write("config.ini", "Long = " + value + "\n");
+    const EoservConfig config = ReadEoservConfig(f.path().string());
+    EXPECT_EQ(config.get("Long")->size(), 4095U - 7U);
+}
+
+TEST(TomlSettings, ConfigLocalTomlIsLaidOverConfigTomlKeyByKey)
+{
+    Folder f;
+    f.write("config/Config.toml", "[server]\nport = \"8078\"\nmax_players = 200\n\n[board]\nadmin_board = 5\n"
+                                  "[[npcs]]\nname = 'a'\n[[npcs]]\nname = 'b'\n");
+    f.write("config/Config.local.toml", "[board]\nadmin_board = 3 # local\n");
+    const auto settings = ReadReoservSettings(f.path().string());
+    EXPECT_EQ(settings.files, (std::vector<std::string>{"config/Config.toml", "config/Config.local.toml"}));
+    const TomlSetting* board = settings.find("board.admin_board");
+    ASSERT_NE(board, nullptr);
+    EXPECT_EQ(board->kind, TomlSetting::Kind::Integer);
+    EXPECT_EQ(board->integer, 3);
+    EXPECT_EQ(board->file, "config/Config.local.toml");
+    EXPECT_EQ(settings.find("server.port")->text, "8078");
+    EXPECT_EQ(settings.find("server.max_players")->file, "config/Config.toml");
+    const TomlSetting* npcs = settings.find("npcs");
+    ASSERT_NE(npcs, nullptr);
+    EXPECT_EQ(npcs->kind, TomlSetting::Kind::Array);
+    EXPECT_EQ(settings.find("npcs.name"), nullptr);
+}
+
+TEST(TomlSettings, WhatTomlAllowsIsRead)
+{
+    Folder f;
+    f.write("config/Config.toml", "a.b.c = 1\nflags = [1, 2,\n  3, ] # trailing comma\n"
+                                  "point = { x = 1, y = -2.5 }\ntext = \"\"\"\nline one\\\n   two\"\"\"\n"
+                                  "raw = '''C:\\path'''\nwhen = 1979-05-27 07:32:00Z\nok = true\n");
+    const auto settings = ReadReoservSettings(f.path().string());
+    EXPECT_EQ(settings.find("a.b.c")->integer, 1);
+    EXPECT_EQ(settings.find("flags")->kind, TomlSetting::Kind::Array);
+    EXPECT_EQ(settings.find("point.x")->integer, 1);
+    EXPECT_DOUBLE_EQ(settings.find("point.y")->number, -2.5);
+    EXPECT_EQ(settings.find("text")->text, "line onetwo");
+    EXPECT_EQ(settings.find("raw")->text, "C:\\path");
+    EXPECT_EQ(settings.find("when")->kind, TomlSetting::Kind::DateTime);
+    EXPECT_TRUE(settings.find("ok")->boolean);
+}
+
+TEST(TomlSettings, ADocumentThatIsNotTomlNamesItsFileAndLine)
+{
+    Folder f;
+    f.write("config/Config.toml", "[board]\nadmin_board = \n");
+    try {
+        ReadReoservSettings(f.path().string());
+        FAIL() << "read";
+    } catch (const ConfigError& e) {
+        EXPECT_EQ(std::string(e.what()).rfind("config/Config.toml: line 2, column", 0), 0U) << e.what();
+    }
+    f.write("config/Config.toml", "a = 1\na = 2\n");
+    EXPECT_THROW(ReadReoservSettings(f.path().string()), ConfigError);
+    f.write("config/Config.toml", "name = \"\xFF\"\n");
+    EXPECT_THROW(ReadReoservSettings(f.path().string()), ConfigError);
+}
+
+TEST(TomlSettings, NoFilesNoSettings)
+{
+    Folder f;
+    const auto settings = ReadReoservSettings(f.path().string());
+    EXPECT_TRUE(settings.files.empty());
+    EXPECT_TRUE(settings.values.empty());
+}
+
+} // namespace

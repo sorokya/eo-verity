@@ -1,9 +1,9 @@
-#include "tools/import/Json.h"
+#include "verity/tools/Json.h"
 
 #include <cctype>
 #include <limits>
 
-namespace verity::import {
+namespace verity::tools {
 
 std::string JsonString(const std::string& text)
 {
@@ -302,4 +302,4 @@ JsonValue ParseJson(const std::string& text)
     return Parser(text).document();
 }
 
-} // namespace verity::import
+} // namespace verity::tools

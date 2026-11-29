@@ -5,10 +5,10 @@
 // and write but not create or drop, and that verity-server's resume service starts as that user.
 #include "db/Database.h"
 #include "resume/Resume.h"
-#include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
 #include "tools/import/Report.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
 #include <gtest/gtest.h>
 
@@ -413,33 +413,6 @@ TEST_F(SetupMysql, WriteConfigAddsOnlyTheMissingKeysAndNeverThePassword)
                     "[security]\npassword_hash = argon2id\n");
     EXPECT_NE(r.err.find("database.backend is sqlite"), std::string::npos) << r.err;
     EXPECT_EQ(text.find("user-secret"), std::string::npos);
-}
-
-// The check is real: a file made the ordinary way takes its folder's access rules (on Windows the temporary folder's
-// inherited entries, SYSTEM and Administrators among them; on POSIX the umask's group and other bits) and is not
-// owner-only; one WriteOwnerOnlyFile made is, also when it replaces an ordinary one.
-TEST(OwnerOnlyFile, OnlyAFileItWroteIsOwnerOnly)
-{
-    std::random_device random;
-    const fs::path dir = fs::temp_directory_path() / ("verity-owner-only-" + std::to_string(random()));
-    fs::create_directories(dir);
-    const fs::path plain = dir / "plain.txt";
-    std::ofstream(plain) << "x\n";
-#if !defined(_WIN32)
-    fs::permissions(plain, fs::perms::group_read | fs::perms::others_read, fs::perm_options::add);
-#endif
-    EXPECT_FALSE(verity::tools::IsOwnerOnlyFile(plain.string()));
-    verity::tools::WriteOwnerOnlyFile(plain.string(), "secret\n", false);
-    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(plain.string()));
-    std::ifstream in(plain);
-    std::string line;
-    std::getline(in, line);
-    EXPECT_EQ(line, "secret");
-    in.close();
-    EXPECT_THROW(verity::tools::WriteOwnerOnlyFile(plain.string(), "other\n", true), std::runtime_error);
-    EXPECT_FALSE(verity::tools::IsOwnerOnlyFile((dir / "missing").string()));
-    std::error_code ignored;
-    fs::remove_all(dir, ignored);
 }
 
 TEST(SetupSettings, AddMissingSettingsLeavesAFileWithEveryKeyAsItIs)

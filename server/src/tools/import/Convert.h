@@ -14,8 +14,6 @@
 
 namespace verity::import::detail {
 
-std::string lower(std::string s);
-std::string trim(const std::string& s);
 // The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
 std::string nameKey(const std::string& s);
 long long toInt(const Value& v, long long otherwise = 0);
@@ -26,9 +24,6 @@ Value number(long long n);
 Value date(long long unixTime);
 // "YYYY-MM-DD[ HH:MM:SS]" (a SQL DATETIME, UTC) as Unix time; 0 when it is none.
 long long unixTimeOf(const std::string& datetime);
-// UTF-8 to Windows-1252; a character with no Windows-1252 form (or a broken sequence) becomes '?' and sets
-// `unmappable`.
-std::string fromUtf8(const std::string& s, bool& unmappable);
 
 using Entries = std::vector<std::pair<long long, long long>>;
 

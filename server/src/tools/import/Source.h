@@ -71,9 +71,4 @@ std::vector<Row> InsertRows(const std::string& statement);
 // The columns of a CREATE TABLE, in order.
 std::vector<std::string> CreateColumns(const std::string& statement);
 
-// The settings of an EOSERV or etheos folder as the server reads them (EOSERV src/config.cpp): config.ini, with
-// every INCLUDE, INCLUDE_NOWARN and REQUIRE it names (paths from the folder), a later key over an earlier one, and
-// the escapes \t \r \n \\ in values. Missing files are skipped. Keys are as written.
-std::map<std::string, std::string> ReadEoservConfig(const std::string& folder);
-
 } // namespace verity::import

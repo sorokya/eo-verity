@@ -3,10 +3,11 @@
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
 #include "resume/Resume.h"
-#include "tools/OwnerOnlyFile.h"
 #include "tools/import/Report.h"
 #include "tools/import/Source.h"
+#include "verity/tools/OwnerOnlyFile.h"
 
+#include "verity/tools/Text.h"
 #include <sodium.h>
 
 #include <algorithm>
@@ -23,11 +24,7 @@
 
 namespace verity::tools {
 
-namespace fs = std::filesystem;
-using import::kExitDone;
-using import::kExitRuntime;
-using import::kExitTargetNotReady;
-using import::kExitUsage;
+namespace fs = std::filesystem; // the exit codes are this namespace's own (verity/tools/ReportEnvelope.h)
 
 const char* const kNoDecodeMessage =
     "this server has no DECODE(): it is MySQL 8 or later. docs/server/CONFIG.md, \"Which backend\": \"Use MariaDB, or "
@@ -50,23 +47,6 @@ const char* const kGrants = "SELECT, INSERT, UPDATE, DELETE";
 std::string literal(const std::string& s)
 {
     return db::MysqlLiteral(s, db::FieldKind::Text);
-}
-
-std::string lower(std::string s)
-{
-    for (char& c : s) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return s;
-}
-
-std::string trim(const std::string& s)
-{
-    const std::size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) {
-        return "";
-    }
-    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
 }
 
 // The host part of an account: a name, an address or a pattern ('%', '10.0.%'), never a quote.
@@ -111,7 +91,7 @@ std::set<std::string> tablesIn(db::Connection& c, const std::string& database)
     const auto r =
         c.query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = " + literal(database));
     for (const auto& row : r->rows) {
-        names.insert(lower(row[0].value_or("")));
+        names.insert(tools::Lower(row[0].value_or("")));
     }
     return names;
 }
@@ -162,7 +142,7 @@ std::vector<std::string> rightsOf(const std::string& line)
     std::istringstream parts(upper.substr(from, on - from));
     std::string right;
     while (std::getline(parts, right, ',')) {
-        rights.push_back(trim(right));
+        rights.push_back(tools::Trim(right));
     }
     return rights;
 }
@@ -177,13 +157,13 @@ struct GrantCheck {
 GrantCheck checkGrants(const std::vector<std::string>& lines, const std::string& database)
 {
     GrantCheck check;
-    const std::string target = "`" + lower(database) + "`.*";
+    const std::string target = "`" + tools::Lower(database) + "`.*";
     for (const auto& line : lines) {
         const std::vector<std::string> rights = rightsOf(line);
         if (rights.size() == 1 && rights[0] == "USAGE") {
             continue;
         }
-        const bool here = lower(line).find(" on " + target + " ") != std::string::npos;
+        const bool here = tools::Lower(line).find(" on " + target + " ") != std::string::npos;
         std::set<std::string> dml;
         bool other = !here;
         for (const auto& right : rights) {
@@ -345,7 +325,7 @@ int setupMysql(const MysqlOptions& o, const import::Context& context)
             const auto r = server->query("SELECT DEFAULT_CHARACTER_SET_NAME FROM information_schema.SCHEMATA WHERE "
                                          "SCHEMA_NAME = " +
                                          literal(o.server.database));
-            if (!r->rows.empty() && lower(r->rows[0][0].value_or("")) != "latin1") {
+            if (!r->rows.empty() && tools::Lower(r->rows[0][0].value_or("")) != "latin1") {
                 *context.err << "warning: the database " << o.server.database << " is there with the character set "
                              << r->rows[0][0].value_or("") << ", not latin1: the original's tables name latin1 "
                              << "themselves, the import tables take the database's\n";
@@ -354,7 +334,7 @@ int setupMysql(const MysqlOptions& o, const import::Context& context)
         }();
         std::vector<std::string> missing;
         for (const auto& table : required) {
-            if (there.count(lower(table)) == 0) {
+            if (there.count(tools::Lower(table)) == 0) {
                 missing.push_back(table);
             }
         }
@@ -403,7 +383,7 @@ int setupMysql(const MysqlOptions& o, const import::Context& context)
             const auto before = tablesIn(*c, o.server.database);
             for (const auto& statement : import::SplitStatements(context.mysqlSchema)) {
                 if (import::StartsWithWord(statement, "CREATE")) {
-                    c->exec(trim(statement));
+                    c->exec(tools::Trim(statement));
                 }
             }
             db::AddPasswordHashColumn(*c);
@@ -498,18 +478,18 @@ std::string AddMissingSettings(const std::string& text, const std::vector<std::p
     std::map<std::string, std::string> values; // "section.key" -> value
     std::string section;
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        const std::string t = trim(lines[i]);
+        const std::string t = tools::Trim(lines[i]);
         if (t.empty() || t[0] == ';' || t[0] == '#') {
             continue;
         }
         if (t.front() == '[' && t.back() == ']') {
-            section = lower(trim(t.substr(1, t.size() - 2)));
+            section = tools::Lower(tools::Trim(t.substr(1, t.size() - 2)));
             sectionEnd[section] = i;
             continue;
         }
         const std::size_t eq = t.find('=');
         if (eq != std::string::npos && !section.empty()) {
-            values[section + "." + lower(trim(t.substr(0, eq)))] = trim(t.substr(eq + 1));
+            values[section + "." + tools::Lower(tools::Trim(t.substr(0, eq)))] = tools::Trim(t.substr(eq + 1));
             sectionEnd[section] = i;
         }
     }
@@ -546,7 +526,7 @@ std::string AddMissingSettings(const std::string& text, const std::vector<std::p
     }
     for (const auto& s : order) {
         if (sectionEnd.count(s) == 0) {
-            if (!lines.empty() && !trim(lines.back()).empty()) {
+            if (!lines.empty() && !tools::Trim(lines.back()).empty()) {
                 lines.emplace_back("");
             }
             lines.push_back("[" + s + "]");

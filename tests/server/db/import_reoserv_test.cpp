@@ -8,8 +8,8 @@
 #include "tools/import/Boards.h"
 #include "tools/import/Command.h"
 #include "tools/import/Eoserv.h"
-#include "tools/import/Json.h"
 #include "tools/import/Source.h"
+#include "verity/tools/Json.h"
 
 #include <sqlite3.h>
 
@@ -655,7 +655,7 @@ TEST(ImportReoserv, TheCommandImportsAReoservDatabaseWithNoSalt)
         "--from",   "sqlite:" + (source.dir() / "reoserv.db").string(), "--to",     target.string(),
         "--backup", (source.dir() / "backup.sqlite").string(),          "--report", "json"};
     ASSERT_EQ(run(imp::ImportEoserv, args, out), imp::kExitDone) << out;
-    const imp::JsonValue report = imp::ParseJson(out.substr(0, out.rfind('}') + 1));
+    const verity::tools::JsonValue report = verity::tools::ParseJson(out.substr(0, out.rfind('}') + 1));
     EXPECT_EQ(report.find("source")->find("kind")->text, "reoserv");
     auto db = verity::db::MakeSqliteConnection(target.string());
     db->open();
