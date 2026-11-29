@@ -87,15 +87,18 @@ Files DrawnFonts()
     return {{"fonts/MS_Sans_Serif-8.eofont", "EOFN sans 8"}, {"fonts/Arial-7.eofont", "EOFN arial 7"}};
 }
 
-Files Tools()
+Files Tools(bool windows)
 {
     Files files = Common();
-    for (const auto* list : {&ToolsFiles(), &ToolsSince1_1(), &ToolsSince1_3()}) {
-        for (const std::string& path : *list) {
-            files[path] = "# " + path + "\n";
-        }
+    for (const std::string& path : ToolsFiles()) {
+        files[path] = "# " + path + "\n";
     }
-    files[kGuide] = "# " + std::string(kGuide) + "\n";
+    for (const std::string& program : ToolProgramFiles(windows)) {
+        files[program] = (windows ? "MZ "
+                                  : "\x7f"
+                                    "ELF ") +
+                         program;
+    }
     for (const auto& [path, data] : DrawnFonts()) {
         files[path] = data;
     }
@@ -105,15 +108,18 @@ Files Tools()
 Files StandIn(const std::string& key)
 {
     if (key == "windows") {
-        return Server({"verity-server.exe", "verity-dbtool.exe"});
+        return Server({"verity-server.exe", "verity-dbtool.exe", "verity-worldtool.exe"});
     }
     if (key == "linux") {
-        return Server({"verity-server", "verity-dbtool"}, true);
+        return Server({"verity-server", "verity-dbtool", "verity-worldtool"}, true);
     }
-    return key == "web" ? Web() : Tools();
+    if (key == "web") {
+        return Web();
+    }
+    return Tools(key == "tools-windows");
 }
 
-const std::vector<std::string> kKeys = {"windows", "linux", "web", "tools"};
+const std::vector<std::string> kKeys = {"windows", "linux", "web", "tools-windows", "tools-linux"};
 
 // CheckFiles on a package's files as packed (Pack adds the manifest).
 Problems Checked(const Package& package, Files files, const std::string& version)
@@ -299,15 +305,15 @@ TEST(ReleasePack, DeniedFilesStopThePacking)
 TEST(ReleasePack, OnlyTheFontsThisRunDrewArePacked)
 {
     Folder folder;
-    Files files = StandIn("tools");
+    Files files = StandIn("tools-windows");
     files["fonts/Arial-9.eofont"] = "EOFN drawn from some other font";
     EXPECT_NE(ReleaseErrorOf([&] {
-                  PackInto(folder, "tools", files);
+                  PackInto(folder, "tools-windows", files);
               }).find("fonts/Arial-9.eofont: a font this run did not draw from the free fonts"),
               std::string::npos);
-    files = StandIn("tools");
+    files = StandIn("tools-windows");
     files["fonts/Arial-7.eofont"] = "EOFN changed";
-    EXPECT_FALSE(ReleaseErrorOf([&] { PackInto(folder, "tools", files); }).empty());
+    EXPECT_FALSE(ReleaseErrorOf([&] { PackInto(folder, "tools-windows", files); }).empty());
     files = StandIn("web");
     files["site/fonts/MS_Sans_Serif-8.eofont"] = "EOFN sans 8";
     EXPECT_NE(ReleaseErrorOf([&] {
@@ -554,12 +560,8 @@ TEST(ReleasePresets, TheExtendedPresetIsTheBaseOneWithEveryFixOnFrom120)
 
 TEST(ReleasePresets, A100PackageIsCompleteWithoutThe110Files)
 {
-    const Files oldTools = Without(Tools(), [](const std::string& path) {
-        return std::find(ToolsSince1_1().begin(), ToolsSince1_1().end(), path) != ToolsSince1_1().end();
-    });
     for (const auto& [key, files] : std::vector<std::pair<std::string, Files>>{
              {"web", As100(Web())},
-             {"tools", oldTools},
              {"windows", As100(Server({"verity-server.exe", "verity-dbtool.exe"}))},
              {"linux", As100(Server({"verity-server", "verity-dbtool"}))}}) {
         SCOPED_TRACE(key);
@@ -572,61 +574,165 @@ TEST(ReleasePresets, A100PackageIsCompleteWithoutThe110Files)
     }
 }
 
-TEST(ReleasePresets, TheToolsPackageShips0329ksStartUpListFrom110)
-{
-    const std::string name = "startup-assets-0.3.29k.json";
-    const Files files = Without(Tools(), [&](const std::string& path) { return path == name; });
-    EXPECT_EQ(Checked(PackageOf("tools"), files, "1.1.0"), Problems{name + ": required and missing"});
-    EXPECT_EQ(Checked(PackageOf("tools"), files, "1.0.0"), Problems{});
-    const Files packed = ToolsPackageFiles(Layout(Repo()), "1.1.0", DrawnFonts(), "licence");
-    EXPECT_EQ(packed.at(name), tools::ReadFile(Repo() / "client" / "tools" / name));
-    EXPECT_NE(tools::ParseJson(packed.at(name)).find("stages"), nullptr);
-}
-
-TEST(ReleasePresets, TheToolsPackageShipsTheWorldToolFrom130)
-{
-    const auto since = ToolsSince1_3();
-    const Files files = Without(
-        Tools(), [&](const std::string& path) { return std::find(since.begin(), since.end(), path) != since.end(); });
-    EXPECT_EQ(Checked(PackageOf("tools"), files, "1.2.0"), Problems{});
-    EXPECT_EQ(Sorted(Checked(PackageOf("tools"), files, "1.3.0")), Sorted(MissingAll(since)));
-    std::vector<std::string> onDisk;
-    for (const auto& entry : fs::directory_iterator(Repo() / "client" / "tools" / "worldimport")) {
-        if (entry.path().extension() == ".py") {
-            onDisk.push_back(tools::AsUtf8(entry.path().filename().string()));
-        }
-    }
-    std::sort(onDisk.begin(), onDisk.end());
-    std::vector<std::string> modules = WorldModules();
-    std::sort(modules.begin(), modules.end());
-    EXPECT_EQ(onDisk, modules); // a new module is packed, or this fails
-    const Files packed = ToolsPackageFiles(Layout(Repo()), "1.3.0", DrawnFonts(), "licence");
-    for (const std::string& path : since) {
-        EXPECT_EQ(packed.at(path), tools::ReadFile(Repo() / "client" / "tools" / path)) << path;
-    }
-}
-
 TEST(ReleasePresets, TheToolsAndServerPackagesShipTheMigrationGuideFrom130)
 {
     const Layout layout(Repo());
     const std::string guide = tools::ReadFile(Repo() / "docs" / kGuide);
-    const std::map<std::string, Files> packed = {{"tools", ToolsPackageFiles(layout, "1.3.0", DrawnFonts(), "licence")},
-                                                 {"windows", ServerFiles(layout, "1.3.0", {})},
-                                                 {"linux", ServerFiles(layout, "1.3.0", {})}};
-    for (const std::string key : {"tools", "windows", "linux"}) {
+    EXPECT_EQ(ToolsPackageFiles(layout, "1.3.0", {}, DrawnFonts(), "licence").at(kGuide), guide);
+    EXPECT_EQ(ServerFiles(layout, "1.3.0", {}).at(kGuide), guide);
+    for (const std::string key : {"windows", "linux"}) {
         SCOPED_TRACE(key);
-        EXPECT_EQ(packed.at(key).at(kGuide), guide);
-        const Package& package = PackageOf(key);
         const Files files = StandIn(key);
-        EXPECT_EQ(Checked(package, files, "1.3.0"), Problems{});
+        EXPECT_EQ(Checked(PackageOf(key), files, "1.3.0"), Problems{});
         const Files without = Without(files, [](const std::string& path) { return path == kGuide; });
-        EXPECT_EQ(Checked(package, without, "1.2.0"), Problems{});
-        EXPECT_EQ(Checked(package, without, "1.3.0"), Problems{std::string(kGuide) + ": required and missing"});
+        EXPECT_EQ(Checked(PackageOf(key), without, "1.2.0"), Problems{});
+        EXPECT_EQ(Checked(PackageOf(key), without, "1.3.0"), Problems{std::string(kGuide) + ": required and missing"});
+    }
+    for (const std::string key : {"tools-windows", "tools-linux"}) { // packages that start at 1.3.0
+        SCOPED_TRACE(key);
+        const Files without = Without(StandIn(key), [](const std::string& path) { return path == kGuide; });
+        EXPECT_EQ(Checked(PackageOf(key), without, "1.3.0"), Problems{std::string(kGuide) + ": required and missing"});
     }
     EXPECT_TRUE(Contains(Checked(PackageOf("web"), Merged(Web(), {{kGuide, guide}}), "1.3.0"),
                          std::string(kGuide) + ": not on the web allow-list"));
 }
 
+TEST(ReleaseTools, EachToolsPackageHoldsItsOwnOSsPrograms)
+{
+    EXPECT_EQ(ToolProgramFiles(true), (std::vector<std::string>{"verity-worldtool.exe", "verity-assets.exe",
+                                                                "verity-soundfont.exe", "verity-egfpatch.exe"}));
+    EXPECT_EQ(ToolProgramFiles(false),
+              (std::vector<std::string>{"verity-worldtool", "verity-assets", "verity-soundfont", "verity-egfpatch"}));
+    EXPECT_EQ(PackageFile("1.3.0", PackageOf("tools-windows")), "eo-verity-1.3.0-tools-windows-x64.zip");
+    EXPECT_EQ(PackageFile("1.3.0", PackageOf("tools-linux")), "eo-verity-1.3.0-tools-linux-x64.tar.gz");
+    for (const bool windows : {true, false}) {
+        const std::string key = windows ? "tools-windows" : "tools-linux";
+        SCOPED_TRACE(key);
+        const Package& package = PackageOf(key);
+        EXPECT_EQ(Checked(package, StandIn(key), "1.3.0"), Problems{});
+        for (const std::string& program : ToolProgramFiles(windows)) {
+            EXPECT_EQ(
+                Checked(package, Without(StandIn(key), [&](const std::string& p) { return p == program; }), "1.3.0"),
+                Problems{program + ": required and missing"});
+        }
+        // the other OS's programs, and the Python scripts the asset step and the world tool were, have no place
+        for (const std::string& other : ToolProgramFiles(!windows)) {
+            EXPECT_TRUE(Contains(Checked(package, Merged(StandIn(key), {{other, "x"}}), "1.3.0"),
+                                 other + ": not on the " + package.name + " allow-list"));
+        }
+        for (const std::string script :
+             {"assets.py", "soundfont.py", "egfpatch.py", "verity_worldtool.py", "worldimport/eo.py"}) {
+            EXPECT_TRUE(Contains(Checked(package, Merged(StandIn(key), {{script, "# py"}}), "1.3.0"),
+                                 script + ": not on the " + package.name + " allow-list"));
+        }
+    }
+    const Files packed = ToolsPackageFiles(Layout(Repo()), "1.3.0", {}, DrawnFonts(), "licence");
+    for (const std::string name : {"startup-assets.json", "startup-assets-0.3.29k.json"}) {
+        EXPECT_EQ(packed.at(name), tools::ReadFile(Repo() / "client" / "tools" / name));
+        EXPECT_NE(tools::ParseJson(packed.at(name)).find("stages"), nullptr);
+    }
+    EXPECT_EQ(packed.at("LICENSE-GeneralUser-GS.txt"), "licence");
+}
+
+TEST(ReleaseTools, TheServerPackagesShipTheWorldToolFrom130)
+{
+    for (const auto& [key, program] : std::vector<std::pair<std::string, std::string>>{
+             {"windows", "verity-worldtool.exe"}, {"linux", "verity-worldtool"}}) {
+        SCOPED_TRACE(key);
+        const Files without = Without(StandIn(key), [&](const std::string& path) { return path == program; });
+        EXPECT_EQ(Checked(PackageOf(key), without, "1.2.0"), Problems{});
+        EXPECT_EQ(Checked(PackageOf(key), without, "1.3.0"), Problems{program + ": required and missing"});
+    }
+}
+
+TEST(ReleaseTools, TheLinuxProgramsAreExecutable)
+{
+    Folder folder;
+    const fs::path target = PackInto(folder, "tools-linux", StandIn("tools-linux"));
+    const std::string tar = Gunzip(tools::ReadFile(target));
+    std::map<std::string, std::string> modes;
+    for (std::size_t at = 0; at + 512 <= tar.size(); at += 512) {
+        const std::string block = tar.substr(at, 512);
+        if (block.find_first_not_of('\0') == std::string::npos) {
+            break;
+        }
+        const std::string name = block.substr(0, block.find('\0'));
+        if (block[156] == '0') {
+            modes[name.substr(name.find('/') + 1)] = block.substr(100, 7);
+        }
+        at += (std::stoull(block.substr(124, 11), nullptr, 8) + 511) / 512 * 512;
+    }
+    for (const std::string& program : ToolProgramFiles(false)) {
+        EXPECT_EQ(modes.at(program), "0000755") << program;
+    }
+    EXPECT_EQ(modes.at("startup-assets.json"), "0000644");
+}
+
+TEST(ReleaseTools, AProgramNotBuiltIsNamed)
+{
+    Folder root;
+    const Layout layout(root.path());
+    root.write("build/windows-clang-release/server/src/tools/world/verity-worldtool.exe", "MZ");
+    root.write("build/windows-clang-release/CMakeFiles/verity-assets.exe", "not a build output");
+    root.write("out/release-linux-bin/verity-worldtool", "ELF");
+    const auto found = BuiltPrograms(layout, true, {"verity-worldtool.exe"});
+    EXPECT_EQ(found.at("verity-worldtool.exe"),
+              root.path() / "build/windows-clang-release/server/src/tools/world/verity-worldtool.exe");
+    const std::string windows = ReleaseErrorOf([&] { BuiltPrograms(layout, true, ToolProgramFiles(true)); });
+    EXPECT_NE(windows.find("not built: verity-assets.exe, verity-soundfont.exe, verity-egfpatch.exe ("),
+              std::string::npos)
+        << windows;
+    const std::string linux = ReleaseErrorOf([&] { BuiltPrograms(layout, false, ToolProgramFiles(false)); });
+    EXPECT_NE(linux.find("not built: verity-assets, verity-soundfont, verity-egfpatch ("), std::string::npos) << linux;
+    root.write("build/windows-clang-release/tests/verity-worldtool.exe", "MZ again");
+    EXPECT_NE(
+        ReleaseErrorOf([&] { BuiltPrograms(layout, true, {"verity-worldtool.exe"}); }).find("built more than once"),
+        std::string::npos);
+}
+
+// A pin of client/tools/soundfont.py: the string a line `NAME = "..."` (or f"...", whose {OTHER} is another pin) gives.
+std::string PythonPin(const std::string& source, const std::string& name)
+{
+    for (const std::string& line : tools::SplitLines(source)) {
+        if (!line.starts_with(name + " = ")) {
+            continue;
+        }
+        std::string value = line.substr(name.size() + 3);
+        const bool formatted = value.starts_with("f");
+        value = value.substr(formatted ? 2 : 1);
+        value.pop_back();
+        for (std::size_t open = value.find('{'); formatted && open != std::string::npos; open = value.find('{')) {
+            const std::size_t close = value.find('}', open);
+            value.replace(open, close - open + 1, PythonPin(source, value.substr(open + 1, close - open - 1)));
+        }
+        return value;
+    }
+    ADD_FAILURE() << "client/tools/soundfont.py has no " << name;
+    return {};
+}
+
+// Until the C++ soundfont reads client/tools/soundfont-pins.json too, the script's own pins must be the file's.
+TEST(ReleaseTools, TheMusicPinsFileIsSoundfontPysPins)
+{
+    const std::string script = tools::ReadFile(Repo() / "client" / "tools" / "soundfont.py");
+    const tools::JsonValue pins =
+        tools::ParseJson(tools::ReadFile(Repo() / "client" / "tools" / "soundfont-pins.json"));
+    ASSERT_NE(pins.find("commit"), nullptr);
+    EXPECT_EQ(pins.find("commit")->text, PythonPin(script, "COMMIT"));
+    for (const auto& [part, prefix] :
+         std::vector<std::pair<std::string, std::string>>{{"bank", "BANK"}, {"licence", "LICENSE"}}) {
+        const tools::JsonValue* entry = pins.find(part);
+        ASSERT_NE(entry, nullptr) << part;
+        for (const auto& [key, suffix] : std::vector<std::pair<std::string, std::string>>{
+                 {"name", "_NAME"}, {"url", "_URL"}, {"sha256", "_SHA256"}}) {
+            ASSERT_NE(entry->find(key), nullptr) << part << "." << key;
+            EXPECT_EQ(entry->find(key)->text, PythonPin(script, prefix + suffix)) << part << "." << key;
+        }
+    }
+    const MusicPins licence = LicencePins(Layout(Repo()));
+    EXPECT_EQ(licence.name, "LICENSE-GeneralUser-GS.txt");
+    EXPECT_EQ(licence.url, PythonPin(script, "LICENSE_URL"));
+}
 TEST(ReleasePresets, TheLinuxTarballShipsTheDockerFilesAndTheWindowsZipDoesNot)
 {
     const std::vector<std::string> docker = {".dockerignore", "docker/compose.yml", "docker/compose.release.yml",

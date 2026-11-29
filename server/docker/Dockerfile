@@ -49,8 +49,19 @@ RUN cmake --preset linux-gcc-image -DVCPKG_INSTALLED_DIR=/opt/vcpkg_installed \
  && cmake --build --preset linux-gcc-image \
  && strip build/linux-gcc-image/server/verity-server build/linux-gcc-image/server/verity-dbtool
 
+# The release's Linux programs (tools/release/Release.h): the server, the dbtool and the tools packages' programs,
+# stripped, in /release-bin. A program with no target yet is left out, and verity-release names it.
+RUN mkdir /release-bin \
+ && cp build/linux-gcc-image/server/verity-server build/linux-gcc-image/server/verity-dbtool /release-bin/ \
+ && for program in verity-worldtool verity-assets verity-soundfont verity-egfpatch; do \
+      found=$(find build/linux-gcc-image -name CMakeFiles -prune -o -type f -name "$program" -print); \
+      if [ -z "$found" ]; then continue; fi; \
+      if [ "$(echo "$found" | wc -l)" -ne 1 ]; then echo "$program: built more than once: $found"; exit 1; fi; \
+      strip "$found" && cp "$found" /release-bin/; \
+    done
+
 FROM scratch AS release-bin
-COPY --from=build /src/build/linux-gcc-image/server/verity-server /src/build/linux-gcc-image/server/verity-dbtool /
+COPY --from=build /release-bin/ /
 
 FROM ${UBUNTU} AS runtime
 ARG VERITY_VERSION=dev
