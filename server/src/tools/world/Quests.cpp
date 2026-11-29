@@ -2,6 +2,8 @@
 
 #include "tools/world/Eqf.h"
 
+#include "verity/tools/Text.h"
+
 #include <algorithm>
 #include <map>
 #include <variant>
@@ -162,7 +164,7 @@ std::string word(const std::string& name)
               "GotSpell",      "LostSpell",   "UsedSpell",   "CitizenOf",   "Rolled",        "StatIs",
               "StatNot",       "StatGreater", "StatLess",    "StatBetween", "StatRpn",       "EquippedItem",
               "UnequippedItem"}) {
-            out.emplace(LowerLatin1(w), w);
+            out.emplace(Lower(w), w);
         }
         return out;
     }();
@@ -375,7 +377,7 @@ private:
                                             std::to_string(call->args.size()) + " argument(s); " + server() +
                                             " does not load the quest either");
                     }
-                    if (call->name == "setstate" && quest_.State(LowerLatin1(argText(call->args[0]))) == nullptr) {
+                    if (call->name == "setstate" && quest_.State(Lower(argText(call->args[0]))) == nullptr) {
                         throw NotTranslated("state " + state.name + ": goto " + argText(call->args[0]) +
                                             ", which is not a state; " + server() + " does not load the quest either");
                     }
@@ -483,7 +485,8 @@ private:
         if (call.args.empty()) {
             throw NotTranslated(where + ": SetState with no state");
         }
-        const std::string target = LowerLatin1(argText(call.args[0]));
+        // eoplus lowers a SetState target with std::tolower in the C locale: A to Z only.
+        const std::string target = Lower(argText(call.args[0]));
         if (quest_.State(target) != nullptr) {
             return {"setstate", target};
         }
@@ -499,7 +502,7 @@ private:
             return "";
         }
         std::string out = text(*value, where + ": desc", false);
-        if (LowerLatin1(out) == "desc") {
+        if (Lower(out) == "desc") {
             note(where + ": the desc " + Quoted(out) +
                  " gets a trailing space, or the original's reader takes it as the word desc");
             out += " ";
@@ -628,7 +631,7 @@ Built Translation::buildState(const EqfState& source, bool first)
 std::string Translation::render(const std::vector<Built>& states, std::int64_t version)
 {
     std::string name = text(quest_.name, "questname", false);
-    if (kReservedNames.count(LowerLatin1(name)) != 0 || name == "{" || name == "}") {
+    if (kReservedNames.count(Lower(name)) != 0 || name == "{" || name == "}") {
         note("questname " + Quoted(name) + " gets a trailing space, or the original's reader takes it as a keyword");
         name += " ";
     }
@@ -1072,7 +1075,8 @@ OriginalQuest ReadOriginalQuest(const std::string& text)
                     continue;
                 }
             }
-            if (LowerLatin1(token) == "desc") {
+            // The original's reader lowers a keyword with Borland's LowerCase: A to Z only.
+            if (Lower(token) == "desc") {
                 expectDesc = true;
                 continue;
             }
@@ -1092,7 +1096,7 @@ OriginalQuest ReadOriginalQuest(const std::string& text)
                 continue;
             }
         }
-        const std::string low = LowerLatin1(token);
+        const std::string low = Lower(token);
         if (low == "questname") {
             expectName = true;
             continue;

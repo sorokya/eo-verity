@@ -50,7 +50,7 @@ TEST(WorldEqf, RefusesWhatEoplusRefuses)
         world::ParseEqf("main { } @");
         FAIL();
     } catch (const world::EqfError& error) {
-        EXPECT_STREQ(error.what(), "line 1: unknown token '@'");
+        EXPECT_STREQ(error.what(), "line 1: unknown token \"@\"");
     }
 }
 
@@ -62,15 +62,25 @@ TEST(WorldEqf, NumbersSaturateAtIntMax)
 
 TEST(WorldQuoted, QuotesAsTheMessagesShowText)
 {
-    EXPECT_EQ(world::Quoted("abc"), "'abc'");
-    EXPECT_EQ(world::Quoted("it's"), "\"it's\"");
-    EXPECT_EQ(world::Quoted("it's \"x\""), "'it\\'s \"x\"'");
-    EXPECT_EQ(world::Quoted("a\\b\tc\n\x01\x7f\xad\xe9"), "'a\\\\b\\tc\\n\\x01\\x7f\\xad\xe9'");
+    EXPECT_EQ(world::Quoted("abc"), "\"abc\"");
+    EXPECT_EQ(world::Quoted("it's \"x\""), "\"it's \\\"x\\\"\"");
+    EXPECT_EQ(world::Quoted("a\\b\tc\n\x01\x7f\x85\xad\xe9"), "\"a\\\\b\\x09c\\x0A\\x01\\x7F\\x85\xad\xe9\"");
 }
 
-TEST(WorldQuoted, LowersLatin1Letters)
+TEST(WorldQuests, NamesAreLoweredInAsciiOnly)
 {
-    EXPECT_EQ(world::LowerLatin1("AbC\xc0\xd7\xde\xdf"), "abc\xe0\xd7\xfe\xdf");
+    // eoplus lowers words and SetState targets with std::tolower in the C locale, and the original's reader lowers
+    // its keywords with Borland's LowerCase: A to Z only, so a latin-1 capital never matches a lower-case name.
+    const auto quest = [](const std::string& target) {
+        return "main { questname \"q\" version 1 }\nstate begin { rule TalkedToNpc(1) SetState(\"NEXT\"); }\n"
+               "state next { rule TalkedToNpc(1) SetState(\"" +
+               target + "\"); }\nstate end2 { }\n";
+    };
+    const world::TranslatedQuest ascii = world::TranslateQuest(quest("END2"), 1, "eoserv", {1}, 1);
+    EXPECT_NE(ascii.cls, "untranslatable") << ascii.reason;
+    const world::TranslatedQuest latin1 = world::TranslateQuest(quest("\xc9ND2"), 1, "eoserv", {1}, 1);
+    EXPECT_EQ(latin1.cls, "untranslatable");
+    EXPECT_NE(latin1.reason.find("which is not a state"), std::string::npos) << latin1.reason;
 }
 
 TEST(WorldOriginalQuest, TokensAreCutAsTheLoaderCutsThem)
@@ -97,7 +107,7 @@ TEST(WorldOriginalQuest, ProblemsNameTheMissingState)
     ASSERT_EQ(problems.size(), 2u);
     EXPECT_EQ(problems[0], "a line ends without a carriage return: the original drops the character before the line "
                            "end");
-    EXPECT_EQ(problems[1], "state a: Always goes to 'nowhere', which is not a state of the quest");
+    EXPECT_EQ(problems[1], "state a: Always goes to \"nowhere\", which is not a state of the quest");
 }
 
 TEST(WorldTranslateQuest, TheFixtureQuestsTranslateAsTheirGoldens)

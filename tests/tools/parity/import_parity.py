@@ -16,7 +16,9 @@ What must be identical, and what may differ (the stated exceptions, counted in t
   source and base folders untouched;
 - free text: why a source pub cannot be read (source_unreadable's detail: Python's errno text against the C++
   tool's own wording), the messages of a run that stops early, and the summary's "site" line (it names the C++
-  assets tool);
+  assets tool); why a quest is not carried and the differences of an approximate one (the details of
+  quest_not_carried and quest_approximate, but their count and the folder they name), and the problem of a
+  translated quest in a verify line (the C++ tool quotes text its own way, where Python showed its repr());
 - rules of the C++ tool's own, where Python's behaviour decided an output. A case that differs is run again on the
   Python side with the C++ rule put in; when that makes it identical, the case is a stated exception of that rule:
     fingerprint-order  the source fingerprint takes the files in the order of their path from the source with '/'
@@ -168,6 +170,7 @@ def mutation_cases(cases_dir, seed, count):
 
 QUEST_VENDORS = (1, 2, 3, 4, 6, 7)  # the fixture world's quest NPCs (import_fixtures/world.py NPCS)
 QUEST_STATES = ("begin", "end", "done", "talk", "kill", "reward", "questname", "state", "version", "desc", "s2")
+QUEST_LATIN1_TARGETS = ("\xc9ND", "T\xc0LK", "D\xd6NE", "\xe9nd")  # lowered A to Z only, they name no state
 QUEST_TEXTS = ("Hello there", ")", "say \"hi\"", "desc", "99999999999", "12", "", "a,b;c", "{", "x\\y",
                "line\\\nbreak", "caf\xe9", "goto", "state", "  spaced  ", "(", "Main")
 QUEST_ACTIONS = ("AddNpcText", "AddNpcInput", "AddNpcChat", "ShowHint", "PlaySound", "Quake", "GiveExp", "GiveItem",
@@ -194,6 +197,8 @@ def quest_text(rng):
         if name == "SetState" and rng.random() < 0.5:
             return "goto " + rng.choice(QUEST_STATES)
         if name == "SetState":
+            if rng.random() < 0.05:
+                return f'SetState("{rng.choice(QUEST_LATIN1_TARGETS)}")'
             return f'SetState("{rng.choice(QUEST_STATES).upper() if rng.random() < 0.3 else rng.choice(QUEST_STATES)}")'
         count = rng.choice((0, 1, 1, 2, 2, 3, 4))
         return name + "(" + ", ".join(arg() for _ in range(count)) + ")"
@@ -426,24 +431,46 @@ def tree(root):
     return found
 
 
+def free_detail(issue):
+    """An issue's detail with its free text set aside, or None when the detail has none."""
+    code, detail = issue.get("code"), issue.get("detail", "")
+    if code == "source_unreadable":
+        return "<free text>"
+    if code == "quest_not_carried" and not detail.startswith("not translated (--quests skip)"):
+        return "<free text>" + detail[detail.rfind("; copied to "):]
+    if code == "quest_approximate":
+        return detail[:detail.find(": ")] + ": <free text>" + detail[detail.rfind("; the source is in "):]
+    return None
+
+
 def free_report(data):
-    """A report with its free text set aside (source_unreadable's detail); the bytes as they are when it has none."""
+    """A report with its free text set aside (see free_detail); the bytes as they are when it has none."""
     try:
         envelope = json.loads(data.decode("utf-8"))
     except ValueError:
         return data
-    free = [issue for issue in envelope.get("issues", []) if issue.get("code") == "source_unreadable"]
-    if not free:
+    changed = False
+    for issue in envelope.get("issues", []):
+        detail = free_detail(issue)
+        if detail is not None:
+            issue["detail"] = detail
+            changed = True
+    if not changed:
         return data
-    for issue in free:
-        issue["detail"] = "<free text>"
     return json.dumps(envelope, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def free_verify(line):
+    """A verify line with a translated quest's problem set aside: "verify: quests/NAME: <free text>"."""
+    if line.startswith("verify: quests/"):
+        return line[:line.find(": ", len("verify: "))] + ": <free text>"
+    return line
 
 
 def summary_lines(err, json_mode):
     """The summary (from "source   " to "exit N") and the verify problems, its "site" line set aside."""
     lines = err.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
-    kept = [line for line in lines if line.startswith("verify: ")]
+    kept = [free_verify(line) for line in lines if line.startswith("verify: ")]
     if json_mode:
         start = next((i for i, line in enumerate(lines) if line.startswith("source   ")), None)
         if start is not None:

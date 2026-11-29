@@ -1,5 +1,7 @@
 #include "tools/world/Eqf.h"
 
+#include "verity/tools/Text.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <set>
@@ -42,9 +44,9 @@ struct Token {
         case Kind::Number:
             return std::to_string(number);
         case Kind::Bool:
-            return boolean ? "True" : "False";
+            return boolean ? "true" : "false";
         case Kind::End:
-            return "None";
+            return "the end of the file";
         default:
             return Quoted(text);
         }
@@ -115,7 +117,8 @@ std::vector<Token> tokens(const std::string& text)
                 ++i;
             }
             Token token;
-            token.text = LowerLatin1(text.substr(start, i - start));
+            // eoplus lowers a word with std::tolower in the C locale: A to Z only.
+            token.text = Lower(text.substr(start, i - start));
             token.line = line;
             if (token.text == "true" || token.text == "false") {
                 token.kind = Token::Kind::Bool;
@@ -192,8 +195,7 @@ private:
                                      : kind == Token::Kind::Number ? "number"
                                      : kind == Token::Kind::Sym    ? "sym"
                                                                    : "end";
-            const std::string found = tok.kind == Token::Kind::End ? "the end of the file" : tok.Shown();
-            throw EqfError(lineText(tok.line) + ": expected " + want + ", found " + found);
+            throw EqfError(lineText(tok.line) + ": expected " + want + ", found " + tok.Shown());
         }
         ++at_;
         return tok;
@@ -330,42 +332,21 @@ EqfQuest ParseEqf(const std::string& text)
 
 std::string Quoted(const std::string& text)
 {
-    const bool single = text.find('\'') != std::string::npos;
-    const bool dbl = text.find('"') != std::string::npos;
-    const char quote = single && !dbl ? '"' : '\'';
-    std::string out(1, quote);
+    std::string out = "\"";
     for (const char c : text) {
         const auto b = static_cast<unsigned char>(c);
-        if (c == '\\' || c == quote) {
+        if (c == '"' || c == '\\') {
             out += '\\';
             out += c;
-        } else if (c == '\t') {
-            out += "\\t";
-        } else if (c == '\n') {
-            out += "\\n";
-        } else if (c == '\r') {
-            out += "\\r";
-        } else if (b < 0x20 || (b >= 0x7f && b <= 0xa0) || b == 0xad) {
+        } else if (b < 0x20 || (b >= 0x7f && b < 0xa0)) {
             char hex[8];
-            std::snprintf(hex, sizeof hex, "\\x%02x", static_cast<unsigned>(b));
+            std::snprintf(hex, sizeof hex, "\\x%02X", static_cast<unsigned>(b));
             out += hex;
         } else {
             out += c;
         }
     }
-    out += quote;
-    return out;
-}
-
-std::string LowerLatin1(std::string text)
-{
-    for (char& c : text) {
-        const auto b = static_cast<unsigned char>(c);
-        if ((b >= 'A' && b <= 'Z') || (b >= 0xc0 && b <= 0xde && b != 0xd7)) {
-            c = static_cast<char>(b + 0x20);
-        }
-    }
-    return text;
+    return out + "\"";
 }
 
 } // namespace verity::tools::world

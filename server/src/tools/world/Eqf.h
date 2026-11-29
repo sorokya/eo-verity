@@ -61,12 +61,8 @@ struct EqfQuest {
 // Parses a quest; throws EqfError.
 EqfQuest ParseEqf(const std::string& text);
 
-// `text` (latin-1) quoted for a message: in single quotes, or double ones when it holds a ' and no ", with the
-// backslash, the quote, tab, line feed and carriage return escaped, and every other control character (and the
-// soft hyphen) as \xNN.
+// `text` (latin-1) in double quotes for a message, a quote or backslash in it escaped with a backslash and every
+// control character as \xNN.
 std::string Quoted(const std::string& text);
-
-// `text` (latin-1) with its capital letters (A to Z, and the latin-1 letters from 0xC0 to 0xDE but 0xD7) lowered.
-std::string LowerLatin1(std::string text);
 
 } // namespace verity::tools::world
