@@ -188,7 +188,16 @@ Source ReadDumpSource(const std::string& path)
             }
             continue;
         }
-        if (!StartsWithWord(statement, "INSERT")) {
+        // mysqldump writes a table's rows as INSERT, or as REPLACE with --replace (the same rows); a statement that
+        // changes rows any other way would make the import read rows the source does not hold
+        for (const char* changes : {"UPDATE", "DELETE", "TRUNCATE", "LOAD", "CALL", "HANDLER"}) {
+            if (StartsWithWord(statement, changes)) {
+                throw SourceError(path + ": a " + changes +
+                                  " statement: a dump's rows are read from its INSERT and REPLACE statements only, "
+                                  "as mysqldump writes them (EOSERV_IMPORT.md 8.2)");
+            }
+        }
+        if (!StartsWithWord(statement, "INSERT") && !StartsWithWord(statement, "REPLACE")) {
             continue; // DROP, LOCK, SET ... are not run and not needed
         }
         const std::string name = tools::Lower(InsertTable(statement));

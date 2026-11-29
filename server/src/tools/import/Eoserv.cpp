@@ -802,6 +802,18 @@ bool DetectSchema(const Source& source, const std::string& requestedKind, Report
 
 Converted Convert(const Source& source, const Options& options, Report& report)
 {
+    // a source whose accounts table is there but empty (a dump made with --no-data, an export that lost its rows)
+    // imports nothing: a loss the operator accepts, never a quiet success
+    if (const Table* accounts = source.table("accounts");
+        accounts != nullptr && !accounts->columns.empty() && accounts->rows.empty()) {
+        report.add(Issue{"source_empty",
+                         "accounts",
+                         "",
+                         "",
+                         "the source's accounts table has no rows: the import would write none (a dump made with "
+                         "--no-data, or of another database?)",
+                         {}});
+    }
     if (report.sourceKind == "reoserv") {
         return ConvertReoserv(source, options, report);
     }

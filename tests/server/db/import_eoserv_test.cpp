@@ -822,6 +822,44 @@ TEST(ImportEoserv, ADumpIsReadAsTheSameRows)
     ASSERT_EQ(s.table("accounts")->rows.size(), 1U);
 }
 
+// mysqldump --replace writes the rows as REPLACE INTO: the same rows. A statement that changes rows any other way is
+// refused, as the rows it would leave cannot be read without running it.
+TEST(ImportEoserv, ADumpsReplaceStatementsAreItsRowsAndAnUpdateIsRefused)
+{
+    EoservSource source;
+    const fs::path dump = source.dir() / "dump.sql";
+    const std::string head =
+        "/*!40101 SET NAMES utf8mb4 */;\n"
+        "CREATE TABLE `accounts` (\n  `username` varchar(16) NOT NULL,\n  `hdid` int(11) NOT NULL\n);\n";
+    std::ofstream(dump, std::ios::binary) << head << "REPLACE INTO `accounts` VALUES ('alice',1),('bob',2);\n";
+    const imp::Source s = imp::ReadDumpSource(dump.string());
+    ASSERT_NE(s.table("accounts"), nullptr);
+    EXPECT_EQ(s.table("accounts")->rows.size(), 2U);
+    std::ofstream(dump, std::ios::binary) << head << "INSERT INTO `accounts` VALUES ('alice',1);\n"
+                                          << "UPDATE `accounts` SET hdid = 5;\n";
+    EXPECT_THROW(imp::ReadDumpSource(dump.string()), imp::SourceError);
+}
+
+// An accounts table with no rows (a dump made with --no-data) imports nothing: a loss, never a quiet success
+TEST(ImportEoserv, AnEmptyAccountsTableIsALoss)
+{
+    EoservSource source;
+    imp::Source s = source.read();
+    imp::Report report;
+    ASSERT_TRUE(imp::DetectSchema(s, "", report));
+    imp::Convert(s, options(), report);
+    const auto empty = issues(report, "source_empty");
+    ASSERT_EQ(empty.size(), 1U);
+    EXPECT_EQ(empty[0].table, "accounts");
+    EXPECT_EQ(imp::SeverityOf("source_empty"), imp::Severity::Loss);
+    source.account("alice");
+    imp::Report full;
+    s = source.read();
+    ASSERT_TRUE(imp::DetectSchema(s, "", full));
+    imp::Convert(s, options(), full);
+    EXPECT_TRUE(issues(full, "source_empty").empty());
+}
+
 // csv:DIR (1.1, etheos on SQL Server): RFC 4180 records; an unquoted empty field is NULL, "" the empty string
 TEST(ImportEoserv, CsvRecordsFollowRfc4180)
 {
