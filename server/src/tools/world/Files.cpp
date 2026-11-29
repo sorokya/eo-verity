@@ -1,7 +1,9 @@
 #include "tools/world/Files.h"
 
 #include "verity/tools/EoNumber.h"
+#include "verity/tools/Text.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -27,21 +29,39 @@ std::string Shown(const std::filesystem::path& path)
     return std::string(text.begin(), text.end());
 }
 
+std::filesystem::path PathFromUtf8(const std::string& text)
+{
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+std::vector<std::string> NamesIn(const std::filesystem::path& folder)
+{
+    std::vector<std::string> names;
+    std::error_code error;
+    if (!std::filesystem::is_directory(folder, error)) {
+        return names;
+    }
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(folder)) {
+        names.push_back(Shown(entry.path().filename()));
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 std::string ReadBytes(const std::filesystem::path& path)
 {
     std::error_code error;
     if (std::filesystem::is_directory(path, error)) {
         fail(path, "cannot be read (a folder)", {});
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        fail(path, std::filesystem::exists(path, error) ? "cannot be read" : "cannot be read (no such file)", error);
+    if (!std::filesystem::exists(path, error)) {
+        fail(path, "cannot be read (no such file)", error);
     }
-    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
+    try {
+        return ReadFile(path);
+    } catch (const std::runtime_error&) {
         fail(path, "cannot be read", {});
     }
-    return data;
 }
 
 void WriteBytes(const std::filesystem::path& path, std::string_view bytes)

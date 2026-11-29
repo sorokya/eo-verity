@@ -64,8 +64,8 @@ std::size_t PubRecordSize(const PubKind& kind, std::string_view data, std::size_
 
 struct Pub {
     const PubKind* kind = nullptr;
-    std::string header;                 // the first part's 10 bytes: magic, rid (4), count (2), version (1)
-    std::vector<std::string> records;   // each record's bytes, in order
+    std::string header;                           // the first part's 10 bytes: magic, rid (4), count (2), version (1)
+    std::vector<std::string> records;             // each record's bytes, in order
     std::vector<std::filesystem::path> partsRead; // the files read, in order
 
     std::int64_t Count() const;
@@ -89,8 +89,7 @@ Pub ReadSourcePub(const PubKind& kind, const std::filesystem::path& first);
 std::vector<std::string> SplitPub(const Pub& pub);
 
 // Writes pub/<prefix>001.<kind> ... into `folder`; returns (file name, bytes of records) for each.
-std::vector<std::pair<std::string, std::size_t>> WritePubParts(const Pub& pub,
-                                                               const std::filesystem::path& folder);
+std::vector<std::pair<std::string, std::size_t>> WritePubParts(const Pub& pub, const std::filesystem::path& folder);
 
 // A part file of `kind`: <prefix>NNN.<kind>, three ASCII digits (the original's "%03d" names), its letters in
 // any ASCII case (Windows, where the original ran, finds a file in any case).

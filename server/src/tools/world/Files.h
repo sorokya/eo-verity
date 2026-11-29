@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace verity::tools::world {
 
@@ -19,7 +20,13 @@ public:
 // The path as the tool shows it: UTF-8, as given (its separators kept).
 std::string Shown(const std::filesystem::path& path);
 
-// The file's bytes. Throws FileError, also for a folder.
+// A path from UTF-8 text.
+std::filesystem::path PathFromUtf8(const std::string& text);
+
+// The names in `folder` (UTF-8), sorted by their bytes; none when it is not a folder.
+std::vector<std::string> NamesIn(const std::filesystem::path& folder);
+
+// The file's bytes (verity_toollib's ReadFile). Throws FileError, also for a folder.
 std::string ReadBytes(const std::filesystem::path& path);
 
 // Writes `bytes` as the whole file, replacing one that is there. Throws FileError.

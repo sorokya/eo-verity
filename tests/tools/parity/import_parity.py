@@ -1,0 +1,440 @@
+"""Parity of verity-worldtool's EOSERV and etheos import (server/src/tools/world: Eoserv, ImportRun) with the Python
+world tool's (client/tools/verity_worldtool.py, worldimport/eoserv.py), for as long as both exist.
+
+    python -I tests/tools/parity/import_parity.py PROBE [--work DIR] [--seed N] [--mutations N]
+
+PROBE is the C++ build's world_import_probe. The cases are every EOSERV and etheos import the Python tool's own
+tests run (tests/tools/test_worldtool.py, run here with each import's folder captured before it runs), and a seeded
+corpus of broken sources of both kinds (cut short, bytes changed, bytes put in; MutationTest's files, and speech.ini
+and the maps), each run as a real import, a check and a dry run, with and without --write-config. Each case is laid
+out in the same folder for both tools in turn, and run with the same arguments; quests are always --quests skip (the
+translation is the next step's), and --accept-loss-file is --accept-loss (the acceptance file is a later step's).
+
+What must be identical, and what may differ (the stated exceptions, counted in the log):
+- identical: the exit code; the report (on standard output and in --report-file), every member and value of it, in
+  the same order; every "verify:" problem; the summary; every file and folder the run leaves, byte for byte, the
+  source and base folders untouched;
+- free text: why a source pub cannot be read (source_unreadable's detail: Python's errno text against the C++
+  tool's own wording), the messages of a run that stops early, and the summary's "site" line (it names the C++
+  assets tool);
+- rules of the C++ tool's own, where Python's behaviour decided an output. A case that differs is run again on the
+  Python side with the C++ rule put in; when that makes it identical, the case is a stated exception of that rule:
+    fingerprint-order  the source fingerprint takes the files in the order of their path from the source with '/'
+                       (Python sorted whole paths, which on Windows mixed '\\' and '/');
+    plain-sum          chances are added one after another, as EOSERV adds them (Python 3.12's sum() compensates);
+    ini-lines          the base's server.ini lines end at CR, LF or CRLF, as the original's TStringList reads them
+                       (Python's splitlines() also ended them at \\v, \\f, \\x1c to \\x1e and \\x85).
+
+Exit 0 when everything else is identical, 1 with the first differences when not.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "client", "tools"))
+sys.path.insert(0, os.path.join(REPO, "tests", "tools", "import_fixtures"))
+sys.path.insert(0, os.path.join(REPO, "tests", "tools"))
+
+import verity_worldtool  # noqa: E402
+import world  # noqa: E402
+from worldimport import eoserv  # noqa: E402
+
+PATH_ARGS = ("--from", "--base", "--to", "--report-file", "--work-dir", "--accept-loss-file")
+MUTATION_TARGETS = ["data/pub/dat001.eif", "data/pub/dtn001.enf", "data/pub/dsl001.esf", "data/pub/dat001.ecf",
+                    "data/shops.ini", "data/skills.ini", "data/drops.ini", "data/home.ini", "data/news.txt",
+                    "config.ini", "data/quests/00001.eqf", "data/quests/00002.eqf", "data/quests/00007.eqf",
+                    "data/maps/00001.emf", "data/arenas.ini"]
+ETHEOS_TARGETS = ["data/speech.ini"]
+VARIANTS = [[], ["--check"], ["--dry-run"], ["--write-config"], ["--write-config", "--write-port"]]
+
+
+# -- the cases --
+
+def capture_suite(cases_dir):
+    """Runs test_worldtool's tests, capturing each EOSERV or etheos import's folder and arguments before it runs."""
+    import test_worldtool
+
+    original = test_worldtool.run_tool
+    cases = []
+
+    def capturing(*args):
+        args = [str(a) for a in args]
+        if args[:1] == ["import"] and value_of(args, "--source") in ("eoserv", "etheos"):
+            case = capture(cases_dir, len(cases), args)
+            if case:
+                cases.append(case)
+        return original(*args)
+
+    test_worldtool.run_tool = capturing
+    try:
+        suite = unittest.defaultTestLoader.loadTestsFromModule(test_worldtool)
+        result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    finally:
+        test_worldtool.run_tool = original
+    print(f"suite: {result.testsRun} tests, {len(result.failures)} failed, {len(result.errors)} errors; "
+          f"{len(cases)} imports captured")
+    return cases
+
+
+def value_of(args, name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def capture(cases_dir, number, args):
+    """The case: the folder the run's paths share, copied as it is, and the arguments with those paths made
+    relative to it ("@/..."), or kept when outside it."""
+    paths = [os.path.abspath(value_of(args, name)) for name in ("--from", "--base", "--to") if value_of(args, name)]
+    if len(paths) < 3:
+        return None
+    root = os.path.commonpath([paths[0], paths[1], os.path.dirname(paths[2])])
+    if sum(len(files) for _, _, files in os.walk(root)) > 20000:
+        print(f"case {number}: {root} is too large to copy; skipped")
+        return None
+    folder = os.path.join(cases_dir, f"suite-{number:04d}")
+    shutil.copytree(root, os.path.join(folder, "root"), symlinks=True)
+    out = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        out.append(a)
+        if a in PATH_ARGS and i + 1 < len(args):
+            path = os.path.abspath(args[i + 1])
+            rel = os.path.relpath(path, root) if is_inside(path, root) else None
+            out.append("@/" + rel.replace(os.sep, "/") if rel is not None else args[i + 1])
+            i += 1
+        i += 1
+    return {"name": f"suite-{number:04d}", "folder": folder, "args": out}
+
+
+def is_inside(path, folder):
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def mutate(rng, data):
+    how = rng.choice(("truncate", "flip", "garbage"))
+    if how == "truncate" and data:
+        return how, data[:rng.randrange(len(data))]
+    if how == "flip" and data:
+        data = bytearray(data)
+        for _ in range(rng.randint(1, 8)):
+            data[rng.randrange(len(data))] = rng.randrange(256)
+        return how, bytes(data)
+    return "garbage", data + bytes(rng.randrange(256) for _ in range(rng.randint(1, 64)))
+
+
+def mutation_cases(cases_dir, seed, count):
+    rng = random.Random(seed)
+    cases = []
+    for kind in ("eoserv", "etheos"):
+        pristine = os.path.join(cases_dir, f"pristine-{kind}")
+        world.make_eoserv(os.path.join(pristine, "src"), kind)
+        world.make_base(os.path.join(pristine, "base"))
+        targets = MUTATION_TARGETS + (ETHEOS_TARGETS if kind == "etheos" else [])
+        for run in range(count):
+            name = f"mut-{kind}-{run:04d}"
+            folder = os.path.join(cases_dir, name)
+            shutil.copytree(pristine, os.path.join(folder, "root"))
+            rel = rng.choice(targets)
+            path = os.path.join(folder, "root", "src", *rel.split("/"))
+            with open(path, "rb") as handle:
+                how, data = mutate(rng, handle.read())
+            with open(path, "wb") as handle:
+                handle.write(data)
+            variant = VARIANTS[run % len(VARIANTS)]
+            args = ["import", "--source", kind, "--from", "@/src", "--base", "@/base", "--to", "@/out",
+                    "--report", "json", "--accept-loss", *variant]
+            if run % 7 == 3:
+                args += ["--report-file", "@/reports/report.json"]
+            cases.append({"name": f"{name} ({how} {rel})", "folder": folder, "args": args})
+        shutil.rmtree(pristine)
+    return cases
+
+
+def replay_args(args, run_root):
+    """The arguments for the run folder: paths re-rooted, --quests skip, --accept-loss for an acceptance file."""
+    out = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--quests" and i + 1 < len(args):
+            i += 2
+            continue
+        if a == "--accept-loss-file" and i + 1 < len(args):
+            if "--accept-loss" not in args:
+                out.append("--accept-loss")
+            i += 2
+            continue
+        out.append(a)
+        if a in PATH_ARGS and i + 1 < len(args):
+            value = args[i + 1]
+            out.append(os.path.join(run_root, *value[2:].split("/")) if value.startswith("@/") else value)
+            i += 1
+        i += 1
+    return out + ["--quests", "skip"]
+
+
+# -- the runs --
+
+def plain_sum(values, start=0):
+    total = start
+    for value in values:
+        total = total + value
+    return total
+
+
+def fingerprint_by_rel(self):
+    digest = hashlib.sha256()
+    names = {}
+    for path in self.used:
+        names.setdefault(os.path.relpath(path, self.source).replace(os.sep, "/"), path)
+    for name in sorted(names):
+        digest.update(name.encode("utf-8") + b"\0")
+        with open(names[name], "rb") as handle:
+            digest.update(handle.read())
+    digest.update(f"\0{self.report.version}\0{self.kind}\0{self.quests_mode}\0{self.write_config}"
+                  f"\0{self.write_port}".encode())
+    return digest.hexdigest()
+
+
+def tstringlist_lines(text):
+    lines, start, i = [], 0, 0
+    while i < len(text):
+        if text[i] in "\r\n":
+            lines.append(text[start:i])
+            if text[i] == "\r" and i + 1 < len(text) and text[i + 1] == "\n":
+                i += 1
+            start = i + 1
+        i += 1
+    if start < len(text):
+        lines.append(text[start:])
+    return lines
+
+
+def write_server_ini_tstringlist(path, values):
+    try:
+        with open(path, "rb") as handle:
+            lines = tstringlist_lines(handle.read().decode("latin-1"))
+    except OSError:
+        lines = []
+    done = set()
+    for i, line in enumerate(lines):
+        name = line.split("=", 1)[0].replace(" ", "").lower() if "=" in line else None
+        if name in values and name not in done:
+            lines[i] = f"{name}={values[name]}"
+            done.add(name)
+    lines += [f"{key}={value}" for key, value in values.items() if key not in done]
+    with open(path, "wb") as handle:
+        handle.write(("\r\n".join(lines) + "\r\n").encode("latin-1"))
+
+
+RULES = {
+    "fingerprint-order": (eoserv.WorldImport, "fingerprint", fingerprint_by_rel),
+    "plain-sum": (eoserv, "sum", plain_sum),
+    "ini-lines": (eoserv, "write_server_ini", write_server_ini_tstringlist),
+}
+
+
+@contextlib.contextmanager
+def rules(names):
+    saved = []
+    for name in names:
+        owner, attr, value = RULES[name]
+        saved.append((owner, attr, owner.__dict__.get(attr, None), attr in owner.__dict__))
+        setattr(owner, attr, value)
+    try:
+        yield
+    finally:
+        for owner, attr, old, had in reversed(saved):
+            if had:
+                setattr(owner, attr, old)
+            else:
+                delattr(owner, attr)
+
+
+def lay_out(case, run_root):
+    if os.path.exists(run_root):
+        shutil.rmtree(run_root)
+    shutil.copytree(os.path.join(case["folder"], "root"), run_root, symlinks=True)
+
+
+def run_python(args, rule_names=()):
+    out, err = io.StringIO(), io.StringIO()
+    with rules(rule_names), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = verity_worldtool.main(args)
+        except Exception as error:  # noqa: BLE001 - a crash is exit 1, as the interpreter gives it
+            print(f"crash: {error!r}", file=err)
+            code = 1
+    return code, out.getvalue().encode("utf-8"), err.getvalue().encode("utf-8")
+
+
+def run_probe(probe, version, args):
+    done = subprocess.run([probe, "--version", version] + args, capture_output=True, timeout=300)
+    return done.returncode, done.stdout, done.stderr
+
+
+def tree(root):
+    found = {}
+    for folder, dirs, files in os.walk(root):
+        for name in dirs:
+            found[os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/") + "/"] = None
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as handle:
+                found[os.path.relpath(path, root).replace(os.sep, "/")] = handle.read()
+    return found
+
+
+def free_report(data):
+    """A report with its free text set aside (source_unreadable's detail); the bytes as they are when it has none."""
+    try:
+        envelope = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return data
+    free = [issue for issue in envelope.get("issues", []) if issue.get("code") == "source_unreadable"]
+    if not free:
+        return data
+    for issue in free:
+        issue["detail"] = "<free text>"
+    return json.dumps(envelope, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def summary_lines(err, json_mode):
+    """The summary (from "source   " to "exit N") and the verify problems, its "site" line set aside."""
+    lines = err.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    kept = [line for line in lines if line.startswith("verify: ")]
+    if json_mode:
+        start = next((i for i, line in enumerate(lines) if line.startswith("source   ")), None)
+        if start is not None:
+            kept += [line for line in lines[start:] if not line.startswith("site     ")]
+    exits = [line for line in lines if line.startswith("exit ")]
+    return kept + exits[-1:]
+
+
+def outcome(code, out, err, root, report_files, json_mode):
+    files = tree(root)
+    for name in report_files:
+        if files.get(name):
+            files[name] = free_report(files[name])
+    stdout = free_report(out) if json_mode else b"\n".join(
+        line for line in out.replace(b"\r\n", b"\n").split(b"\n") if not line.startswith(b"site     "))
+    return {"code": code, "stdout": stdout, "stderr": summary_lines(err, json_mode), "files": files}
+
+
+def differences(a, b):
+    found = []
+    if a["code"] != b["code"]:
+        found.append(f"exit {a['code']} against {b['code']}")
+    if a["stdout"] != b["stdout"]:
+        found.append("standard output differs:\n" + first_difference(a["stdout"], b["stdout"]))
+    if a["stderr"] != b["stderr"]:
+        found.append(f"summary or verify lines differ:\n  py  {a['stderr']}\n  c++ {b['stderr']}")
+    names = sorted(set(a["files"]) | set(b["files"]))
+    for name in names:
+        if a["files"].get(name, "missing") != b["files"].get(name, "missing"):
+            left, right = a["files"].get(name, "missing"), b["files"].get(name, "missing")
+            if isinstance(left, bytes) and isinstance(right, bytes):
+                found.append(f"{name} differs:\n" + first_difference(left, right))
+            else:
+                found.append(f"{name}: {'present' if name in a['files'] else 'missing'} for Python, "
+                             f"{'present' if name in b['files'] else 'missing'} for C++")
+    return found
+
+
+def first_difference(a, b):
+    a_lines = a.decode("utf-8", "replace").split("\n")
+    b_lines = b.decode("utf-8", "replace").split("\n")
+    for i in range(max(len(a_lines), len(b_lines))):
+        left = a_lines[i] if i < len(a_lines) else "<end>"
+        right = b_lines[i] if i < len(b_lines) else "<end>"
+        if left != right:
+            return f"  line {i + 1}\n  py  {left[:300]}\n  c++ {right[:300]}"
+    return "  (same lines, different bytes)"
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("probe")
+    parser.add_argument("--work")
+    parser.add_argument("--seed", type=int, default=1300)
+    parser.add_argument("--mutations", type=int, default=150)
+    options = parser.parse_args(argv)
+    probe = os.path.abspath(options.probe)
+    version = verity_worldtool.tool_version()
+    work = os.path.abspath(options.work) if options.work else tempfile.mkdtemp(prefix="import-parity-")
+    os.makedirs(work, exist_ok=True)
+    cases_dir = os.path.join(work, "cases")
+    if os.path.exists(cases_dir):
+        shutil.rmtree(cases_dir)
+    os.makedirs(cases_dir)
+    cases = capture_suite(cases_dir) + mutation_cases(cases_dir, options.seed, options.mutations)
+    run_root = os.path.join(work, "run")
+    stated = {name: 0 for name in RULES}
+    stated["combined"] = 0
+    failures = []
+    codes = {}
+    for case in cases:
+        args = replay_args(case["args"], run_root)
+        json_mode = value_of(args, "--report") == "json"
+        report_file = value_of(args, "--report-file")
+        report_files = []
+        if report_file and is_inside(os.path.abspath(report_file), run_root):
+            report_files.append(os.path.relpath(os.path.abspath(report_file), run_root).replace(os.sep, "/"))
+        lay_out(case, run_root)
+        before = tree(run_root)
+        py = outcome(*run_python(args), run_root, report_files, json_mode)
+        lay_out(case, run_root)
+        cpp = outcome(*run_probe(probe, version, args), run_root, report_files, json_mode)
+        for name in ("src/", "base/"):
+            for rel, data in before.items():
+                if rel.startswith(name) and cpp["files"].get(rel) != data:
+                    failures.append((case["name"], [f"C++ changed {rel}"]))
+        codes[cpp["code"]] = codes.get(cpp["code"], 0) + 1
+        found = differences(py, cpp)
+        if not found:
+            continue
+        lay_out(case, run_root)
+        ruled = outcome(*run_python(args, list(RULES)), run_root, report_files, json_mode)
+        if differences(ruled, cpp):
+            failures.append((case["name"], found))
+            continue
+        alone = []
+        for name in RULES:
+            lay_out(case, run_root)
+            one = outcome(*run_python(args, [name]), run_root, report_files, json_mode)
+            if not differences(one, cpp):
+                alone.append(name)
+        for name in alone or ["combined"]:
+            stated[name] += 1
+    if os.path.exists(run_root):
+        shutil.rmtree(run_root)
+    print(f"cases: {len(cases)}; C++ exit codes: " + ", ".join(f"{c}: {n}" for c, n in sorted(codes.items())))
+    print("stated exceptions (cases identical once the C++ rule is put into Python): " +
+          ", ".join(f"{name} {count}" for name, count in stated.items()))
+    if failures:
+        print(f"DIFFERENT: {len(failures)} case(s)")
+        for name, found in failures[:15]:
+            print(f"- {name}")
+            for line in found[:6]:
+                print("    " + line.replace("\n", "\n    "))
+        return 1
+    print("IDENTICAL: every exit code, report, summary, verify line and file")
+    shutil.rmtree(cases_dir, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
