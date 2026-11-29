@@ -562,7 +562,9 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 ```
 
 - The report never holds a password, a hash, a salt or an e-mail address. It does hold account and character names,
-  since the operator needs them, so it is written with owner-only permissions.
+  since the operator needs them, so it is written owner-only: made anew, with mode 0600 on POSIX and a protected
+  access list allowing only the current user on Windows. Both tools do the same (OwnerOnlyFile.cpp,
+  worldimport/owneronly.py); the world tool's `import/server.ini.proposed` is written the same way.
 - `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class. Its news file
   counts as two kinds: `welcome` (the first line, which becomes `joinmessage`) and `news` (the lines of `news.ini`).
 - `result` is `ok` with no loss, `accepted` when there are losses and every one is accepted (exit 0), `loss` when

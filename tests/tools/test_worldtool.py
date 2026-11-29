@@ -26,6 +26,7 @@ import assets  # noqa: E402
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
 from worldimport import eo, eqf, pubs, quests, reoserv_json, serverpubs  # noqa: E402
+from worldimport.owneronly import is_owner_only, write_owner_only  # noqa: E402
 from worldimport.eoserv_config import Config, ConfigError, tdparse, to_int  # noqa: E402
 
 GOLDEN = os.path.join(REPO, "tests", "fixtures", "import", "world")
@@ -425,6 +426,38 @@ class ImportTest(Folder):
         self.assertEqual(lost, ["Host", "TimedSave"])
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(os.stat(report_file).st_mode), 0o600)
+        self.assertTrue(is_owner_only(report_file))  # on Windows too: a protected access list, the user alone
+        self.assertTrue(is_owner_only(os.path.join(self.to, "import", "server.ini.proposed")))  # the settings
+
+    def test_a_report_that_cannot_be_written_is_said(self):
+        self.source()
+        folder = os.path.join(self.tmp, "a-folder")
+        os.makedirs(folder)
+        code, _, err = self.run_import("--check", "--accept-loss", "--report-file", folder)
+        self.assertEqual(code, 1)
+        self.assertIn(f"the report could not be written to {folder}", err)
+
+
+class OwnerOnlyTest(unittest.TestCase):
+    """As verity-dbtool's OwnerOnlyFile.OnlyAFileItWroteIsOwnerOnly: the check is real (an ordinary file in the
+    temporary folder is not owner-only), and a file written this way is, also after replacing it."""
+
+    def test_only_a_file_it_wrote_is_owner_only(self):
+        folder = tempfile.mkdtemp(prefix="worldtool-owner-")
+        try:
+            ordinary = os.path.join(folder, "ordinary.json")
+            with open(ordinary, "wb") as handle:
+                handle.write(b"{}")
+            self.assertFalse(is_owner_only(ordinary))
+            path = os.path.join(folder, "report.json")
+            write_owner_only(path, b"first")
+            self.assertTrue(is_owner_only(path))
+            write_owner_only(ordinary, b"second")  # an ordinary file replaced: made anew, so owner-only
+            self.assertTrue(is_owner_only(ordinary))
+            with open(ordinary, "rb") as handle:
+                self.assertEqual(handle.read(), b"second")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class ShopTest(Folder):

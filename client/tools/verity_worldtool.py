@@ -215,7 +215,13 @@ def run_import(args) -> int:
     envelope = report.envelope(accept, code)
     args.summarized = True  # the summary's last line is exit N
     if args.report_file:
-        write_private(args.report_file, dumps(envelope))
+        try:
+            write_private(args.report_file, dumps(envelope))
+        except OSError as error:
+            print(f"verity-worldtool: the report could not be written to {args.report_file}: {error}",
+                  file=sys.stderr)
+            code = EXIT_RUNTIME if code == EXIT_OK else code
+            envelope["exit_code"] = code
     if args.report == "json":
         sys.stdout.write(dumps(envelope))
         print(report.human(accept, code), file=sys.stderr)

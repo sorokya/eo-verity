@@ -29,6 +29,7 @@ import shutil
 
 from . import eo, pubs, quests, serverpubs
 from .eoserv_config import Config, ConfigError, explode, read_file, to_float, to_int
+from .owneronly import write_owner_only
 from .report import Report
 
 # EOSERV's defaults for the keys the import reads ([E] src/eoserv_config.cpp; etheos's are the same).
@@ -808,6 +809,9 @@ class WorldImport:
         for rel, data in self.files.items():
             path = os.path.join(to, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            if rel in PRIVATE:
+                write_owner_only(path, data)
+                continue
             with open(path, "wb") as handle:
                 handle.write(data)
         for source, rel in self.copies:
@@ -826,6 +830,8 @@ class WorldImport:
 
 
 OVERLAY = "client-overlay"
+# The files the import writes that hold the source's settings, which only their owner may open (owneronly.py).
+PRIVATE = ("import/server.ini.proposed",)
 # The server.ini keys the converted world needs, written whatever --write-config says: the map and quest counts.
 ALWAYS = ("maxmaps", "maxquests")
 

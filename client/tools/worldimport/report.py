@@ -6,7 +6,8 @@ goes through the design first. The report never holds a password, a hash, a salt
 """
 
 import json
-import os
+
+from .owneronly import write_owner_only
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -219,12 +220,9 @@ class Acceptance:
 
 
 def write_private(path: str, text: str) -> None:
-    """Writes `text` readable by its owner only (the report names accounts and characters)."""
-    folder = os.path.dirname(os.path.abspath(path))
-    os.makedirs(folder, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
+    """Writes `text` so only its owner can open it (the report names accounts and characters, and the source's
+    settings): made anew, 0600 on POSIX, a protected owner-only access list on Windows (owneronly.py)."""
+    write_owner_only(path, text.encode("utf-8"))
 
 
 def dumps(envelope: dict) -> str:

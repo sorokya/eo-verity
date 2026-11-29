@@ -413,10 +413,11 @@ writes it to `FILE`, readable only by you: it names accounts and characters. It 
 salt or an e-mail address. Keep report files outside `NEW_DIR`: the world tool refuses a `--to` folder that has
 anything in it.
 
-"Readable only by you": on Linux and macOS the file is made with mode 0600. Windows has no such mode, so there a new
-file takes its folder's permissions. Keep `WORK_DIR` in a folder only you can open, such as one in your own user
-folder, or limit it with
-`icacls WORK_DIR /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`.
+"Readable only by you": both tools make the file themselves, anew each time, so that only you can open it. On Linux
+and macOS that is mode 0600; on Windows, an access list that allows only your user and ignores the folder's own. The
+same goes for the world tool's `import/server.ini.proposed`, which holds the source's settings, and for the
+password file `verity-dbtool setup` generates. To check a file on Windows, `icacls FILE` should list your user
+alone; on Linux and macOS, `ls -l FILE` should show `-rw-------`.
 
 The summary counts the issues by severity:
 
