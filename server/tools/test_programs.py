@@ -178,14 +178,15 @@ class ServerFolder(unittest.TestCase):
         env.update(VERITY_NETWORK_TCP_ENABLED="off", VERITY_NETWORK_WS_ENABLED="off")
         return run(SERVER, "--root", str(root), cwd=root, env=env)
 
-    def test_a_folder_without_logs_gets_one_before_the_settings(self):
+    def test_a_folder_without_logs_or_cache_gets_both_before_the_settings(self):
         with tempfile.TemporaryDirectory(prefix="verity_folder_", ignore_cleanup_errors=True) as tmp:
             root = Path(tmp)
             done = self.start(root)
             self.assertEqual(done.returncode, 2, done.stderr)
             self.assertIn("nothing to listen on", done.stderr)
             self.assertTrue((root / "logs").is_dir(), "logs/ was made")
-            self.assertEqual(sorted(p.name for p in root.iterdir()), ["logs"], "and nothing else")
+            self.assertTrue((root / "cache").is_dir(), "cache/ was made")
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["cache", "logs"], "and nothing else")
 
     def test_a_file_named_logs_stops_it_with_a_message(self):
         with tempfile.TemporaryDirectory(prefix="verity_folder_", ignore_cleanup_errors=True) as tmp:
@@ -194,6 +195,14 @@ class ServerFolder(unittest.TestCase):
             done = self.start(root)
             self.assertEqual(done.returncode, 2, done.stderr)
             self.assertTrue(re.search(r"cannot make the logs folder .*logs", done.stderr), done.stderr)
+
+    def test_a_file_named_cache_stops_it_with_a_message(self):
+        with tempfile.TemporaryDirectory(prefix="verity_folder_", ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            (root / "cache").write_text("not a folder\n", encoding="utf-8")
+            done = self.start(root)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertTrue(re.search(r"cannot make the cache folder .*cache", done.stderr), done.stderr)
 
 
 if __name__ == "__main__":

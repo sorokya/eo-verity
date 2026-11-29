@@ -1,6 +1,7 @@
-"""A server folder without data/ and logs/, as a fresh clone or a new Docker volume has it: verity-dbtool init makes
-data/ for the database (before, it failed with "cannot create"), and the server makes logs/ and starts (before, the
-original's first write to logs/boot.log faulted, and the process ended with code 3 and no message).
+"""A server folder without data/, logs/ and cache/, as a fresh clone or a new Docker volume has it: verity-dbtool init
+makes data/ for the database (before, it failed with "cannot create"), and the server makes logs/ and cache/ and
+starts (before, the original's first write to logs/boot.log faulted, and the process ended with code 3 and no
+message; without cache/ every write of the kill counts failed, and the shut-down ended with code 1).
 
     python -I server/tools/folder_flow.py --exe <verity-server> --dbtool <verity-dbtool> --root <server folder>
 
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,8 +35,9 @@ def check(ok: bool, what: str) -> None:
 def without_logs(a) -> None:
     with tempfile.TemporaryDirectory(prefix="verity_folder_", ignore_cleanup_errors=True) as tmp:
         root = Path(tmp) / "root"
-        shutil.copytree(a.root, root, ignore=shutil.ignore_patterns("data", "logs"))
-        check(not (root / "logs").exists() and not (root / "data").exists(), "the copy has no data and no logs folder")
+        shutil.copytree(a.root, root, ignore=shutil.ignore_patterns("data", "logs", "cache"))
+        check(not (root / "logs").exists() and not (root / "data").exists() and not (root / "cache").exists(),
+              "the copy has no data, logs or cache folder")
         tool = subprocess.run([str(a.dbtool), "init", str(root / "data" / "folder.sqlite")], capture_output=True,
                               text=True)
         check(tool.returncode == 0 and (root / "data" / "folder.sqlite").is_file(),
@@ -50,9 +53,14 @@ def without_logs(a) -> None:
             listening = server.wait_for("listening:")
             check(listening, "the server starts and listens (" + " | ".join(server.log[-3:]) + ")")
             check((root / "logs" / "boot.log").is_file(), "it made logs/ and wrote logs/boot.log there")
+            check((root / "cache").is_dir(), "it made cache/")
+            time.sleep(3)  # the kill counts are written every second or two
         finally:
             code = server.stop()
         check(code == 0, f"it stops with code 0 ({code})")
+        errors = [line for line in server.log if "Cannot create file" in line]
+        check(not errors, f"no write to cache/ failed ({errors[:2]})")
+        check((root / "cache" / "kills.chk").is_file(), "the kill counts were written to cache/kills.chk")
 
 
 def main() -> int:

@@ -161,13 +161,18 @@ int main(int argc, char** argv)
             }
         }
         fs::current_path(options.root); // the units open "./config/...", ".\logs\..." relative to their folder
-        // The units write logs/ (boot.log first) and never make it: a folder without it faulted on that first write,
-        // with no message. A fresh server folder has none, so it is made here.
-        std::error_code made;
-        fs::create_directories("logs", made);
-        if (made || !fs::is_directory("logs")) {
-            throw std::runtime_error("cannot make the logs folder " + fs::absolute("logs").string() + ": " +
-                                     (made ? made.message() : "a file of that name is in the way"));
+        // The units write logs/ (boot.log first) and cache/ (the kill counts every second or two, the top lists at
+        // shut-down) and never make either. Without logs/ the first write faulted, with no message; without cache/
+        // the log filled with "Cannot create file ./cache/kills.chk" and the shut-down ended with exit code 1. A fresh
+        // server folder has neither, so both are made here (ADAPTATIONS.md A-FOLDERS).
+        for (const char* folder : {"logs", "cache"}) {
+            std::error_code made;
+            fs::create_directories(folder, made);
+            if (made || !fs::is_directory(folder)) {
+                throw std::runtime_error(std::string("cannot make the ") + folder + " folder " +
+                                         fs::absolute(folder).string() + ": " +
+                                         (made ? made.message() : "a file of that name is in the way"));
+            }
         }
         const fs::path config = options.config.empty() ? fs::path("config/verity.ini") : options.config;
         settings = verity::app::LoadSettings(config.string());

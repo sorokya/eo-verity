@@ -30,6 +30,7 @@ CHANGELOG item is covered by a live flow alone.
 | A-LICENCE | server_tests `SettingsFile.*` (the key); world_tests (every World runs with the licence off: the listener opens) | |
 | A-WS | | `Listeners.*`, `Proxies.*` (they open sockets) |
 | A-CONSOLE | game_tests `Console.*` | `ConsoleDeathTest.*` (it starts a child process) |
+| A-FOLDERS | test_programs.py `ServerFolder.*` (logs/ and cache/ made before the settings are read; a file in the way of either) | folder_flow.py (a folder without data/, logs/ and cache/: the server starts, writes cache/kills.chk, and stops with code 0) |
 | A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, no way in without the carried value) | dbtool_flow.py (an imported account on a live server, across a restart) |
 | A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | account_flow.py (the legacy golden, the upgrade at login) |
 | A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
