@@ -732,7 +732,12 @@ def dump_flow(a, data: Path) -> None:
 
 
 # The guide's export of one table (EOSERV_IMPORT.md 1.1), from the rows Invoke-Sqlcmd would give: here, from JSON.
+# Export-Csv writes numbers in the current culture, so the machine's is made one with another minus sign first, and the
+# guide's first line, the invariant culture, must undo it.
 EXPORT_CSV = """param([string]$json, [string]$csv)
+$local = [cultureinfo]::new('en-US'); $local.NumberFormat.NegativeSign = '~'
+[System.Threading.Thread]::CurrentThread.CurrentCulture = $local
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::InvariantCulture
 $rows = Get-Content -Raw -Encoding utf8 $json | ConvertFrom-Json
 $rows | Export-Csv -Path $csv -NoTypeInformation -Encoding utf8BOM -UseQuotes AsNeeded
 if (-not (Test-Path $csv)) { New-Item -ItemType File $csv | Out-Null }
@@ -807,6 +812,16 @@ def csv_flow(a, data: Path) -> None:
         read = report(f"csv:{exported}")
         check(difference(read, direct) == "same",
               f"csv: Export-Csv's folder reads as the SQLite file's rows ({difference(read, direct)})")
+        # a negative number (etheos's columns are INTEGER, CHAR and VARCHAR only) keeps its ASCII minus
+        probe = data / "dbtool_flow_csv_probe.json"
+        made.append(probe)
+        probe.write_text('[{"x": -5, "y": 1234567}]', encoding="utf-8")
+        ran = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), str(probe),
+                              str(exported / "probe.csv")], capture_output=True, text=True, timeout=120,
+                             creationflags=flags)
+        written = (exported / "probe.csv").read_bytes() if (exported / "probe.csv").exists() else b""
+        check(ran.returncode == 0 and written.replace(b"\r\n", b"\n") == b"\xef\xbb\xbfx,y\n-5,1234567\n",
+              f"csv: under the invariant culture a number is written as SQL Server gives it ({written!r})")
     finally:
         for path in made:
             path.unlink(missing_ok=True)
