@@ -180,9 +180,12 @@ Then, from the repository's root, every commit passes:
     build/windows-tools/tools/check/verity-check --sanitizers --tidy
 
 Every program it starts runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere). On Windows it loads the
-Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) still run the
-Python flows under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py` (`python3` and
-`python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with them.
+Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) run
+`verity-flow` (tools/flows), built by the primary preset: `verity-flow account` is the password flow (the legacy
+golden, argon2id, the upgrade at login), and `verity-flow FLOW --help` gives a flow's options. The flows not yet in it
+are the Python ones under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py`
+(`python3` and `python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with
+them.
 
 The source ledger needs the 0.0.28 archive's `GameServer` folder: `--archive DIR`, `VERITY_ARCHIVE`, or
 `VERITY_GAME_DATA` naming a folder laid out as the 0.0.28 archive (its `GameServer`). Without one the step is

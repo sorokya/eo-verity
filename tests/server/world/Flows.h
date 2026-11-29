@@ -1,5 +1,5 @@
-// What a player does, as requests on a Client (the in-process twins of server/tools/account_flow.py and
-// resume_flow.py). Each returns what the server answered; none sleeps: the world's game seconds are ticks.
+// What a player does, as requests on a Client (the in-process twins of verity-flow account and
+// server/tools/resume_flow.py). Each returns what the server answered; none sleeps: the world's game seconds are ticks.
 #pragma once
 
 #include "world/World.h"

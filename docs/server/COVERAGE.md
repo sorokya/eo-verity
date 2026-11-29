@@ -32,7 +32,7 @@ row and no CHANGELOG item is covered by a live flow alone.
 | A-CONSOLE | game_tests `Console.*` | `ConsoleDeathTest.*` (it starts a child process) |
 | A-FOLDERS | test_programs.py `ServerFolder.*` (logs/ and cache/ made before the settings are read; a file in the way of either) | folder_flow.py (a folder without data/, logs/ and cache/: the server starts, writes cache/kills.chk, and stops with code 0) |
 | A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, a login refused after the password keeping the carried value, no way in without it) | dbtool_flow.py (an imported account on a live server, across a restart) |
-| A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | account_flow.py (the legacy golden, the upgrade at login) |
+| A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | verity-flow account (the legacy golden, the upgrade at login) |
 | A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
 | A-SQLTEXT | server_tests `SqlText.*`, `Backends/Database.SqlTextKeepsClientTextInsideItsLiteral` | sql_flow.py |
 | A-BANKEEP | game_tests `Banned.*` | |
@@ -73,6 +73,6 @@ row and no CHANGELOG item is covered by a live flow alone.
 | 1.1.0 and 1.0.1 the escaped client text | A-SQLTEXT | sql_flow.py |
 | 1.1.0 and 1.0.1 the HGM ban's row | A-BANROW | sql_flow.py |
 | 1.1.0 a failed database statement is logged | A-DBERROR | |
-| 1.0.1 argon2id in verity.example.ini, the rehash at login | server_tests `Password.*`, `SettingsFile.*` (the example file) | account_flow.py |
+| 1.0.1 argon2id in verity.example.ini, the rehash at login | server_tests `Password.*`, `SettingsFile.*` (the example file) | verity-flow account |
 | 1.0.1 a permanent ban stays | A-BANKEEP | |
 | 1.0.1 the server creates logs/, dbtool the database's folder | test_programs.py `ServerFolder.*` (logs/ made before the settings are read; a file in the way), `Dbtool.test_init_makes_the_databases_folder_and_the_hash_column` | folder_flow.py (a server that then starts and listens) |
