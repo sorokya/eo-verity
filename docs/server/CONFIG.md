@@ -219,7 +219,10 @@ from.
     character, a guild's tag or name, ignoring case and trailing spaces) is `duplicate_name`: exit 4, before the
     backup, with nothing written. It cannot be combined with `--replace` (exit 2). On MariaDB an interrupted merge
     resumes only with `--merge --resume`, from the staging file beside the backup; without that file, restore the
-    target from the backup and merge again. The guide's "Adding a second server" has the steps.
+    target from the backup and merge again. `verify-import --merge`, with the merge's own flags, then checks only
+    the rows that merge added: exit 0 when they match, 1 for a difference, 4 when the target holds no finished
+    merge of that source with those options. Plain `verify-import` is for an import into an empty target. The
+    guide's "Adding a second server" has the steps.
   - Every `verity-dbtool` command ends with the line `exit N` (`--version` prints only the version). A missing input
     is named on standard error and nothing is made:
     - exit 5 when a file the command reads is missing: `import`'s dump, `export`'s and `verify`'s database,

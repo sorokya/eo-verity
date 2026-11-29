@@ -554,7 +554,8 @@ python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 | MariaDB target | the original's tables are MyISAM (`server/sql/schema.mysql.sql`), without transactions. The import builds a complete SQLite staging file first, then loads it in batches by `ident` range, recording each finished batch in `endl_import_runs`. A batch is deleted and inserted again by range, so loading it twice gives the same rows. After a crash, `--resume` continues from the last finished batch; without it the command stops with exit 6 |
 
 The fingerprint is SHA-256 over the source's rows in key order, plus the tool version and the options that change
-output (`--merge` among them).
+output (`--merge` among them). A `--merge` run also records the target's highest ident of each table before it
+(the four `merge_` columns, NULL for any other run), which `verify-import --merge` maps the source by (8.8).
 
 An interrupted MariaDB merge resumes only with `--merge --resume`, from its staging file beside the backup: that
 file holds the rows as they were moved against the target as it was, and the batch load never deletes below its
@@ -563,7 +564,8 @@ restore the target from it, then merge again.
 
 ```
 CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64),
-  phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
+  phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT, merge_accounts INT,
+  merge_characters INT, merge_guilds INT, merge_banlist INT)
 ```
 
 The server reads `endl_import_passwords` once, at start-up, and never reads `endl_import_runs`.
@@ -685,7 +687,7 @@ exit 3
 ```
 verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)
                             (--to DB.sqlite | --config config/verity.ini) [--source eoserv|etheos|reoserv]
-                            [--world-map FILE]
+                            [--world-map FILE] [--merge]
 ```
 
 It takes the source, salt and world map the import was given (a REOSERV source needs no salt), maps the source
@@ -700,9 +702,17 @@ replaces the `--dry-run --compare` of this design's first draft.
 |---|---|
 | 0 | no difference: the target holds the source's rows as the import maps them, and every difference from the source is an issue in the report |
 | 1 | a difference the report does not explain (the target is not this source's import, or it changed afterwards: a login, for one, sets `password_hash`), or a runtime failure |
-| 2, 4, 5 | as `import-eoserv` (8.6): wrong arguments, a target it cannot read, a source it does not recognise |
+| 2, 4, 5 | as `import-eoserv` (8.6): wrong arguments, a target it cannot read, a source it does not recognise. With `--merge`, 4 also when the target holds no finished `--merge` of this source with these options |
 
-The migration guide runs it right after the import (its step 8), before a ban or a login changes the target.
+Plain `verify-import` is for an import into an empty target: on a merged target it lists the target's own rows as
+differences. `verify-import --merge` checks a merge instead. Each `import-eoserv --merge` records, in
+`endl_import_runs`, the target's highest ident of each table before it ran (SCHEMA.md). Given the same source,
+salt, world map and options, `--merge` finds that merge by its fingerprint and moves the source's rows by those
+idents. It compares only the rows the merge added, and counts the target's other rows on one `not compared` line:
+the target's own rows, from before the merge or after it.
+
+The migration guide runs it right after the import (its step 8), and right after a merge ("Adding a second
+server"), before a ban or a login changes the target.
 
 ## 9. Database setup and Docker
 
@@ -819,6 +829,9 @@ No real player data and no licensed game data, ever.
 field by field. Every difference must be one the report named. It runs in the developer suite
 (`import_command_test`: an empty target, the import, a changed field, a password, an extra row) and in
 `server/tools/dbtool_flow.py`, from SQLite and dump sources; the MariaDB half runs with `VERITY_TEST_MYSQL`.
+`verify-import --merge` is tested the same way: with no record of a merge, a merge that matches, a changed merged
+field named, a change to the target's own rows not compared, and plain `verify-import` on the merged target exit 1;
+a resumed MariaDB merge verifies, and `dbtool_flow.py` verifies its merge.
 
 For the world: the parts joined again equal the source's records; each server pub parsed by its loader's layout
 equals the INI it came from; each translated quest, loaded by the original's quest engine inside the in-process
@@ -1008,7 +1021,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
 | D2 | `setup --mysql`; compose; MariaDB as target (staging, resume); etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8); quest progress through `world-map.json` (EOSERV and etheos `quest`, REOSERV `character_quest_progress`, 6.3) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
 | D3 | `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
-| D4 | `--merge`, refusing name clashes (done: 8.2, 8.4); etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
+| D4 | `--merge`, refusing name clashes, and `verify-import --merge` (done: 8.2, 8.4, 8.8); etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat: decided, not carried (2.4) | the flow tests for each |
 
 ### 14.3 The world tool (`verity-worldtool`)
 

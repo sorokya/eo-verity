@@ -442,9 +442,8 @@ Also tell them, from the reports:
 `--merge` adds a second source server's accounts, characters, guilds and bans to the database the first import
 made, so that the players of both play on the one new server. The world stays the first server's.
 
-For the second server, do steps 1, 2, 6, 7 and 9, with `SOURCE_DIR` naming its folder. Leave out steps 3 to 5,
-which made the world and the database, and step 8: `verify-import` compares the whole target, so it would list the
-first server's rows as differences.
+For the second server, do steps 1, 2 and 6 to 9, with `SOURCE_DIR` naming its folder. Leave out steps 3 to 5,
+which made the world and the database.
 
 In steps 6 and 7, add `--merge`. Whether to give `--world-map` depends on the second server's world:
 
@@ -475,6 +474,19 @@ SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/data
 SERVER/verity-dbtool import-eoserv --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
     --to data/endless_db.sqlite --merge --accept-loss --report json --report-file WORK_DIR/db-merge.json
 ```
+
+Then step 8, right after the merge and before any ban or login. Give `verify-import` the merge's own flags and
+`--merge` (and `--world-map` too, if the merge had it):
+
+```
+SERVER/verity-dbtool verify-import --source eoserv --from sqlite:SOURCE_DIR/database.sdb --source-dir SOURCE_DIR \
+    --to data/endless_db.sqlite --merge
+```
+
+It compares only the rows the merge added, and counts the target's other rows on a `not compared` line. Exit 0:
+they are as the merge maps the source. Exit 1: read the `differs` lines, as in step 8. Exit 4: the target holds no
+finished merge of this source with these flags; give it exactly the merge's. Without `--merge`, `verify-import`
+checks an import into an empty target, so on a merged target it lists the first server's rows as differences.
 
 - **The first server's rows stay as they are.** The second's go in after them. Each ident moves past the target's
   highest, and each account keeps its characters and its password.

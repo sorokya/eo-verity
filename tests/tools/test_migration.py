@@ -52,8 +52,16 @@ class GuideCommandsTest(unittest.TestCase):
     def test_a_second_server_merges_with_step_6_and_7s_flags(self) -> None:
         section = GUIDE.split("## Adding a second server\n", 1)[1].split("\n## ", 1)[0]
         commands = scripted.guide_commands("## Step 99. the section\n" + section).get(99, [])
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
         steps = scripted.guide_commands(GUIDE)
+        # step 8 of the merge: verify-import --merge with the merge's own source, salt and target flags
+        verify, merge = commands[2], commands[1]
+        self.assertEqual(verify[:2], ["SERVER/verity-dbtool", "verify-import"])
+        self.assertIn("--merge", verify)
+        for flag in ("--source", "--from", "--source-dir", "--to"):
+            self.assertEqual(verify[verify.index(flag) + 1], merge[merge.index(flag) + 1], flag)
+        self.assertEqual("--world-map" in verify, "--world-map" in merge)
+        self.assertFalse({"--accept-loss", "--report", "--report-file", "--dry-run"} & set(verify))
         pairs = ((commands[0], steps[6][1], "--dry-run"), (commands[1], steps[7][0], "--accept-loss"))
         for command, step, mode in pairs:
             with self.subTest(mode=mode):
