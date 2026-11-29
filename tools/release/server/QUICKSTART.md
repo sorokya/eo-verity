@@ -46,9 +46,22 @@ Moving a server from EOSERV, etheos or REOSERV? Follow `MIGRATING_FROM_EOSERV.md
 
 The Linux package also holds `docker/`: a Compose stack (`compose.yml`, `compose.release.yml`) and
 `Dockerfile.release`, which build the server's image from this package's own `verity-server` and `verity-dbtool`,
-with nothing compiled, and run it on MariaDB. The `.dockerignore` beside this file keeps `docker/secrets/` out of
-that build. How to start it, the secrets it needs and the ports it opens are in `docs/server/DOCKER.md` of the
-EO Verity source, "From a release".
+with nothing compiled, and run it on MariaDB. The image is built from this folder (the stack's `..`, seen from
+`docker/`), so nothing needs to say where the release is; the `.dockerignore` beside this file keeps
+`docker/secrets/` out of that build.
+
+From this folder:
+
+1. `cd docker`
+2. Create the two database secrets in `docker/secrets/`, as `docs/server/DOCKER.md` of the EO Verity source
+   describes ("From a release"). They never go into an image.
+3. Start the stack, naming your GameServer folder:
+
+   ```
+   VERITY_SERVER_DIR=/path/to/server docker compose -f compose.yml -f compose.release.yml up -d
+   ```
+
+The game's ports are published on 127.0.0.1 only; DOCKER.md says how to open them, and how to stop the stack.
 
 ## Players in the browser
 
