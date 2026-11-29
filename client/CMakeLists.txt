@@ -12,6 +12,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Toolchain.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/SDL3.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/VerityIcon.cmake)
 
 option(VERITY_CLIENT_PROBE "Build the toolchain probe" ON)
 option(VERITY_CLIENT_TESTS "Build the client unit tests" ON)
@@ -68,6 +69,8 @@ if(VERITY_CLIENT_GAME)
     add_executable(verity_client $<TARGET_OBJECTS:verity_platform_entry>)
     target_link_libraries(verity_client PRIVATE verity_game verity_platform_legacy verity_platform_sdl)
     verity_client_target_options(verity_client)
+    verity_add_icon(verity_client "${CMAKE_CURRENT_LIST_DIR}/../branding/icons/verity-client/verity-client.ico"
+        DESCRIPTION "Endless Online 0.0.28 (EO Verity client)")
     if(EMSCRIPTEN)
         # What the page reads from the game in every browser build (client/web_hooks): the text boxes, for the phone
         # keyboard (verity-touch.js). An object of the program itself, so its hook registers although nothing calls
@@ -165,6 +168,8 @@ if(VERITY_CLIENT_GAME_0329K)
     set_target_properties(verity_client_0329k PROPERTIES OUTPUT_NAME "verity_client-0.3.29k")
     target_link_libraries(verity_client_0329k PRIVATE verity_game_0329k verity_platform_legacy verity_platform_sdl)
     verity_client_target_options(verity_client_0329k)
+    verity_add_icon(verity_client_0329k "${CMAKE_CURRENT_LIST_DIR}/../branding/icons/verity-client/verity-client.ico"
+        DESCRIPTION "Endless Online 0.3.29K (EO Verity client)")
     if(EMSCRIPTEN)
         # The same text-box hook as 0.0.28's (client/web_hooks: the phone keyboard follows the game's boxes),
         # compiled against K's units, whose Edit and box ids are 0.0.28's.
