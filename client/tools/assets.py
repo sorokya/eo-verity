@@ -6,7 +6,7 @@ Usage: python -I client/tools/assets.py [--from DIR] [--out DIR] [--fonts DIR]
                                        [--manifest-only] [--map-index DIR] [--music-bank FILE]
                                        [--overlay DIR]
 
-It is also the operator's asset step: the release's tools package (tools/release.py) holds this script, soundfont.py,
+It is also the operator's asset step: the release's tools package (verity-release) holds this script, soundfont.py,
 startup-assets.json and a fonts/ folder, and runs on Windows, Linux or macOS with Python 3.10+ alone.
 
 --from        the folder holding the original client's data folders (default: VERITY_GAME_DATA's GameClient/src,
@@ -16,7 +16,7 @@ startup-assets.json and a fonts/ folder, and runs on Windows, Linux or macOS wit
               index.html.
 --fonts DIR   copies the faces in DIR (.eofont files, with their licences) instead of drawing them with
               verity_fontgen. The default is the fonts/ folder beside this script when there is one (the tools
-              package's: the client's faces drawn from freely licensed fonts, tools/release/fonts.py); otherwise the
+              package's: the client's faces drawn from freely licensed fonts, tools/release/Fonts.cpp); otherwise the
               fonts are drawn from this machine's own (Windows only).
 --text-quality  GDI's lfQuality for the TrueType faces (docs/client/SEMANTICS.md #18); default nonantialiased.
 --server      rewrites only the Host= and Port= lines of assets/config/setup.ini, for the local verity-server
@@ -94,7 +94,7 @@ GAME_DATA = os.environ.get("VERITY_GAME_DATA")
 DEFAULT_SOURCE = os.path.join(GAME_DATA, "GameClient", "src") if GAME_DATA else None
 DATA_FOLDERS = ["gfx", "sfx", "mfx", "jbox", "data", "pub", "maps", "help", "screen", "config"]
 FONT_FOLDER = os.path.join(ASSETS, "verity", "fonts")
-# The tools package's faces, beside this script (tools/release.py); absent in the repository.
+# The tools package's faces, beside this script (verity-release); absent in the repository.
 PACKAGED_FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 MANIFEST_PATH = "verity/manifest.json"
 # The browser never downloads a graphics library itself: each bitmap is compressed on its own (deflate-raw, which

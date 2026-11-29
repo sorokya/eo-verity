@@ -49,10 +49,10 @@ the world half alone. Without `--server-bin` (or `--server-package`) the server 
 and the output says so. `tests/tools/test_migration.py` runs it that way in the developer suite, and also makes each
 check fail on purpose.
 
-With the release's packages instead of a checkout:
+With the release's Windows packages instead of a checkout (the sandbox unpacks the .zip packages):
 
 ```
-python -I tests/migration/sandbox.py --out SANDBOX --tools-package out/release/eo-verity-VERSION-tools.zip \
+python -I tests/migration/sandbox.py --out SANDBOX --tools-package out/release/eo-verity-VERSION-tools-windows-x64.zip \
     --server-package out/release/eo-verity-VERSION-server-windows-x64.zip
 ```
 
