@@ -341,6 +341,11 @@ Socket Listener::Accept(Seconds timeout)
     return Socket(static_cast<std::intptr_t>(s));
 }
 
+bool IsUsablePort(int port)
+{
+    return port >= 20000 && std::find(kRefusedPorts.begin(), kRefusedPorts.end(), port) == kRefusedPorts.end();
+}
+
 int FreePort(std::set<int>& taken)
 {
     StartSockets();
@@ -361,7 +366,7 @@ int FreePort(std::set<int>& taken)
             throw ConnectionError("cannot bind 127.0.0.1: " + ErrorText(LastError()));
         }
         const int port = ntohs(address.sin_port);
-        if (port >= 20000 && port != kForbiddenPort && taken.insert(port).second) {
+        if (IsUsablePort(port) && taken.insert(port).second) {
             return port;
         }
     }

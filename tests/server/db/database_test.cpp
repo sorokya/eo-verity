@@ -293,7 +293,7 @@ std::vector<std::vector<std::optional<std::string>>> accounts(verity::db::Connec
 
 } // namespace
 
-// The stored bytes of the live server's account create (server/tools/account_flow.py legacy golden: "secret12"
+// The stored bytes of the live server's account create (verity-flow account's legacy golden: "secret12"
 // stored as 39ddc075a7a05eb5) are ENCODE of LegacyMirror: the mirror migrate-passwords undoes is the game's.
 TEST_P(Database, LegacyMirrorGivesTheServersStoredBytes)
 {

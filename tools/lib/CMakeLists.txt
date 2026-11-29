@@ -7,7 +7,9 @@
 # - verity_toollib: the core, and what needs vcpkg's libraries: the source servers' settings (EOSERV's INI; REOSERV's
 #   TOML, through toml++), SHA-256 and the fingerprint (libsodium).
 # Neither uses server or client code, so tools of both sides link them.
+find_package(Threads REQUIRED)
 add_library(verity_toollib_core STATIC
+    src/Child.cpp
     src/Diff.cpp
     src/EoNumber.cpp
     src/EoPacket.cpp
@@ -21,6 +23,8 @@ add_library(verity_toollib_core STATIC
     src/TextLines.cpp
     src/ToolMain.cpp)
 target_include_directories(verity_toollib_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# the child process's readers are threads
+target_link_libraries(verity_toollib_core PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(verity_toollib_core PRIVATE advapi32)
 endif()
@@ -49,7 +53,11 @@ verity_reproducible_imports()
 if(VERITY_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
     include(GoogleTest)
+    # the child process tests' child
+    add_executable(child_echo tests/child_echo.cpp)
+    verity_strict_warnings(child_echo)
     add_executable(toollib_tests
+        tests/child_test.cpp
         tests/config_test.cpp
         tests/diff_test.cpp
         tests/eonumber_test.cpp
@@ -64,8 +72,10 @@ if(VERITY_BUILD_TESTS)
         tests/textlines_test.cpp
         tests/toolmain_test.cpp)
     target_link_libraries(toollib_tests PRIVATE verity_toollib GTest::gtest GTest::gtest_main)
-    # process_test runs CMake's command mode as its child
-    target_compile_definitions(toollib_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}")
+    # process_test runs CMake's command mode as its child, child_test runs child_echo
+    target_compile_definitions(toollib_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}"
+        VERITY_CHILD_ECHO="$<TARGET_FILE:child_echo>")
+    add_dependencies(toollib_tests child_echo)
     verity_strict_warnings(toollib_tests)
     verity_semantics(toollib_tests)
     gtest_discover_tests(toollib_tests DISCOVERY_TIMEOUT 60)

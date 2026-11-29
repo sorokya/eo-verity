@@ -278,15 +278,25 @@ TEST(EoClient, ARefusedHandshakeSaysItsStatusLine)
     server.join();
 }
 
-TEST(EoClient, FreePortsAreHighNewAndNeverTheForbiddenOne)
+TEST(EoClient, FreePortsAreUsableAndNew)
 {
     std::set<int> taken;
     const int a = FreePort(taken);
     const int b = FreePort(taken);
     EXPECT_GE(a, 20000);
-    EXPECT_NE(a, kForbiddenPort);
+    EXPECT_TRUE(IsUsablePort(a));
+    EXPECT_TRUE(IsUsablePort(b));
     EXPECT_NE(a, b);
     EXPECT_EQ(taken, (std::set<int>{a, b}));
+}
+
+TEST(EoClient, TheForbiddenPortAndThePlayServersPortsAreNeverHandedOut)
+{
+    for (const int port : {8078, 43401, 57385, 35552, 19999, 1024}) {
+        EXPECT_FALSE(IsUsablePort(port)) << port;
+    }
+    EXPECT_TRUE(IsUsablePort(20000));
+    EXPECT_TRUE(IsUsablePort(43402));
 }
 
 } // namespace
