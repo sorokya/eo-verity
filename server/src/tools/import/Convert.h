@@ -7,12 +7,17 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace verity::import::detail {
+
+// The original's width of an account's and a character's name (endl_accounts.account, endl_characters.name).
+inline constexpr std::size_t kNameWidth = 16;
 
 // The original's _ci comparison key (SCHEMA.md): case and trailing spaces ignored.
 std::string nameKey(const std::string& s);
@@ -67,6 +72,18 @@ protected:
                const std::string& detail, Entries lost = {});
     // Source text (UTF-8, or Windows-1252) as UTF-8.
     std::string reportText(const std::string& sourceText) const;
+
+    // The names a table has taken, as the original stores them: the first `width` bytes (its column), case and trailing
+    // spaces ignored (nameKey). Each maps to the first row's name as the source has it, and to its whole key.
+    struct TakenName {
+        std::string sourceName;
+        std::string whole;
+    };
+    using TakenNames = std::map<std::string, TakenName>;
+    // Why one more row of the table cannot be stored under `name` (it is empty, or an earlier row is stored under the
+    // same name, so the original would keep one of them); nullopt when it can. The detail of its duplicate_name.
+    static std::optional<std::string> nameTaken(const TakenNames& taken, const std::string& name, std::size_t width);
+    static void takeName(TakenNames& taken, const std::string& name, std::size_t width, const std::string& sourceName);
     static Value get(const Table& t, const Row& r, const char* column)
     {
         return t.has(column) ? r[t.index(column)] : std::nullopt;

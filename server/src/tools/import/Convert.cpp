@@ -154,6 +154,29 @@ void ConverterBase::issue(const std::string& code, const std::string& table, con
         Issue{code, reportText(table), reportText(key), reportText(field), reportText(detail), std::move(lost)});
 }
 
+std::optional<std::string> ConverterBase::nameTaken(const TakenNames& taken, const std::string& name, std::size_t width)
+{
+    const std::string stored = nameKey(name.substr(0, width));
+    if (stored.empty()) {
+        return "the name is empty once the original's rule is applied";
+    }
+    const auto it = taken.find(stored);
+    if (it == taken.end()) {
+        return std::nullopt;
+    }
+    if (it->second.whole == nameKey(name)) {
+        return "the same name as " + it->second.sourceName + " once case and trailing spaces are ignored";
+    }
+    return "the same name as " + it->second.sourceName + " once cut to the original's " + std::to_string(width) +
+           " characters (case and trailing spaces ignored)";
+}
+
+void ConverterBase::takeName(TakenNames& taken, const std::string& name, std::size_t width,
+                             const std::string& sourceName)
+{
+    taken.emplace(nameKey(name.substr(0, width)), TakenName{sourceName, nameKey(name)});
+}
+
 std::string ConverterBase::reportText(const std::string& sourceText) const
 {
     // a UTF-8 source's text that is not UTF-8 after all is read as the client's code page, so no byte is lost

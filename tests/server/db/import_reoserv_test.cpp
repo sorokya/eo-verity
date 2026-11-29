@@ -492,6 +492,24 @@ TEST(ImportReoserv, OnlyAPermanentBanInForceIsCarried)
     EXPECT_EQ(r.report.counts.at("bans").skipped, 3U);
 }
 
+// The original's columns: 16 characters of an account's or a character's name, 3 of a guild's tag
+TEST(ImportReoserv, TwoNamesTheOriginalsColumnCutsToOneAreAnError)
+{
+    ReoservSource source;
+    source.account(1, "abcdefghijklmnop1");
+    source.account(2, "abcdefghijklmnop2");
+    source.exec(
+        "INSERT INTO guilds (id, tag, name, description, bank, created_at) VALUES "
+        "(1, 'ABCD', 'First', '', 0, '2025-03-04 05:06:07'), (2, 'ABCE', 'Second', '', 0, '2025-03-04 05:06:07')");
+    const Result r = convert(source);
+    EXPECT_EQ(r.rows.accounts.size(), 1U);
+    EXPECT_EQ(r.rows.guilds.size(), 1U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "tag=ABCE");
+    EXPECT_EQ(dup[1].key, "name=abcdefghijklmnop2");
+}
+
 // REOSERV's text is UTF-8: an issue's key names the account as the source does, in UTF-8, not in the client's code
 // page the account is written in
 TEST(ImportReoserv, AnIssueNamesTheAccountInUtf8)

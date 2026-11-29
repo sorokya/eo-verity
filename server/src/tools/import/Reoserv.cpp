@@ -154,14 +154,28 @@ private:
                 }
             }
         }
+        TakenNames takenTags;
+        TakenNames takenNames;
         for (const auto& r : t->rows) {
             ++count.read;
             const long long id = toInt(get(*t, r, "id"));
             const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
+            const std::string name = clientText(get(*t, r, "name"), "guilds", key, "name");
+            // the tag (3) and the name (24) as the original stores them: one guild of each; a member of one left out
+            // is guild_missing
+            const auto tagTaken = nameTaken(takenTags, tag, 3);
+            const auto nameTakenWhy = tagTaken ? std::nullopt : nameTaken(takenNames, name, 24);
+            if (tagTaken || nameTakenWhy) {
+                issue("duplicate_name", "guilds", key, tagTaken ? "tag" : "name", tagTaken ? *tagTaken : *nameTakenWhy);
+                ++count.skipped;
+                continue;
+            }
+            takeName(takenTags, tag, 3, tag);
+            takeName(takenNames, name, 24, toText(get(*t, r, "name")));
             Guild& guild = guildById_[id];
             guild.tag = fit(tag, 3, "guilds", key, "tag");
-            guild.name = fit(clientText(get(*t, r, "name"), "guilds", key, "name"), 24, "guilds", key, "name");
+            guild.name = fit(name, 24, "guilds", key, "name");
             TargetRow row;
             row.emplace_back("ident", number(id));
             row.emplace_back("tag", text(guild.tag));
@@ -187,27 +201,24 @@ private:
     {
         Count& count = report_.counts["accounts"];
         const Table* t = source_.table("accounts");
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         for (const auto& r : t->rows) {
             ++count.read;
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;
             const long long id = toInt(get(*t, r, "id"));
             const std::string account = OriginalSanitize(clientText(get(*t, r, "name"), "accounts", key, "name"));
-            const std::string k = nameKey(account);
-            if (account.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "accounts", key, "name",
-                      account.empty() ? "the name is empty once the original's rule is applied"
-                                      : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, account, kNameWidth)) {
+                issue("duplicate_name", "accounts", key, "name", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = sourceName;
+            takeName(seen, account, kNameWidth, sourceName);
             const long long created = unixTimeOf(toText(get(*t, r, "created_at")));
             accountName_[id] = sourceName;
             TargetRow row;
             row.emplace_back("ident", number(id));
-            row.emplace_back("account", text(fit(account, 16, "accounts", key, "name")));
+            row.emplace_back("account", text(fit(account, kNameWidth, "accounts", key, "name")));
             row.emplace_back("password", text(""));
             auto field = [&](const char* source, const char* column, std::size_t width) {
                 row.emplace_back(column,
@@ -498,7 +509,7 @@ private:
     {
         Count& count = report_.counts["characters"];
         const Table* t = source_.table("characters");
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         std::map<long long, int> perAccount;
         for (const auto& r : t->rows) {
             ++count.read;
@@ -506,7 +517,6 @@ private:
             const std::string key = "name=" + sourceName;
             const long long id = toInt(get(*t, r, "id"));
             const std::string name = OriginalSanitize(clientText(get(*t, r, "name"), "characters", key, "name"));
-            const std::string k = nameKey(name);
             const long long accountId = toInt(get(*t, r, "account_id"));
             if (accountName_.count(accountId) == 0) {
                 issue("character_orphaned", "characters", key, "account_id",
@@ -514,14 +524,12 @@ private:
                 ++count.skipped;
                 continue;
             }
-            if (name.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "characters", key, "name",
-                      name.empty() ? "the name is empty once the original's rule is applied"
-                                   : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, name, kNameWidth)) {
+                issue("duplicate_name", "characters", key, "name", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = sourceName;
+            takeName(seen, name, kNameWidth, sourceName);
             if (name.size() > 12) {
                 issue("name_too_long_for_client", "characters", key, "name",
                       std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
@@ -534,7 +542,7 @@ private:
             row.emplace_back("ident", number(id));
             row.emplace_back("ident_account", number(accountId));
             character(*t, r, id, key, row);
-            row.emplace_back("name", text(fit(name, 16, "characters", key, "name")));
+            row.emplace_back("name", text(fit(name, kNameWidth, "characters", key, "name")));
             row.emplace_back("signup", date(unixTimeOf(toText(get(*t, r, "created_at")))));
             row.emplace_back("online", number(0));
             out_.characters.push_back(std::move(row));

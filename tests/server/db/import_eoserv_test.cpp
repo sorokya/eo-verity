@@ -167,7 +167,64 @@ TEST(ImportEoserv, TwoAccountsThatTheOriginalWouldMergeAreAnError)
     EXPECT_EQ(issues(r.report, "duplicate_name").size(), 1U);
 }
 
+// The original stores 16 characters of a name: two that differ only past them would be two rows of one name, one of
+// them unreachable, so the second is the error, as a name the original merges by case is.
+TEST(ImportEoserv, TwoNamesTheOriginalsColumnCutsToOneAreAnError)
+{
+    EoservSource source;
+    source.account("abcdefghijklmnop1");
+    source.account("abcdefghijklmnop2");
+    source.character("charactername0001", "abcdefghijklmnop1");
+    source.character("charactername0002", "abcdefghijklmnop1");
+    const Result r = convert(source);
+    ASSERT_EQ(r.rows.accounts.size(), 1U);
+    ASSERT_EQ(r.rows.characters.size(), 1U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "name=abcdefghijklmnop2");
+    EXPECT_NE(dup[0].detail.find("once cut to the original's 16 characters"), std::string::npos) << dup[0].detail;
+    EXPECT_EQ(dup[1].table, "characters");
+}
+
+// A guild's tag is 3 characters in the original and its name 24: one guild of each
+TEST(ImportEoserv, TwoGuildsTheOriginalsColumnsCutToOneAreAnError)
+{
+    EoservSource source;
+    source.exec("INSERT INTO guilds (tag, name, created) VALUES ('ABCD', 'First', 1700000000), "
+                "('ABCE', 'Second', 1700000001), ('XYZ', '" +
+                std::string(24, 'n') +
+                "1', 1700000002), "
+                "('QRS', '" +
+                std::string(24, 'n') + "2', 1700000003)");
+    const Result r = convert(source);
+    EXPECT_EQ(r.rows.guilds.size(), 2U);
+    const auto dup = issues(r.report, "duplicate_name");
+    ASSERT_EQ(dup.size(), 2U);
+    EXPECT_EQ(dup[0].key, "tag=ABCE");
+    EXPECT_EQ(dup[0].field, "tag");
+    EXPECT_EQ(dup[1].key, "tag=QRS");
+    EXPECT_EQ(dup[1].field, "name");
+}
+
 // -- passwords (2.3)
+
+// EOSERV hashed the password over the name as the client sent it; the original stores 16 characters of it, and a
+// player logs in with those: a carried value could never match, so the account needs a new password.
+TEST(ImportEoserv, AnAccountStoredUnderAnotherNameNeedsAReset)
+{
+    EoservSource source;
+    source.account("averyverylongname1");
+    source.account("bob%");
+    source.account("carol");
+    const Result r = convert(source);
+    ASSERT_EQ(r.rows.passwords.size(), 1U);
+    EXPECT_EQ(r.rows.passwords[0].ident, 3);
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 2U);
+    EXPECT_NE(reset[0].detail.find("stored as averyverylongnam,"), std::string::npos) << reset[0].detail;
+    EXPECT_NE(reset[1].detail.find("stored as bob,"), std::string::npos) << reset[1].detail;
+    EXPECT_EQ(r.report.passwords.at("reset_required"), 2U);
+}
 
 TEST(ImportEoserv, AnEoservPasswordIsWrappedAndChecksAsTyped)
 {

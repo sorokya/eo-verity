@@ -24,6 +24,7 @@ namespace {
 
 using detail::ConverterBase;
 using detail::date;
+using detail::kNameWidth;
 using detail::nameKey;
 using detail::number;
 using detail::QuestProgress;
@@ -68,12 +69,23 @@ private:
             return;
         }
         long long ident = 0;
+        TakenNames takenTags;
+        TakenNames takenNames;
         for (const Row* sourceRow : ordered(*t, {"created", "tag"})) {
             const Row& r = *sourceRow;
             ++count.read;
             const std::string tag = tools::Trim(toText(get(*t, r, "tag")));
             const std::string key = "tag=" + tag;
             std::string name = clientText(get(*t, r, "name"), "guilds", key, "name");
+            const auto tagTaken = nameTaken(takenTags, tag, 3);
+            const auto nameTakenWhy = tagTaken ? std::nullopt : nameTaken(takenNames, name, 24);
+            if (tagTaken || nameTakenWhy) {
+                issue("duplicate_name", "guilds", key, tagTaken ? "tag" : "name", tagTaken ? *tagTaken : *nameTakenWhy);
+                ++count.skipped;
+                continue;
+            }
+            takeName(takenTags, tag, 3, tag);
+            takeName(takenNames, name, 24, toText(get(*t, r, "name")));
             guildNames_[nameKey(tag)] = fit(name, 24, "guilds", key, "name");
             TargetRow row;
             row.emplace_back("ident", number(++ident));
@@ -110,7 +122,7 @@ private:
         if (t == nullptr) {
             return;
         }
-        std::map<std::string, std::string> seen; // key -> the first name with it
+        TakenNames seen;
         long long ident = 0;
         for (const Row* sourceRow : ordered(*t, {"created", "username"})) {
             const Row& r = *sourceRow;
@@ -120,20 +132,19 @@ private:
             const std::string account =
                 OriginalSanitize(clientText(get(*t, r, "username"), "accounts", key, "username"));
             const std::string k = nameKey(account);
-            if (account.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "accounts", key, "username",
-                      account.empty() ? "the name is empty once the original's rule is applied"
-                                      : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, account, kNameWidth)) {
+                issue("duplicate_name", "accounts", key, "username", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = username;
+            takeName(seen, account, kNameWidth, username);
             ++ident;
             accountIdent_[k] = ident;
             accountCreated_[ident] = toInt(get(*t, r, "created"));
             TargetRow row;
             row.emplace_back("ident", number(ident));
-            row.emplace_back("account", text(fit(account, 16, "accounts", key, "username")));
+            const std::string stored = fit(account, kNameWidth, "accounts", key, "username");
+            row.emplace_back("account", text(stored));
             row.emplace_back("password", text(""));
             row.emplace_back("realname",
                              text(fit(OriginalSanitize(clientText(get(*t, r, "fullname"), "accounts", key, "fullname")),
@@ -161,11 +172,14 @@ private:
             row.emplace_back("banned", number(0));
             out_.accounts.push_back(std::move(row));
             ++count.written;
-            password(ident, account, key, *t, r);
+            password(ident, stored, clientText(get(*t, r, "username"), "accounts", key, "username"), key, *t, r);
         }
     }
 
-    void password(long long ident, const std::string& account, const std::string& key, const Table& t, const Row& r)
+    // `account` is the name the account is stored under, which a player logs in with; `hashed` the name the source
+    // server hashed the password over, as the client sent it (EOSERV World::LoginCheck, etheos SaltPassword).
+    void password(long long ident, const std::string& account, const std::string& hashed, const std::string& key,
+                  const Table& t, const Row& r)
     {
         const std::string stored = tools::Trim(toText(get(t, r, "password")));
         const long long version = t.has("password_version") ? toInt(get(t, r, "password_version"), 1) : 1;
@@ -173,7 +187,10 @@ private:
         constexpr long long kSha256 = 1;
         constexpr long long kBcrypt = 2;
         std::string why;
-        if (options_.seoseCompat) {
+        if (tools::Lower(account) != tools::Lower(hashed)) {
+            why = "the account is stored as " + reportText(account) +
+                  ", not as the source server hashed its password over, so the carried value can never match";
+        } else if (options_.seoseCompat) {
             why = "the password was stored in the Seose-compatible form (SeoseCompat = yes), which 1.3.0 does not "
                   "carry";
         } else if (version == kSha256) {
@@ -316,7 +333,7 @@ private:
         if (t == nullptr) {
             return;
         }
-        std::map<std::string, std::string> seen;
+        TakenNames seen;
         std::map<long long, int> perAccount;
         long long ident = 0;
         for (const Row* sourceRow : ordered(*t, {"created", "name"})) {
@@ -325,7 +342,6 @@ private:
             const std::string sourceName = toText(get(*t, r, "name"));
             const std::string key = "name=" + sourceName;
             const std::string name = OriginalSanitize(clientText(get(*t, r, "name"), "characters", key, "name"));
-            const std::string k = nameKey(name);
             const Value accountValue = get(*t, r, "account");
             const auto owner =
                 accountValue ? accountIdent_.find(nameKey(OriginalSanitize(*accountValue))) : accountIdent_.end();
@@ -335,14 +351,12 @@ private:
                 ++count.skipped;
                 continue;
             }
-            if (name.empty() || seen.count(k) != 0) {
-                issue("duplicate_name", "characters", key, "name",
-                      name.empty() ? "the name is empty once the original's rule is applied"
-                                   : "the same name as " + seen[k] + " once case and trailing spaces are ignored");
+            if (const auto taken = nameTaken(seen, name, kNameWidth)) {
+                issue("duplicate_name", "characters", key, "name", *taken);
                 ++count.skipped;
                 continue;
             }
-            seen[k] = sourceName;
+            takeName(seen, name, kNameWidth, sourceName);
             if (name.size() > 12) {
                 issue("name_too_long_for_client", "characters", key, "name",
                       std::to_string(name.size()) + " letters: a 0.0.28 player types at most 12");
@@ -355,7 +369,7 @@ private:
             row.emplace_back("ident", number(++ident));
             row.emplace_back("ident_account", number(owner->second));
             character(*t, r, key, row);
-            row.emplace_back("name", text(fit(name, 16, "characters", key, "name")));
+            row.emplace_back("name", text(fit(name, kNameWidth, "characters", key, "name")));
             row.emplace_back("signup", date(accountCreated_[owner->second]));
             row.emplace_back("online", number(0));
             out_.characters.push_back(std::move(row));
