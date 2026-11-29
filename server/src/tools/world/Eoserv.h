@@ -17,6 +17,8 @@
 //   import/world-map.json, import/server.ini.proposed   for the database import, and the operator
 //   client-overlay/     the client pubs and maps again, byte for byte, for the site (assets --overlay)
 //   quests-source/      every source quest the import does not translate, as it was
+//
+// The REOSERV import (Reoserv.h) builds on this one: it reads its own sources and keeps the rest.
 #pragma once
 
 #include "tools/world/EoservSettings.h"
@@ -47,7 +49,7 @@ public:
 inline constexpr const char* kOverlay = "client-overlay";
 
 struct ImportOptions {
-    std::string kind;                 // eoserv or etheos
+    std::string kind;                 // eoserv, etheos or reoserv
     std::filesystem::path source;     // --from
     std::filesystem::path base;       // --base
     std::string quests = "translate"; // translate or skip
@@ -58,14 +60,57 @@ struct ImportOptions {
 class EoservImport {
 public:
     EoservImport(ImportOptions options, Report& report);
+    virtual ~EoservImport() = default;
+    EoservImport(const EoservImport&) = delete;
+    EoservImport& operator=(const EoservImport&) = delete;
 
     // Reads and converts the source; every problem is an issue in the report. Throws SourceError.
-    void Convert();
+    virtual void Convert();
     // Writes the new folder `to` (empty or missing). Throws FileError, std::filesystem::filesystem_error or
     // std::runtime_error.
     void Write(const std::filesystem::path& to);
 
-private:
+protected:
+    // The quests a source server loads, (id, file name) by id, and the .eqf files it does not, (file name, why).
+    struct QuestFiles {
+        std::vector<std::pair<std::int64_t, std::string>> loaded;
+        std::vector<std::pair<std::string, std::string>> ignored;
+    };
+
+    // The source's file for a setting (NewsFile, QuestDir, MapDir, ...).
+    virtual std::filesystem::path pathOf(const std::string& key) const;
+    // A text file of the source as the original's bytes. EOSERV's files are those bytes.
+    virtual std::string readText(const std::filesystem::path& path);
+    // A news line as the source server sends it. EOSERV trims it ([E] handlers/Welcome.cpp, util::trim).
+    virtual std::string newsLine(const std::string& line) const;
+    virtual QuestFiles questFiles(const std::filesystem::path& folder) const;
+    virtual void reportNotCarried();
+    virtual void proposeConfig();
+
+    // The records in index order: vendor V at V - 1, an empty record wherever no vendor has one. The loaders stop
+    // when 9 bytes or fewer are left, so a last record that small (a shop or master with no name and nothing to sell
+    // or teach) would not be read: it carries nothing, and is left off.
+    template <typename Record, typename Writer>
+    static std::vector<Record> byIndex(const std::map<std::int64_t, Record>& entries, Writer write)
+    {
+        std::vector<Record> records;
+        const std::int64_t top = entries.empty() ? 0 : entries.rbegin()->first;
+        for (std::int64_t vendor = 1; vendor <= top; ++vendor) {
+            const auto found = entries.find(vendor);
+            if (found != entries.end()) {
+                records.push_back(found->second);
+            } else {
+                Record empty;
+                empty.vendor = vendor;
+                records.push_back(empty);
+            }
+        }
+        while (!records.empty() && write(std::vector<Record>{records.back()}).size() - 3 <= 9) {
+            records.pop_back();
+        }
+        return records;
+    }
+
     // A home of home.ini: its fields in the order they first appear.
     struct Home {
         std::string id;
@@ -80,7 +125,6 @@ private:
         double chance; // in %
     };
 
-    std::filesystem::path pathOf(const std::string& key) const;
     std::string rel(const std::filesystem::path& path) const;
     std::optional<EoservSettings> ini(const std::string& key);
     void use(const std::filesystem::path& path);
@@ -108,8 +152,6 @@ private:
     void convertNews();
     void convertSpeech();
     void convertQuests();
-    void reportNotCarried();
-    void proposeConfig();
     void finish();
     void reportBaseMaps();
     std::string proposedText() const;

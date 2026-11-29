@@ -127,7 +127,13 @@ std::string WriteInns(const std::vector<Inn>& inns);
 std::string WriteDrops(const DropTable& drops); // NPCs in id order; each NPC once
 std::string WriteTalk(const std::vector<Talk>& talk);
 
-// The loaders; nothing when the file does not start with its magic letters (the original loads none).
+// A number as eolib reads it (REOSERV's own files): each of the first four bytes a digit, 0 and 254 both 0, the
+// bytes it lacks 0, in i32 (eolib-rs data/mod.rs decode_number). The original's DecodeNumber (DecodeField) ends the
+// number at the first 254 or 0 instead.
+std::int64_t DecodeEolibNumber(std::string_view bytes);
+
+// The loaders; nothing when the file does not start with its magic letters (the original loads none). With `eolib`
+// a number is read as DecodeEolibNumber reads it.
 std::optional<std::vector<Shop>> ReadShops(std::string_view data, bool eolib = false);
 std::optional<std::vector<Master>> ReadMasters(std::string_view data, bool eolib = false);
 std::optional<std::vector<Inn>> ReadInns(std::string_view data, bool eolib = false);

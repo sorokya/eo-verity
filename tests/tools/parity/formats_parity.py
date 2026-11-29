@@ -17,6 +17,9 @@ What must be identical, and what may differ (the stated exceptions, counted in t
 - free text: why a file cannot be read (Python's errno text against the C++ tool's own wording) is not compared;
 - a rule of the C++ tool's own: a part file's three digits are ASCII digits, as the original's "%03d" names are.
   Python's str.isdigit() also took digits like a superscript two; for those names Python says yes and C++ no.
+- a rule of the C++ tool's own: a server pub read as REOSERV's own file (eolib) decodes its numbers as eolib does,
+  where a 0 byte is a digit 0 like 254 and the value wraps as an i32. A srv job in that mode that differs is
+  counted when it is identical once Python's decode is swapped for eolib's.
 
 Exit 0 when everything else is identical, 1 with the first differences when not.
 """
@@ -167,6 +170,36 @@ def run_python(args, out):
             out.append(f"RangeError: {error}")
     else:
         out.append("unknown command")
+
+
+def eolib_decode(data):
+    """eolib's decode_number (the C++ DecodeEolibNumber): each of the first four bytes a digit, 0 and 254 both 0,
+    in i32. The same rule import_parity.py puts into Python."""
+    value = 0
+    for i, scale in enumerate((1, 253, 253 ** 2, 253 ** 3)):
+        digit = data[i] if i < len(data) and data[i] != 0 else 254
+        value += (1 if digit == 254 else digit) * scale - scale
+    value &= 0xFFFFFFFF
+    return value - 2 ** 32 if value >= 2 ** 31 else value
+
+
+class _EolibEo:
+    """The eo module with eolib's decode."""
+
+    decode = staticmethod(eolib_decode)
+
+    def __getattr__(self, name):
+        return getattr(eo, name)
+
+
+def python_eolib(job):
+    """One srv job through Python with eolib's decode put in."""
+    saved = serverpubs.eo
+    serverpubs.eo = _EolibEo()
+    try:
+        return python_side([job])
+    finally:
+        serverpubs.eo = saved
 
 
 def python_side(jobs):
@@ -402,12 +435,17 @@ def main(argv):
     if len(blocks["py"]) != len(jobs) or len(blocks["cpp"]) != len(jobs):
         differ.append(f"blocks: {len(jobs)} jobs, Python {len(blocks['py'])}, C++ {len(blocks['cpp'])}")
     by_command = {}
-    stated = {"why a file cannot be read": 0, "a part name with digits that are not ASCII": 0}
+    stated = {"why a file cannot be read": 0, "a part name with digits that are not ASCII": 0,
+              "eolib's numbers in REOSERV's own server pubs": 0}
     for n, (a, b) in enumerate(zip(blocks["py"], blocks["cpp"])):
         a, b = normalise(a, stated), normalise(b, None)
         if jobs[n][0] == b"ispart" and jobs[n][2].decode() in NON_ASCII_DIGIT_NAMES:
             if (a, b) == (["True"], ["False"]) or (a, b) == (["False"], ["False"]):
                 stated["a part name with digits that are not ASCII"] += a != b
+                continue
+        if a != b and jobs[n][0] == b"srv" and jobs[n][3] == b"1":
+            if normalise(split_blocks(python_eolib(jobs[n]))[0], None) == b:
+                stated["eolib's numbers in REOSERV's own server pubs"] += 1
                 continue
         if a != b:
             command = jobs[n][0].decode()

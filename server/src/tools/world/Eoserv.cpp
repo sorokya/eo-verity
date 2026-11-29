@@ -233,30 +233,6 @@ std::vector<std::int64_t> keyedEntries(const EoservSettings& config)
     return ids;
 }
 
-// The records in index order: vendor V at V - 1, an empty record wherever no vendor has one. The loaders stop when
-// 9 bytes or fewer are left, so a last record that small (a shop or master with no name and nothing to sell or
-// teach) would not be read: it carries nothing, and is left off.
-template <typename Record, typename Writer>
-std::vector<Record> byIndex(const std::map<std::int64_t, Record>& entries, Writer write)
-{
-    std::vector<Record> records;
-    const std::int64_t top = entries.empty() ? 0 : entries.rbegin()->first;
-    for (std::int64_t vendor = 1; vendor <= top; ++vendor) {
-        const auto found = entries.find(vendor);
-        if (found != entries.end()) {
-            records.push_back(found->second);
-        } else {
-            Record empty;
-            empty.vendor = vendor;
-            records.push_back(empty);
-        }
-    }
-    while (!records.empty() && write(std::vector<Record>{records.back()}).size() - 3 <= 9) {
-        records.pop_back();
-    }
-    return records;
-}
-
 // The records the game has: a version-0 file's trailing "eof" record is not one ([E] eodata.cpp).
 std::int64_t realCount(const Pub& pub)
 {
@@ -429,6 +405,16 @@ std::string EoservImport::setting(const std::string& key) const
 {
     const auto found = defaults().find(key);
     return config_->Get(key, found == defaults().end() ? std::string() : found->second);
+}
+
+std::string EoservImport::readText(const fs::path& path)
+{
+    return ReadBytes(path);
+}
+
+std::string EoservImport::newsLine(const std::string& line) const
+{
+    return trimmed(line);
 }
 
 std::string EoservImport::rel(const fs::path& path) const
@@ -1126,7 +1112,7 @@ void EoservImport::convertNews()
         return;
     }
     use(path);
-    const std::string raw = replaceAll(ReadBytes(path), "\r\n", "\n");
+    const std::string raw = replaceAll(readText(path), "\r\n", "\n");
     // EOSERV sends nine lines: the first as the welcome message, the next eight as news ([E] handlers/Welcome.cpp),
     // each trimmed and padded to two characters. The original sends server.ini's joinmessage in that first place
     // (read in Settings.cpp LoadConfig: ReadIniString("joinmessage", ...); sent in Packets.cpp's Welcome enter-game
@@ -1142,7 +1128,7 @@ void EoservImport::convertNews()
         lines.resize(9);
     }
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        lines[i] = trimmed(lines[i]);
+        lines[i] = newsLine(lines[i]);
         if (lines[i].find('\r') != std::string::npos) {
             report_.Add("defaulted",
                         "news line " + number(static_cast<std::int64_t>(i) + 1) +
@@ -1262,27 +1248,32 @@ void EoservImport::convertSpeech()
     files_[std::string("pub/") + kTalkFile] = WriteTalk(talk);
 }
 
-// Each source quest translated into the original's language, or left out with the reason. EOSERV opens
-// quests/NNNNN.eqf for quests 0 to the highest of Quests and the quest NPCs' vendor ids ([E] world.cpp), so a file
-// named otherwise is never read.
+// EOSERV opens quests/NNNNN.eqf for quests 0 to the highest of Quests and the quest NPCs' vendor ids ([E] world.cpp),
+// so a file named otherwise is never read.
+EoservImport::QuestFiles EoservImport::questFiles(const fs::path& folder) const
+{
+    QuestFiles out;
+    for (const std::string& name : NamesIn(folder)) {
+        if (!endsWith(Lower(name), ".eqf")) {
+            continue;
+        }
+        if (name.size() == 9 && allDigits(name.substr(0, 5)) && Lower(name.substr(5)) == ".eqf") {
+            out.loaded.emplace_back(idOf(name.substr(0, 5)), name);
+        } else {
+            out.ignored.emplace_back(name, serverName() + " loads only quests named NNNNN.eqf");
+        }
+    }
+    return out;
+}
+
+// Each source quest translated into the original's language, or left out with the reason.
 void EoservImport::convertQuests()
 {
     const fs::path folder = pathOf("QuestDir");
     if (!isFolder(folder)) {
         return;
     }
-    std::vector<std::pair<std::int64_t, std::string>> loaded;
-    std::vector<std::pair<std::string, std::string>> ignored;
-    for (const std::string& name : NamesIn(folder)) {
-        if (!endsWith(Lower(name), ".eqf")) {
-            continue;
-        }
-        if (name.size() == 9 && allDigits(name.substr(0, 5)) && Lower(name.substr(5)) == ".eqf") {
-            loaded.emplace_back(idOf(name.substr(0, 5)), name);
-        } else {
-            ignored.emplace_back(name, serverName() + " loads only quests named NNNNN.eqf");
-        }
-    }
+    const auto [loaded, ignored] = questFiles(folder);
     for (const auto& [name, why] : ignored) {
         const fs::path path = folder / PathFromUtf8(name);
         use(path);
@@ -1310,7 +1301,7 @@ void EoservImport::convertQuests()
                         {{"file", rel(path)}, {"key", number(id)}});
             continue;
         }
-        const TranslatedQuest result = TranslateQuest(ReadBytes(path), id, options_.kind, vendors, mapCount_);
+        const TranslatedQuest result = TranslateQuest(readText(path), id, options_.kind, vendors, mapCount_);
         report_.Quest(result.cls);
         if (result.cls == "untranslatable") {
             copies_.emplace_back(path, "quests-source/" + name);
