@@ -26,25 +26,27 @@ change the game code needed is recorded with its reason and the test that proves
 | You want to | Start here |
 | --- | --- |
 | **Run a server** for yourself or for players | Download the packages from [Releases](../../releases): a server package (Windows or Linux), the web package (the page you host for players) and the tools package (it prepares your game data for that page). Each has a `QUICKSTART.md`; the full guide is [docs/OPERATING.md](docs/OPERATING.md). |
-| **Develop** on the code | Run `tools/doctor.py`, then `tools/test.py` (below). |
+| **Develop** on the code | Build `verity-doctor` and `verity-test`, then run them (below). |
 | **Play** on a server someone runs | [PLAYING.md](PLAYING.md) |
 
 To develop, check your setup, then run the tests:
 
 ```
-python -I tools/doctor.py        # what the tests need: present, missing or the wrong version, and how to get it
-python -I tools/test.py          # builds once, runs the server's and client's tests, ends with a summary
+cmake --preset bootstrap                 # verity-doctor and verity-test: needs only CMake and a C++ compiler
+cmake --build --preset bootstrap
+build/bootstrap/bin/verity-doctor       # what the tests need: present, missing or the wrong version, and how to get it
+build/bootstrap/bin/verity-test         # builds once, runs the server's and client's tests, ends with a summary
 ```
 
-The tools need Python 3.10 or newer (`python3` on most Linux systems); `-I` runs Python isolated from your
-environment's settings. `tools/test.py` needs no game data, no browser and no special prompt (it loads Visual
-Studio's environment itself). It runs the server's `ctest` suite too, all but the tests that open a socket or start
-a process. The first build downloads pinned, hash-checked dependencies; after that it needs no network. On a fresh
-clone the first run takes about 11 minutes, later runs about 2. Before it configures anything, `tools/test.py`
-checks the tools as `doctor.py` does and stops with the fix if one is missing (such as `clang-cl` not on `PATH`); if
-an earlier build folder's cache names a compiler that is no longer there, it says so, and `tools/test.py --fresh`
-configures that folder from the start. The browser and release tests are separate; [AGENTS.md](AGENTS.md) says when
-to run them.
+Run them from the repository's root. The bootstrap build needs only CMake and a C++ compiler (on Windows, Visual Studio
+finds its own). The test halves and the remaining Python tools need Python 3.10 or newer (`python3` on most Linux
+systems; `VERITY_PYTHON` names another). `verity-test` needs no game data, no browser and no special prompt (it loads
+Visual Studio's environment itself). It runs the server's `ctest` suite too, all but the tests that open a socket or
+start a process. The first build downloads pinned, hash-checked dependencies; after that it needs no network. On a fresh
+clone the first run takes about 11 minutes, later runs about 2. Before it configures anything, `verity-test` checks the
+tools as `verity-doctor` does and stops with the fix if one is missing (such as `clang-cl` not on `PATH`); if an earlier
+build folder's cache names a compiler that is no longer there, it says so, and `verity-test --fresh` configures that
+folder from the start. The browser and release tests are separate; [AGENTS.md](AGENTS.md) says when to run them.
 
 ## Supported versions
 
@@ -66,7 +68,7 @@ platform/   replacements for what the original was written against: VCL, DirectX
 compat/     replacements for the Borland runtime, shared by server and client
 presets/    drop-in settings files for each game version
 tests/      server, client, browser end-to-end and release tests
-tools/      doctor.py, test.py and the release packaging
+tools/      the developer tools (verity-doctor, verity-test, verity-check, ...) and the release packaging
 docs/       configuration, operating guide, adaptations and quirks (ARCHITECTURE.md is at the top level)
 ```
 
@@ -117,14 +119,14 @@ To run and serve what you built, see [docs/OPERATING.md](docs/OPERATING.md#run).
 Read [AGENTS.md](AGENTS.md) first. In short:
 
 - **Faithfulness first.** The original's behaviour is the spec, even where it looks like a bug.
-- **Tests red, then green.** A change starts with a test that fails without it, and `python -I tools/test.py` must
+- **Tests red, then green.** A change starts with a test that fails without it, and `verity-test` must
   pass.
 - **A changelog entry.** A change operators notice gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 
 ### Working with AI agents
 
 AGENTS.md is the entry point. Codex reads it directly, and [CLAUDE.md](CLAUDE.md) points Claude Code to it. Everything
-an agent needs is in the repository, and no instruction in it points outside. `tools/doctor.py` and `tools/test.py`
+an agent needs is in the repository, and no instruction in it points outside. `verity-doctor` and `verity-test`
 give an agent a loop that checks its own work. In a trial, a fresh agent given only a clean clone went from setup to
 green tests, then made a tested change, unaided.
 

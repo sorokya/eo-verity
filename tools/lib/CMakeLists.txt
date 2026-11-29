@@ -1,17 +1,16 @@
-# verity_toollib (namespace verity::tools): what the host tools share. The issue codes and the accepted losses
-# (docs/server/accept-loss.schema.json), the report's JSON envelope (docs/server/import-report.schema.json), JSON,
-# owner-only files, the tools' main and its exit line, text and the client's code page, the source servers' settings
-# (EOSERV's INI; REOSERV's TOML, through toml++), the original's numbers (base 253), SHA-256 and the fingerprint. It
-# uses no server or client code, so tools of both sides link it.
-find_package(unofficial-sodium CONFIG REQUIRED)
-find_package(tomlplusplus CONFIG REQUIRED)
-
-add_library(verity_toollib STATIC
-    src/Config.cpp
+# The host tools' shared code (namespace verity::tools), in two libraries:
+# - verity_toollib_core: the standard library and the system only. Child processes, text and the client's code page,
+#   JSON, the issue codes and the accepted losses (docs/server/accept-loss.schema.json), the report's JSON envelope
+#   (docs/server/import-report.schema.json), owner-only files, the tools' main and its exit line, the original's
+#   numbers (base 253) and packet scramble, and difflib's matcher. The bootstrap preset builds verity-doctor and
+#   verity-test on it alone, before vcpkg is set up.
+# - verity_toollib: the core, and what needs vcpkg's libraries: the source servers' settings (EOSERV's INI; REOSERV's
+#   TOML, through toml++), SHA-256 and the fingerprint (libsodium).
+# Neither uses server or client code, so tools of both sides link them.
+add_library(verity_toollib_core STATIC
     src/Diff.cpp
     src/EoNumber.cpp
     src/EoPacket.cpp
-    src/Fingerprint.cpp
     src/Issues.cpp
     src/Json.cpp
     src/OwnerOnlyFile.cpp
@@ -21,11 +20,25 @@ add_library(verity_toollib STATIC
     src/Text.cpp
     src/TextLines.cpp
     src/ToolMain.cpp)
-target_include_directories(verity_toollib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(verity_toollib PRIVATE unofficial-sodium::sodium tomlplusplus::tomlplusplus)
+target_include_directories(verity_toollib_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 if(WIN32)
-    target_link_libraries(verity_toollib PRIVATE advapi32)
+    target_link_libraries(verity_toollib_core PRIVATE advapi32)
 endif()
+verity_strict_warnings(verity_toollib_core)
+verity_semantics(verity_toollib_core)
+
+if(VERITY_TOOLS_BOOTSTRAP)
+    return()
+endif()
+
+find_package(unofficial-sodium CONFIG REQUIRED)
+find_package(tomlplusplus CONFIG REQUIRED)
+
+add_library(verity_toollib STATIC
+    src/Config.cpp
+    src/Fingerprint.cpp)
+target_link_libraries(verity_toollib PUBLIC verity_toollib_core)
+target_link_libraries(verity_toollib PRIVATE unofficial-sodium::sodium tomlplusplus::tomlplusplus)
 verity_strict_warnings(verity_toollib)
 verity_semantics(verity_toollib)
 

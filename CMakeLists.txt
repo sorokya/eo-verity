@@ -60,6 +60,14 @@ if(VERITY_BUILD_TESTS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/branding/check_branding.cmake")
 endif()
 
+# The bootstrap preset: verity-doctor and verity-test alone, on the standard library (tools/lib's core), so a fresh
+# clone builds them with nothing but CMake and a compiler and they then say what else it needs.
+option(VERITY_TOOLS_BOOTSTRAP "Build only verity-doctor and verity-test (the bootstrap preset)" OFF)
+if(VERITY_TOOLS_BOOTSTRAP)
+    add_subdirectory(tools)
+    return()
+endif()
+
 add_subdirectory(compat/core)
 
 # before server/ and client/, whose tools link verity_toollib
