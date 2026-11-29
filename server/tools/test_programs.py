@@ -177,10 +177,10 @@ class Dbtool(unittest.TestCase):
         eoserv = ["--from", f"sqlite:{source}", "--salt-file", str(salt), "--to", str(target)]
         runs = [  # in order: each success leaves what the next one needs
             ("init", str(db)), ("init",),
-            ("import", str(dump), str(self.folder / "imported.sqlite")), ("import", str(dump)),
-            ("export", str(db), str(self.folder / "out.sql")), ("export", str(db)),
+            ("import", str(dump), str(self.folder / "imported.sqlite")), ("import", missing, str(self.folder / "no.sqlite")),
+            ("export", str(db), str(self.folder / "out.sql")), ("export", missing, str(self.folder / "no.sql")),
             ("verify", str(dump), str(self.folder / "imported.sqlite")), ("verify", str(dump), str(db)),
-            ("upgrade-schema", str(db)), ("upgrade-schema",),
+            ("upgrade-schema", str(db)), ("upgrade-schema", missing),
             ("migrate-passwords", str(db), "--backup", str(self.folder / "backup.sql")),
             ("migrate-passwords", str(db)),
             ("restore-accounts", str(db), str(self.folder / "backup.sql")), ("restore-accounts", missing, missing),
@@ -207,6 +207,25 @@ class Dbtool(unittest.TestCase):
         self.assertTrue(done.stdout.rstrip().endswith("}"), done.stdout[-80:])
         self.assertEqual(done.stderr.splitlines()[-1:], [f"exit {done.returncode}"])
         self.assertEqual(self.ok("--version").stdout.splitlines()[-1].split()[0], "verity-dbtool")
+
+    def test_a_missing_input_is_named_and_nothing_is_made(self):
+        """A dump, database or backup that is not there: exit 5 for what the command reads, 4 for the database it
+        changes (import-eoserv's codes), a message naming the path, and no file made at that path or the output's."""
+        db, dump = self.folder / "endless_db.sqlite", self.accounts_dump()
+        self.ok("init", str(db))
+        gone, out = self.folder / "gone" / "none.sqlite", self.folder / "out"
+        cases = [
+            (("import", str(gone), str(out)), 5), (("export", str(gone), str(out)), 5),
+            (("verify", str(gone), str(db)), 5), (("verify", str(dump), str(gone)), 5),
+            (("upgrade-schema", str(gone)), 4), (("migrate-passwords", str(gone), "--backup", str(out)), 4),
+            (("restore-accounts", str(gone), str(dump)), 4), (("restore-accounts", str(db), str(gone)), 5),
+        ]
+        for args, code in cases:
+            with self.subTest(args=args):
+                done = self.dbtool(*args)
+                self.assertEqual(done.returncode, code, done.stderr)
+                self.assertIn(f"{gone} does not exist", done.stderr)
+                self.assertFalse(gone.exists() or gone.parent.exists() or out.exists())
 
     def test_a_database_without_the_tokens_table_exports(self):
         db = self.folder / "plain.sqlite"

@@ -39,6 +39,7 @@
 #include "resume/Resume.h"
 #include "tools/Setup.h"
 #include "tools/import/Command.h"
+#include "tools/import/Report.h"
 #include "tools/import/Source.h"
 
 #include <algorithm>
@@ -50,6 +51,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -96,6 +98,33 @@ std::vector<std::string> insertColumns(const std::string& s)
 std::vector<Row> insertRows(const std::string& s)
 {
     return verity::import::InsertRows(s);
+}
+
+// A file or database a command needs is not there: the exit codes import-eoserv gives a missing input
+// (EOSERV_IMPORT.md 8.6), 5 for what a command reads from and 4 for the database it changes. Each is checked before
+// anything is opened, as SQLite would make an empty database at a path that has none.
+class MissingInput : public std::runtime_error {
+public:
+    MissingInput(const std::string& what, int code) : std::runtime_error(what), code_(code) {}
+    int code() const { return code_; }
+
+private:
+    int code_;
+};
+
+void needInput(const std::string& path, const char* what)
+{
+    if (!std::filesystem::is_regular_file(path)) {
+        throw MissingInput(std::string(what) + " " + path + " does not exist", verity::import::kExitSourceUnknown);
+    }
+}
+
+void needTarget(const std::string& path)
+{
+    if (!std::filesystem::is_regular_file(path)) {
+        throw MissingInput("the database " + path + " does not exist: make it with verity-dbtool init or setup",
+                           verity::import::kExitTargetNotReady);
+    }
 }
 
 void init(const std::string& path)
@@ -187,8 +216,8 @@ Target target(const std::vector<std::string>& args)
         database.sqlitePath = positional.front();
         positional.erase(positional.begin());
     }
-    if (database.backend == "sqlite" && !std::filesystem::is_regular_file(database.sqlitePath)) {
-        throw std::runtime_error(database.sqlitePath + " does not exist");
+    if (database.backend == "sqlite") {
+        needTarget(database.sqlitePath);
     }
     t.connection = verity::db::MakeConnection(database);
     t.connection->open();
@@ -233,6 +262,7 @@ int passwordCommand(const std::vector<std::string>& args)
         return 0;
     }
     if (args[0] == "restore-accounts" && t.rest.size() == 1) {
+        needInput(t.rest[0], "the backup file");
         const std::size_t rows = verity::db::RestoreAccounts(*t.connection, readFile(t.rest[0]));
         std::printf("restored %zu accounts\n", rows);
         return 0;
@@ -258,6 +288,7 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "import") {
+        needInput(args[1], "the dump");
         init(args[2]);
         auto c = verity::db::MakeSqliteConnection(args[2]);
         c->open();
@@ -280,6 +311,7 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "export") {
+        needInput(args[1], "the database");
         auto c = verity::db::MakeSqliteConnection(args[1]);
         c->open();
         std::ofstream out(args[2], std::ios::binary);
@@ -304,6 +336,8 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "verify") {
+        needInput(args[1], "the dump");
+        needInput(args[2], "the database");
         std::map<std::string, std::vector<Row>> dump;
         for (const auto& statement : splitStatements(readFile(args[1]))) {
             if (startsWithWord(statement, "INSERT")) {
@@ -403,6 +437,9 @@ int main(int argc, char** argv)
     int code = 1;
     try {
         code = run(args);
+    } catch (const MissingInput& e) {
+        std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
+        code = e.code();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
         code = 1;
