@@ -21,6 +21,7 @@ using detail::date;
 using detail::lower;
 using detail::nameKey;
 using detail::number;
+using detail::QuestProgress;
 using detail::text;
 using detail::toInt;
 using detail::toText;
@@ -431,15 +432,10 @@ private:
         put("skillblob", text(skill1));
         put("skillblob2", text(skill2));
         put("skillblob3", text(""));
-        // quest progress comes with the translated quests (D3); without them it is dropped
-        if (!trim(toText(get(t, r, "quest"))).empty()) {
-            issue("quest_progress_dropped", table, key, "quest",
-                  options_.world.quests == 0 ? "no translated quests (world-map.json has none)"
-                                             : "quest progress is carried from a later step");
-        }
-        put("questblob", text("EOF"));
-        put("questblob2", text(""));
-        put("questcache", text("EOF"));
+        const QuestColumns columns = quests(questProgress(toText(get(t, r, "quest"))), key, "quest");
+        put("questblob", text(columns.history1));
+        put("questblob2", text(columns.history2));
+        put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
         // what the original has no place for (13)
         if (!trim(toText(get(t, r, "fiance"))).empty()) {
@@ -453,6 +449,75 @@ private:
         }
         if (!trim(toText(get(t, r, "vars"))).empty()) {
             issue("field_dropped", table, key, "vars", "the original has no quest variables");
+        }
+    }
+
+    // 6.3: EOSERV's quest column as the quests ConverterBase::quests writes. EOSERV and etheos write each quest as
+    // "id,state,{key=value,...};" (QuestSerialize, character.cpp), the state by its name, lower case; an older save
+    // has "id,state;" or a progress that is not "{...}", which they read as no progress (QuestUnserialize).
+    //
+    // End sets the state "end": an ended quest, the original's history. Reset with a daily count and ResetDaily set
+    // "done" (Quest_Context::DoAction, quest.cpp): finished but not ended, which EOSERV starts again, and so does the
+    // original, as the quest is neither active nor in its history. Any other state is an active quest. Its progress
+    // counts "killednpcs/ID" (the original's KilledNpcs counter), "killedplayers", and "useditem/ID", "usedspell/ID",
+    // "r", "c" and "d", which the original has no counter for.
+    static std::vector<QuestProgress> questProgress(const std::string& column)
+    {
+        std::vector<QuestProgress> out;
+        std::stringstream parts(column);
+        std::string part;
+        while (std::getline(parts, part, ';')) {
+            const std::size_t comma = part.find(',');
+            if (comma == std::string::npos) {
+                continue; // QuestUnserialize skips it too
+            }
+            QuestProgress q;
+            q.questId = toInt(trim(part.substr(0, comma)));
+            const std::size_t next = part.find(',', comma + 1);
+            const std::string state =
+                lower(trim(part.substr(comma + 1, next == std::string::npos ? std::string::npos : next - comma - 1)));
+            const std::string progress = next == std::string::npos ? "" : trim(part.substr(next + 1));
+            if (state == "end") {
+                q.kind = QuestProgress::Kind::Ended;
+            } else if (state == "done") {
+                q.kind = QuestProgress::Kind::Restarts;
+            } else if (state.empty()) {
+                q.unnamed = "it has no state";
+            } else {
+                q.stateName = state;
+                readProgress(progress, q);
+            }
+            out.push_back(std::move(q));
+        }
+        return out;
+    }
+
+    // Quest_Context::SerializeProgress's "{key=value,...}" into the counts the original keeps.
+    static void readProgress(const std::string& progress, QuestProgress& q)
+    {
+        if (progress.size() < 2 || progress.front() != '{' || progress.back() != '}') {
+            return;
+        }
+        std::stringstream pairs(progress.substr(1, progress.size() - 2));
+        std::string pair;
+        int npcs = 0;
+        while (std::getline(pairs, pair, ',')) {
+            const std::size_t equals = pair.find('=');
+            if (equals == std::string::npos) {
+                continue;
+            }
+            const std::string name = trim(pair.substr(0, equals));
+            const long long value = toInt(trim(pair.substr(equals + 1)));
+            if (value == 0) {
+                continue;
+            }
+            if (name.rfind("killednpcs/", 0) == 0) {
+                q.npcKills = ++npcs > 1 ? -1 : value;
+            } else if (name == "killedplayers") {
+                q.playerKills = value;
+            } else {
+                q.otherProgress.push_back(name + "=" + std::to_string(value));
+            }
         }
     }
 

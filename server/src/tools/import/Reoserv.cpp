@@ -81,11 +81,6 @@ bool DetectReoserv(const Source& source, const std::string& requestedKind, Repor
 
 namespace {
 
-// The original's quest counters per quest (Playerquest.h).
-constexpr int kQuestCounters = 5;
-// questcache is one 255-byte column (Players.cpp's save); questblob two.
-constexpr std::size_t kColumnBytes = 255;
-
 class ReoservConverter : ConverterBase {
 public:
     ReoservConverter(const Source& source, const Options& options, Report& report)
@@ -501,13 +496,10 @@ private:
         put("skillblob", text(skill1));
         put("skillblob2", text(skill2));
         put("skillblob3", text(""));
-        std::string cache;
-        std::string history1;
-        std::string history2;
-        questProgress(quests_[id], key, cache, history1, history2);
-        put("questblob", text(history1));
-        put("questblob2", text(history2));
-        put("questcache", text(cache));
+        const QuestColumns columns = quests(questProgress(quests_[id], key), key, "quests");
+        put("questblob", text(columns.history1));
+        put("questblob2", text(columns.history2));
+        put("questcache", text(columns.cache));
         put("sitting", number(clamp(intOf("sitting"), 0, 2, table, key, "sitting")));
         if (!trim(toText(get(t, r, "fiance"))).empty()) {
             issue("field_dropped", table, key, "fiance", "the original has no fiance");
@@ -586,9 +578,7 @@ private:
         return out;
     }
 
-    // 6.3: REOSERV's character_quest_progress into the original's questcache (active quests:
-    // "id:state:version:c1:...:c5:", then "EOF", one column) and questblob (ended quests: "id:", then "EOF", two
-    // columns), through world-map.json's translated quests.
+    // 6.3: REOSERV's character_quest_progress as the quests ConverterBase::quests writes.
     //
     // REOSERV keeps a quest's row after it ends: End sets done_at and leaves the state; ResetDaily sets done_at,
     // counts a completion and goes back to state 0; Reset goes back to state 0 (src/character.rs). The original puts a
@@ -596,106 +586,40 @@ private:
     // quest, and talking to its NPC starts it at state 0 when it is neither active nor in the history (Packets.cpp,
     // the quest NPC's talk). So: done_at with state 0 after a completion (ResetDaily) is neither active nor in the
     // history, and the original starts it again; any other done_at is an ended quest, in the history; no done_at is
-    // an active quest at its state.
-    void questProgress(const std::vector<Progress>& rows, const std::string& key, std::string& cache,
-                       std::string& history1, std::string& history2)
+    // an active quest at its state, which REOSERV keeps as an index into the quest file's states (source_states).
+    std::vector<QuestProgress> questProgress(const std::vector<Progress>& rows, const std::string& key)
     {
-        std::vector<std::string> active;
-        std::vector<long long> ended;
+        std::vector<QuestProgress> out;
         for (const Progress& p : rows) {
-            const std::string where = "quest " + std::to_string(p.questId);
-            const auto q = options_.world.questMap.find(p.questId);
-            if (q == options_.world.questMap.end()) {
-                issue("quest_progress_dropped", "characters", key, "quests",
-                      where + " was not translated" + (options_.world.given ? "" : " (no world-map.json given)"));
-                continue;
-            }
-            const WorldQuest& quest = q->second;
-            if (p.done && p.state == 0 && p.completions > 0) {
-                continue; // a daily quest done today: the original starts it again (above)
-            }
+            QuestProgress q;
+            q.questId = p.questId;
             if (p.done) {
-                if (std::find(ended.begin(), ended.end(), quest.id) == ended.end()) {
-                    ended.push_back(quest.id);
+                q.kind = p.state == 0 && p.completions > 0 ? QuestProgress::Kind::Restarts : QuestProgress::Kind::Ended;
+                out.push_back(std::move(q));
+                continue;
+            }
+            const auto quest = options_.world.questMap.find(p.questId);
+            if (quest == options_.world.questMap.end()) {
+                out.push_back(std::move(q)); // not translated: quests() says so
+                continue;
+            }
+            const std::vector<std::string>& states = quest->second.sourceStates;
+            if (!quest->second.hasSourceStates) {
+                q.unnamed = "world-map.json gives no source_states, so REOSERV's state index " +
+                            std::to_string(p.state) + " names no state";
+            } else if (p.state < 0 || p.state >= static_cast<long long>(states.size())) {
+                q.unnamed = "state index " + std::to_string(p.state) + " is past the source quest's " +
+                            std::to_string(states.size()) + " states";
+            } else {
+                q.stateName = states[static_cast<std::size_t>(p.state)];
+                if (quest->second.states.count(q.stateName) != 0) {
+                    q.npcKills = npcKills(p, key, "quest " + std::to_string(p.questId));
+                    q.playerKills = p.playerKills;
                 }
-                continue;
             }
-            if (!quest.hasSourceStates) {
-                issue("quest_progress_dropped", "characters", key, "quests",
-                      where + ": world-map.json gives no source_states, so REOSERV's state index " +
-                          std::to_string(p.state) + " names no state");
-                continue;
-            }
-            if (p.state < 0 || p.state >= static_cast<long long>(quest.sourceStates.size())) {
-                issue("quest_progress_dropped", "characters", key, "quests",
-                      where + ": state index " + std::to_string(p.state) + " is past the source quest's " +
-                          std::to_string(quest.sourceStates.size()) + " states");
-                continue;
-            }
-            const std::string& stateName = quest.sourceStates[static_cast<std::size_t>(p.state)];
-            const auto index = quest.states.find(stateName);
-            if (index == quest.states.end()) {
-                issue("quest_progress_dropped", "characters", key, "quests",
-                      where + ": its state " + stateName + " is not in the translated quest");
-                continue;
-            }
-            std::array<long long, kQuestCounters> counters{};
-            counters.fill(0);
-            const long long kills = npcKills(p, key, where);
-            const auto slot = quest.counters.find(stateName);
-            if (slot != quest.counters.end() && slot->second >= 0 && slot->second < kQuestCounters && kills >= 0) {
-                counters[static_cast<std::size_t>(slot->second)] = kills;
-            } else if (kills != 0) {
-                issue("quest_counter_reset", "characters", key, "quests",
-                      where + ": its NPC kill counts start at 0: the state " + stateName +
-                          " has no single KilledNpcs counter to hold them");
-            }
-            if (p.playerKills != 0) {
-                issue("quest_counter_reset", "characters", key, "quests",
-                      where + ": its player kill count " + std::to_string(p.playerKills) + " starts at 0");
-            }
-            std::string entry = std::to_string(quest.id) + ":" + std::to_string(index->second) + ":" +
-                                std::to_string(quest.version) + ":";
-            for (const long long c : counters) {
-                entry += std::to_string(c) + ":";
-            }
-            active.push_back(entry);
+            out.push_back(std::move(q));
         }
-        Entries lost;
-        cache.clear();
-        for (const std::string& entry : active) {
-            if (cache.size() + entry.size() + 3 > kColumnBytes) {
-                lost.emplace_back(std::stoll(entry.substr(0, entry.find(':'))), 0);
-                continue;
-            }
-            cache += entry;
-        }
-        cache += "EOF";
-        if (!lost.empty()) {
-            issue("blob_overflow", "characters", key, "quests",
-                  std::to_string(active.size()) + " active quests; " + std::to_string(lost.size()) +
-                      " did not fit the original's 255-byte questcache column",
-                  lost);
-        }
-        std::string history;
-        Entries lostEnded;
-        for (const long long questId : ended) {
-            const std::string entry = std::to_string(questId) + ":";
-            if (history.size() + entry.size() + 3 > 2 * kColumnBytes) {
-                lostEnded.emplace_back(questId, 0);
-                continue;
-            }
-            history += entry;
-        }
-        history += "EOF";
-        if (!lostEnded.empty()) {
-            issue("blob_overflow", "characters", key, "quests",
-                  std::to_string(ended.size()) + " ended quests; " + std::to_string(lostEnded.size()) +
-                      " did not fit the original's two 255-byte questblob columns",
-                  lostEnded);
-        }
-        history1 = history.substr(0, std::min(history.size(), kColumnBytes));
-        history2 = history.size() > kColumnBytes ? history.substr(kColumnBytes) : std::string();
+        return out;
     }
 
     // The kills npc_kills holds ({"npc id": kills, ...}, update.rs) when it names one NPC; -1 for more than one, 0 for

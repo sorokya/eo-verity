@@ -555,6 +555,74 @@ TEST(ImportEoserv, WhatTheOriginalHasNoPlaceForIsDroppedAsALoss)
     EXPECT_EQ(tables[0].key, "table=reports");
 }
 
+// 6.3: EOSERV's quests ("id,state,{progress};", QuestSerialize) through world-map.json's translated quests
+imp::Options withQuests()
+{
+    imp::Options o = options();
+    o.world.given = true;
+    for (long long sourceId = 1; sourceId <= 5; ++sourceId) {
+        imp::WorldQuest q;
+        q.id = 30 + sourceId;
+        q.version = 3;
+        q.states = {{"begin", 0}, {"killrats", 1}, {"finish", 2}};
+        q.counters = {{"killrats", 2}};
+        o.world.questMap[sourceId] = q;
+    }
+    o.world.quests = 5;
+    return o;
+}
+
+TEST(ImportEoserv, AQuestIsCarriedAtItsStateByNameWithItsKillCount)
+{
+    EoservSource source;
+    source.account("alice");
+    source.character("hero", "alice", "quest = '1,killrats,{killednpcs/5=3};2,begin,{};'");
+    const Result r = convert(source, withQuests());
+    const auto& hero = named(r.rows.characters, "hero");
+    EXPECT_EQ(field(hero, "questcache"), "31:1:3:0:0:3:0:0:32:0:3:0:0:0:0:0:EOF");
+    EXPECT_EQ(field(hero, "questblob"), "EOF");
+    EXPECT_TRUE(issues(r.report, "quest_progress_dropped").empty());
+    EXPECT_TRUE(issues(r.report, "quest_counter_reset").empty());
+}
+
+TEST(ImportEoserv, AnEndedQuestIsHistoryAndADoneOneStartsAgain)
+{
+    // End sets "end": the original's history; Reset with a daily count and ResetDaily set "done": neither active
+    // nor ended, so the original starts it again (quest.cpp DoAction)
+    EoservSource source;
+    source.account("alice");
+    source.character("hero", "alice", "quest = '1,end,{};2,done,{c=1,d=19700};3,END,{};3,end,{}'");
+    const Result r = convert(source, withQuests());
+    const auto& hero = named(r.rows.characters, "hero");
+    EXPECT_EQ(field(hero, "questcache"), "EOF");
+    EXPECT_EQ(field(hero, "questblob"), "31:33:EOF");
+    EXPECT_EQ(field(hero, "questblob2"), "");
+    EXPECT_TRUE(issues(r.report, "quest_progress_dropped").empty());
+}
+
+TEST(ImportEoserv, QuestProgressTheOriginalCannotHoldIsReported)
+{
+    EoservSource source;
+    source.account("alice");
+    source.character("hero", "alice",
+                     "quest = '1,killrats,{killednpcs/5=3,killednpcs/6=1};2,begin,{killedplayers=2,useditem/7=4};"
+                     "3,nowhere,{};4,begin;5,begin,not-progress;9,begin,{}'");
+    const Result r = convert(source, withQuests());
+    const auto& hero = named(r.rows.characters, "hero");
+    // 1 and 2 at their states without the counts; 4 and 5 as EOSERV reads them, with no progress
+    EXPECT_EQ(field(hero, "questcache"), "31:1:3:0:0:0:0:0:32:0:3:0:0:0:0:0:34:0:3:0:0:0:0:0:35:0:3:0:0:0:0:0:EOF");
+    const auto reset = issues(r.report, "quest_counter_reset");
+    ASSERT_EQ(reset.size(), 3U);
+    EXPECT_NE(reset[0].detail.find("quest 1: its NPC kill counts start at 0"), std::string::npos) << reset[0].detail;
+    EXPECT_NE(reset[1].detail.find("quest 2: its player kill count 2 starts at 0"), std::string::npos);
+    EXPECT_NE(reset[2].detail.find("quest 2: the original keeps no useditem/7=4"), std::string::npos);
+    const auto dropped = issues(r.report, "quest_progress_dropped");
+    ASSERT_EQ(dropped.size(), 2U);
+    EXPECT_NE(dropped[0].detail.find("quest 3: its state nowhere is not in the translated quest"), std::string::npos);
+    EXPECT_NE(dropped[1].detail.find("quest 9 was not translated"), std::string::npos);
+    EXPECT_EQ(dropped[1].field, "quest");
+}
+
 // -- bans (1.6)
 
 TEST(ImportEoserv, EachKindOfBanGoesWhereTheOriginalKeepsIt)
