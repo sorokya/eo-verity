@@ -224,8 +224,8 @@ from.
     - The user's password comes from `VERITY_DB_PASSWORD` or `VERITY_DB_PASSWORD_FILE`, as the server's does. With
       neither, setup generates one and writes it to `--new-password-file`, a new file only the current user can read
       (mode 0600; on Windows an access list that allows that user alone, with nothing inherited).
-    - A user that is there keeps its password, and gets the four rights; setup warns when it holds more. Running
-      setup again changes nothing. `--check` reports what is missing and changes nothing (exit 4 when anything is).
+    - A user that is there keeps its password, and gets the four rights. Setup warns when it holds more, and when
+      the password given does not log in as it (the server would be refused). Running setup again changes nothing. `--check` reports what is missing and changes nothing (exit 4 when anything is).
     - `--write-config` adds the `[database]` keys (never the password) and `[security] password_hash = argon2id` to
       the settings file, only those that are missing; a key with another value is left as it is, with a warning.
     - Names that go into SQL (`--database`, `--user`, `--admin-user`) must be 1 to 32 of A-Z, a-z, 0-9 and `_`.

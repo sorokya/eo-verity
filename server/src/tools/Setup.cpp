@@ -422,8 +422,21 @@ int setupMysql(const MysqlOptions& o, const import::Context& context)
             }
             server->exec("CREATE USER " + account + " IDENTIFIED BY " + literal(password));
         } else if (userPassword) {
-            *context.err << "note: the user " << o.user << "@" << o.userHost
-                         << " is there already and keeps its password; VERITY_DB_PASSWORD is not applied\n";
+            // the password the server will be given is tried, so a mismatch is found here, not at the server's start
+            db::Config asUser = o.server;
+            asUser.user = o.user;
+            asUser.password = *userPassword;
+            bool logsIn = true;
+            try {
+                context.connection(asUser)->open();
+            } catch (const db::Error&) {
+                logsIn = false;
+            }
+            if (!logsIn) {
+                *context.err << "warning: the user " << o.user << "@" << o.userHost
+                             << " is there already and keeps its password, and the one in VERITY_DB_PASSWORD does not "
+                                "log in as it: the server would be refused\n";
+            }
         }
         server->exec(std::string("GRANT ") + kGrants + " ON " + database + ".* TO " + account);
         const GrantCheck after = checkGrants(grantsOf(*server, account), o.server.database);

@@ -41,6 +41,7 @@ struct FakeServer {
     std::set<std::string> tables; // in endless_db
     bool databaseThere = false;
     bool userThere = false;
+    std::string userPassword; // what CREATE USER gave it
     bool passwordHash = false;
     std::vector<std::string> grants;
     std::vector<std::string> statements; // every exec, in order
@@ -64,10 +65,17 @@ std::unique_ptr<ResultSet> one(const std::string& value)
 
 class FakeConnection final : public verity::db::Connection {
 public:
-    explicit FakeConnection(std::shared_ptr<FakeServer> server) : server_(std::move(server)) {}
+    FakeConnection(std::shared_ptr<FakeServer> server, verity::db::Config config)
+        : server_(std::move(server)), config_(std::move(config))
+    {
+    }
     void open() override
     {
         ++server_->connections;
+        // the admin always gets in; the user only with the password it was made with
+        if (config_.user != "root" && (!server_->userThere || config_.password != server_->userPassword)) {
+            throw Error("MySQL connect: Access denied for user '" + config_.user + "'");
+        }
         open_ = true;
     }
     void close() override { open_ = false; }
@@ -152,6 +160,9 @@ public:
             s.passwordHash = true;
         } else if (sql.rfind("CREATE USER", 0) == 0) {
             s.userThere = true;
+            const std::string by = "IDENTIFIED BY '";
+            const std::size_t at = sql.find(by) + by.size();
+            s.userPassword = sql.substr(at, sql.rfind('\'') - at);
             s.grants = {"GRANT USAGE ON *.* TO `verity`@`%`"};
         } else if (sql.rfind("GRANT ", 0) == 0) {
             s.grants.push_back("GRANT SELECT, INSERT, UPDATE, DELETE ON `endless_db`.* TO `verity`@`%`");
@@ -161,6 +172,7 @@ public:
 
 private:
     std::shared_ptr<FakeServer> server_;
+    verity::db::Config config_;
     bool open_ = false;
 };
 
@@ -197,7 +209,7 @@ protected:
         context.mysqlSchema = kVerityMysqlSchema;
         context.connect = [this](const verity::db::Config& config) {
             configs_.push_back(config);
-            return std::make_unique<FakeConnection>(server_);
+            return std::make_unique<FakeConnection>(server_, config);
         };
         context.env = [this](const std::string& name) -> std::optional<std::string> {
             const auto it = env_.find(name);
@@ -265,7 +277,11 @@ TEST_F(SetupMysql, ASecondRunCreatesNothingAndTheUserKeepsItsPassword)
     env_["VERITY_DB_PASSWORD"] = "user-secret";
     ASSERT_EQ(run(base()).code, imp::kExitDone);
     server_->statements.clear();
-    env_["VERITY_DB_PASSWORD"] = "another";
+    const Outcome same = run(base()); // the same password logs in: nothing to say
+    ASSERT_EQ(same.code, imp::kExitDone) << same.err;
+    EXPECT_EQ(same.err.find("keeps its password"), std::string::npos) << same.err;
+    server_->statements.clear();
+    env_["VERITY_DB_PASSWORD"] = "another"; // a password that does not log in is warned of, not applied
     const Outcome r = run(base());
     ASSERT_EQ(r.code, imp::kExitDone) << r.err;
     EXPECT_EQ(count("CREATE USER"), 0U);
