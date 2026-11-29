@@ -16,21 +16,24 @@
 5. The import from EOSERV (EOSERV_IMPORT.md 8, ADAPTATIONS.md A-IMPORTPW), with the synthetic source of
    tests/tools/import_fixtures/db.py: setup makes the target; every exit code of import-eoserv but 1 and 6 (D2's
    resume); --check, --dry-run and a lossy import without --accept-loss leave the target's bytes as they were and make
-   no backup; the import writes its backup first and a second run changes nothing. Then a server under argon2id: the
-   carried password logs in as typed ("Secret#1") and its lower-case form does not; that login stores the hash, the
-   next start-up deletes the carried row, and the lower-case form logs in. set-password refuses a password given as an
-   argument and takes one from stdin; ban-account's ban makes the login refuse the account, unban-account lifts it.
+   no backup; the import writes its backup first and a second run changes nothing, and verify-import (10.3) finds
+   the target equal to the source mapped again, from the SQLite file and from a mysqldump of it. Then a server under
+   argon2id: the carried password logs in as typed ("Secret#1") and its lower-case form does not; that login stores
+   the hash, the next start-up deletes the carried row, the lower-case form logs in, and verify-import names the
+   account the login changed. set-password refuses a password given as an argument and takes one from stdin;
+   ban-account's ban makes the login refuse the account, unban-account lifts it.
 6. The same import into MariaDB, when VERITY_TEST_MYSQL=host:port names a throwaway server (VERITY_TEST_MYSQL_USER and
    VERITY_TEST_MYSQL_PASSWORD: its admin): setup --mysql makes the database, the tables and a user with SELECT,
    INSERT, UPDATE and DELETE only (--check before and after, a second run that changes nothing, --write-config), the
-   import loads as that user with its backup first, and verity-server starts as that user and logs the carried
+   import loads as that user with its backup first, verify-import finds its rows there, and verity-server starts as that user and logs the carried
    password in. With VERITY_TEST_MYSQL_CONTAINER (the server's container), the target is set as an interrupted load
    leaves it: exit 6 until --resume finishes it. The database and the user are dropped afterwards.
 7. mysqldump sources, with VERITY_TEST_MYSQL_CONTAINER: EOSERV's install.sql (latin1 tables) with db.py's rows and
    REOSERV's MySQL migrations (utf8mb4) with rows of every kind are loaded into the server and dumped with
    mariadb-dump (DUMP_OPTIONS, utf8mb4 and for EOSERV also latin1). Each dump's --check report has the same counts,
    passwords and issues as the same rows read from SQLite; the REOSERV dump imports with --accept-loss (result
-   accepted, each loss marked accepted), its text in Windows-1252 and its password carried; without its SET NAMES
+   accepted, each loss marked accepted), its text in Windows-1252 and its password carried, and verify-import finds it
+   from the dump and from the SQLite file; without its SET NAMES
    header it is exit 2. setup ends with exit 0.
 
 Each database and dump is made in <root>/data and removed afterwards; listeners on 127.0.0.1 only, on proved-free high
@@ -253,6 +256,21 @@ def import_eoserv(a, data: Path) -> None:
         tool = run("--to", str(target), "--accept-loss")
         check(tool.returncode == 0 and "nothing to do" in tool.stdout and target.read_bytes() == after
               and not backup.exists(), f"import: a second run changes nothing (exit {tool.returncode})")
+        # 10.3: the source mapped again equals the target, from the SQLite file and from a mysqldump of it
+        dump = data / "dbtool_flow_eoserv_dump.sql"
+        made += [dump, dump.with_suffix(".dump-source.sdb")]
+        import_source.dump(dump)
+
+        def verify_import(given: str) -> subprocess.CompletedProcess:
+            return dbtool(a, "verify-import", "--from", given, "--salt-file", str(salt), "--to", str(target))
+
+        for given in (f"sqlite:{source}", f"dump:{dump}"):
+            tool = verify_import(given)
+            differs = [line for line in tool.stdout.splitlines() if line.startswith("differs")]
+            check(tool.returncode == 0 and "verified: the target holds the source's rows" in tool.stdout
+                  and tool.stdout.rstrip().endswith("exit 0") and target.read_bytes() == after,
+                  f"verify-import: the {given.split(':')[0]} source equals the target, row and field, and nothing is "
+                  f"written (exit {tool.returncode}: {differs[:3]})")
 
         def carried() -> int:
             con = sqlite3.connect(str(target))
@@ -287,6 +305,10 @@ def import_eoserv(a, data: Path) -> None:
                                           f"{passwords})")
         check(again["code"] in (eo.LOGIN_OK, LOGIN_LOGGED_IN),
               f"import: from then on the original's form logs in ({again})")
+        tool = verify_import(f"sqlite:{source}")
+        check(tool.returncode == 1 and " password_hash: the source gives NULL" in tool.stdout
+              and "a login, for one, sets password_hash" in tool.stdout,
+              f"verify-import: after a login it names the changed account (exit {tool.returncode})")
 
         tool = subprocess.run([str(a.dbtool), "set-password", str(target), "bob", "newpass1"], input="newpass1\n",
                               capture_output=True, text=True)
@@ -313,6 +335,60 @@ def import_eoserv(a, data: Path) -> None:
         tool = dbtool(a, "ban-account", str(target), "nobody")
         check(tool.returncode == 1 and "no account nobody" in tool.stderr,
               f"ban-account: an unknown account is named (exit {tool.returncode})")
+
+        # 14.2 --merge: a second server's account after the target's, its password carried; a name the target has
+        # already is refused with nothing written
+        second = data / "dbtool_flow_eoserv_second.sdb"
+        made.append(second)
+        import_source.build(second)
+        con = sqlite3.connect(str(second))
+        try:
+            for sql in ["DELETE FROM accounts WHERE username <> 'alice'",
+                        "DELETE FROM characters WHERE account <> 'alice'", "DELETE FROM guilds", "DELETE FROM bans",
+                        "UPDATE characters SET name = 'z' || name, account = 'zed', guild = NULL, guild_rank = NULL, "
+                        "guild_rank_string = NULL, partner = NULL, fiance = NULL"]:
+                con.execute(sql)
+            con.execute("UPDATE accounts SET username = 'zed', password = ?",
+                        (import_source.eoserv_value("zed", "Secret#1"),))
+            con.commit()
+        finally:
+            con.close()
+        before = target.read_bytes()
+        tool = dbtool(a, "import-eoserv", "--from", f"sqlite:{second}", "--salt-file", str(salt), "--to", str(target),
+                      "--merge", "--replace", "--accept-loss")
+        check(tool.returncode == 2 and target.read_bytes() == before,
+              f"merge: --merge with --replace is a usage error (exit {tool.returncode})")
+        tool = dbtool(a, "import-eoserv", "--from", f"sqlite:{second}", "--salt-file", str(salt), "--to", str(target),
+                      "--merge", "--accept-loss", "--backup", str(backup))
+        con = sqlite3.connect(str(target))
+        try:
+            # (the target's text columns compare under the server's MYSQL_CI collation, so the rows are sorted here)
+            idents = dict((name, ident) for ident, name in con.execute("SELECT ident, account FROM endl_accounts"))
+            owners = {owner for name, owner in con.execute("SELECT name, ident_account FROM endl_characters")
+                      if name in ("zhero", "zsidekick")}
+        finally:
+            con.close()
+        zed = idents.pop("zed", None)
+        highest = max(idents.values(), default=0)
+        check(tool.returncode == 0 and "merged after the target's rows" in tool.stdout and zed is not None
+              and zed > highest and owners == {zed},
+              f"merge: the second server's account comes after the target's, with its characters (exit "
+              f"{tool.returncode}: {zed}, {highest}, {owners})")
+        backup.unlink(missing_ok=True)
+        server, tcp, _ = start(a, target.name, "argon2id")
+        try:
+            s = eo.Session.tcp("127.0.0.1", tcp)
+            s.init()
+            merged = login(s, b"zed", b"Secret#1")
+            s.close()
+        finally:
+            server.stop()
+        check(merged["code"] == eo.LOGIN_OK, f"merge: the merged account logs in with its own password ({merged})")
+        before = target.read_bytes()
+        tool = run("--to", str(target), "--merge", "--accept-loss")
+        check(tool.returncode == 4 and "duplicate_name" in tool.stdout and target.read_bytes() == before
+              and not backup.exists(),
+              f"merge: the first server again clashes on its names and nothing is written (exit {tool.returncode})")
     finally:
         for path in made:
             path.unlink(missing_ok=True)
@@ -390,6 +466,10 @@ def mysql_flow(a, data: Path) -> None:
               f"mysql: a second run changes nothing (exit {ran.returncode})")
         ran = tool(*common, "--accept-loss", "--to", str(data / "x.sqlite"), env=user_env)
         check(ran.returncode == 2, f"mysql: --to with --config is a usage error (exit {ran.returncode})")
+        ran = tool("verify-import", *common[1:], env=user_env)
+        check(ran.returncode == 0 and "verified: the target holds the source's rows" in ran.stdout,
+              f"mysql: verify-import finds the source's rows in MariaDB, field by field (exit {ran.returncode}: "
+              f"{[line for line in ran.stdout.splitlines() if line.startswith('differs')][:3]})")
 
         # the server, as the user setup made (no CREATE right): the carried password logs in as typed
         tcp = free_port(set())
@@ -620,6 +700,12 @@ def dump_flow(a, data: Path) -> None:
         check(ran.returncode == 0 and report.get("result") == "accepted" and losses and
               all(i.get("accepted") is True and "accepted_entry" not in i for i in losses),
               f"dump: --accept-loss imports it, result accepted, each loss accepted (exit {ran.returncode})")
+        for given in (f"dump:{files['reoserv.sql']}", f"sqlite:{files['reoserv.sdb']}"):
+            ran = subprocess.run([str(a.dbtool), "verify-import", "--from", given, *target], capture_output=True,
+                                 text=True, timeout=300)
+            check(ran.returncode == 0 and "verified:" in ran.stdout,
+                  f"dump: verify-import from the REOSERV {given.split(':')[0]} finds every row it gives (exit "
+                  f"{ran.returncode}: {[line for line in ran.stdout.splitlines() if line.startswith('differs')][:3]})")
         con = sqlite3.connect(str(files["target.sqlite"]))
         row = con.execute("SELECT CAST(realname AS BLOB), CAST(location AS BLOB) FROM endl_accounts WHERE ident = 1")
         realname, location = row.fetchone() or (b"", b"")

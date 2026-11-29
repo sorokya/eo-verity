@@ -291,15 +291,26 @@ protected:
         c->exec("DROP USER IF EXISTS '" + user_.user + "'@'%'");
     }
 
-    Outcome import(std::vector<std::string> more = {})
+    Outcome import(std::vector<std::string> more = {}) { return importFrom(source_, std::move(more)); }
+    // another server's database into the same target (--merge); its salt is this one's too
+    Outcome importFrom(const EoservSource& source, std::vector<std::string> more = {})
     {
         std::vector<std::string> args = {
-            "--from",      "sqlite:" + (source_.dir() / "database.sdb").string(),
+            "--from",      "sqlite:" + (source.dir() / "database.sdb").string(),
             "--salt-file", (source_.dir() / "salt.txt").string(),
             "--config",    ini_.string(),
             "--backup",    (source_.dir() / ("backup-" + std::to_string(n_++) + ".sql")).string()};
         args.insert(args.end(), more.begin(), more.end());
         return importInto(args, {}, environment_);
+    }
+
+    std::unique_ptr<verity::db::Connection> asAdmin() const
+    {
+        verity::db::Config admin = admin_;
+        admin.database = user_.database;
+        auto c = verity::db::MakeMysqlConnection(admin);
+        c->open();
+        return c;
     }
 
     std::unique_ptr<verity::db::Connection> asUser() const
@@ -359,6 +370,55 @@ TEST_F(ImportMariaDb, AnInterruptedLoadIsExitSixUntilResumeFinishesIt)
     EXPECT_EQ(same(rowsOf(*c)), same(full));
     EXPECT_EQ(c->query("SELECT COUNT(*) FROM endl_import_passwords")->rows[0][0].value_or(""), "2");
     EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "done");
+}
+
+// --merge (14.2) on MariaDB: the second server after the first, in batches. An interrupted merge resumes from its
+// staging file, whose rows were moved past the target's as it was; without that file it is refused.
+TEST_F(ImportMariaDb, AMergeLoadsAfterTheTargetsRowsAndResumesOnlyFromItsStagingFile)
+{
+    ASSERT_EQ(import().code, imp::kExitDone); // alice 1, bob 2
+    EoservSource other;
+    other.account("carol");
+    other.character("carolhero", "carol");
+    {
+        // the load stops at the carried passwords, as a lost connection would stop it
+        auto admin = asAdmin();
+        admin->exec("CREATE TRIGGER stop_the_load BEFORE INSERT ON endl_import_passwords FOR EACH ROW SIGNAL "
+                    "SQLSTATE '45000' SET MESSAGE_TEXT = 'the connection was lost'");
+    }
+    const Outcome stopped = importFrom(other, {"--merge"});
+    ASSERT_EQ(stopped.code, imp::kExitRuntime) << stopped.out << stopped.err;
+    asAdmin()->exec("DROP TRIGGER stop_the_load");
+    auto c = asUser();
+    EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "passwords");
+    fs::path staging;
+    for (const auto& entry : fs::directory_iterator(source_.dir())) {
+        if (entry.path().string().find(".staging.sqlite") != std::string::npos) {
+            staging = entry.path();
+        }
+    }
+    ASSERT_FALSE(staging.empty());
+    EXPECT_EQ(importFrom(other, {"--merge"}).code, imp::kExitResume);
+    // its staging file gone, a merge cannot be made again: the target's highest idents are the merge's own now
+    fs::rename(staging, staging.string() + ".away");
+    const Outcome gone = importFrom(other, {"--merge", "--resume"});
+    EXPECT_EQ(gone.code, imp::kExitTargetNotReady) << gone.out << gone.err;
+    EXPECT_NE(gone.out.find("staging file"), std::string::npos) << gone.out;
+    fs::rename(staging.string() + ".away", staging);
+    const Outcome resumed = importFrom(other, {"--merge", "--resume"});
+    ASSERT_EQ(resumed.code, imp::kExitDone) << resumed.out << resumed.err;
+    auto value = [&](const std::string& sql) { return c->query(sql)->rows[0][0].value_or("NULL"); };
+    EXPECT_EQ(value("SELECT GROUP_CONCAT(CONCAT(account, '=', ident) ORDER BY ident) FROM endl_accounts"),
+              "alice=1,bob=2,carol=3");
+    EXPECT_EQ(value("SELECT GROUP_CONCAT(CONCAT(name, '=', ident, ':', ident_account) ORDER BY ident) FROM "
+                    "endl_characters"),
+              "alicehero=1:1,bobhero=2:2,carolhero=3:3");
+    EXPECT_EQ(value("SELECT GROUP_CONCAT(ident_account ORDER BY ident_account) FROM endl_import_passwords"), "1,2,3");
+    EXPECT_EQ(verity::db::ImportRuns(*c).back().phase, "done");
+    EXPECT_FALSE(fs::exists(staging));
+    const Outcome again = importFrom(other, {"--merge"});
+    EXPECT_EQ(again.code, imp::kExitDone);
+    EXPECT_NE(again.out.find("nothing to do"), std::string::npos) << again.out;
 }
 
 TEST_F(ImportMariaDb, ReplaceBacksUpThenEmptiesTheTarget)

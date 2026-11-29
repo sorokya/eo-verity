@@ -4,6 +4,7 @@
 #include "db/Database.h"
 #include "db/ImportTables.h"
 #include "db/PasswordStore.h"
+#include "security/ImportedPassword.h"
 #include "security/Password.h"
 #include "tools/OwnerOnlyFile.h"
 #include "tools/Setup.h"
@@ -17,6 +18,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <istream>
 #include <iterator>
@@ -24,6 +26,7 @@
 #include <optional>
 #include <ostream>
 #include <random>
+#include <set>
 #include <sstream>
 
 namespace verity::import {
@@ -36,10 +39,11 @@ const char* const kUsage =
     "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
     "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
     "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
-    "                                   [--report-file FILE] [--backup FILE] [--replace] [--resume]\n"
+    "                                   [--report-file FILE] [--backup FILE] [--replace | --merge] [--resume]\n"
     "                                   [--accept-loss | --accept-loss-file FILE]\n"
     "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
-    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file\n";
+    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file. --merge adds the\n"
+    "       source to a target that has rows, refusing any name the target has already\n";
 
 // How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
 // --hex-blob writes binary values as the 0x literals the reader takes.
@@ -76,6 +80,14 @@ std::string utcStamp()
 std::string sqlPath(const std::string& path)
 {
     return db::MysqlLiteral(path, db::FieldKind::Text);
+}
+
+std::string lowerCase(std::string v)
+{
+    for (char& c : v) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return v;
 }
 
 bool yes(std::string v)
@@ -137,12 +149,18 @@ std::string recentLog(const fs::path& serverFolder)
 // target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
 // fingerprint), so --resume takes it as it is; it is deleted once the load is done.
 int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
-              bool targetHasRows, long long started, const std::string& backup, Report& report, bool json,
+              bool targetHasRows, bool merge, long long started, const std::string& backup, Report& report, bool json,
               const std::string& reportFile, const Context& context)
 {
     const std::string hex = report.fingerprint.substr(7);
     const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
     std::error_code ignored;
+    if (pending && merge && !fs::exists(staging)) {
+        // its rows were moved past the target's as the target was then; made again now they would not be
+        report.note = "the interrupted merge's staging file " + staging.string() +
+                      " is gone: restore the target from the backup it made, then merge again";
+        return finish(report, kExitTargetNotReady, json, reportFile, context);
+    }
     try {
         if (!pending || !fs::exists(staging)) {
             fs::remove(staging, ignored);
@@ -173,6 +191,205 @@ int loadMysql(db::Connection& target, const Converted& rows, const std::optional
     fs::remove(staging, ignored);
     report.note = pending ? "imported (the interrupted load is finished)" : "imported";
     return finish(report, kExitDone, json, reportFile, context);
+}
+
+// What import-eoserv and verify-import are given about the source.
+struct Inputs {
+    std::string from;
+    std::string requested; // --source, or ""
+    std::string sourceDir;
+    std::string saltFile;
+    std::string worldMap;
+    bool noSalt = false;
+    bool merge = false; // --merge: rows moved past the target's, so another import than without it (the fingerprint)
+};
+
+// The source read and recognised (1.1), and the options its conversion takes: the salt, SeoseCompat, the world map,
+// and the fingerprint. -1 to go on; otherwise the exit code, after `stop` (the report) or `usage` said why.
+int readInputs(const Inputs& in, const char* command, Report& report, Source& source, Options& options,
+               const Context& context, const std::function<int(int)>& stop,
+               const std::function<int(const std::string&)>& usage)
+{
+    try {
+        source = ReadSource(in.from);
+    } catch (const std::exception& e) {
+        report.add(Issue{"source_unreadable", "", "", "", e.what(), {}});
+        report.note = "the source cannot be read";
+        return stop(kExitSourceUnknown);
+    }
+    report.sourceEngine = source.engine;
+    if (source.engine == "dump") {
+        // Without its character-set header a dump's text cannot be told apart: UTF-8 read as Windows-1252 would be
+        // carried wrong without a word, so the import stops before it writes anything (EOSERV_IMPORT.md 8.2).
+        const std::string& charset = source.dumpCharset;
+        const bool known = charset == "utf8mb4" || charset == "utf8" || charset == "utf8mb3" || charset == "latin1";
+        if (!known) {
+            *context.err << "verity-dbtool " << command << ": " << source.path
+                         << (charset.empty() ? " has no character-set header (SET NAMES)"
+                                             : " was made over the " + charset + " character set")
+                         << ", so its text cannot be read safely. Make the dump again with:\n"
+                         << "  " << kDumpCommand << "\n";
+            return kExitUsage;
+        }
+    }
+    if (!DetectSchema(source, in.requested, report)) {
+        return stop(kExitSourceUnknown);
+    }
+    if (in.noSalt && report.sourceKind != "reoserv") {
+        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
+    }
+    options.requestedKind = in.requested;
+    options.now = static_cast<std::int64_t>(std::time(nullptr));
+    std::string optionText = "kind=" + report.sourceKind + ";";
+    try {
+        if (!in.saltFile.empty()) {
+            options.salt = readFile(in.saltFile);
+            while (!options.salt.empty() && (options.salt.back() == '\n' || options.salt.back() == '\r')) {
+                options.salt.pop_back();
+            }
+        }
+        if (!in.sourceDir.empty() && !fs::is_directory(in.sourceDir)) {
+            return usage("--source-dir " + in.sourceDir + " is not a folder");
+        }
+        if (!in.sourceDir.empty() && report.sourceKind != "reoserv") {
+            const auto settings = ReadEoservConfig(in.sourceDir);
+            if (in.saltFile.empty()) {
+                const auto it = settings.find("PasswordSalt");
+                if (it != settings.end()) {
+                    options.salt = it->second;
+                }
+            }
+            const auto seose = settings.find("SeoseCompat");
+            options.seoseCompat = seose != settings.end() && yes(seose->second);
+        }
+        if (!in.worldMap.empty()) {
+            options.world = ReadWorldMap(in.worldMap);
+            optionText += "world=" + readFile(in.worldMap) + ";";
+        }
+    } catch (const SourceError& e) {
+        report.note = e.what();
+        return stop(kExitSourceUnknown);
+    } catch (const std::exception& e) {
+        report.note = e.what();
+        return stop(kExitRuntime);
+    }
+    optionText += "salt=" + options.salt + ";seose=" + (options.seoseCompat ? "1" : "0") + ";tool=" + context.version;
+    if (in.merge) {
+        optionText += ";merge=1";
+    }
+    report.fingerprint = Fingerprint(source, optionText);
+    return -1;
+}
+
+// The target: --to's SQLite file, or --config's database and its [security] parameters. -1 to go on; otherwise the
+// exit code, after `stop` (the report) said why.
+int readTarget(const std::string& to, const std::string& config, Report& report, db::Config& database, Options& options,
+               const Context& context, const std::function<int(int)>& stop)
+{
+    report.targetPasswordHash = "unknown";
+    if (!config.empty()) {
+        try {
+            const auto settings =
+                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
+            security::ValidatePolicy(settings.passwords);
+            database = settings.database;
+            options.policy = settings.passwords;
+            report.targetPasswordHash = settings.passwords.scheme == security::Scheme::Argon2id ? "argon2id" : "legacy";
+        } catch (const std::exception& e) {
+            report.note = std::string("settings: ") + e.what();
+            return stop(kExitUsage);
+        }
+    } else {
+        database.sqlitePath = to;
+    }
+    options.policy.scheme = security::Scheme::Argon2id;
+    const bool mysql = database.backend == "mysql";
+    report.targetBackend = database.backend;
+    report.targetPath = mysql ? database.database : database.sqlitePath;
+    if (report.targetPasswordHash == "legacy") {
+        report.note = "[security] password_hash is legacy: imported passwords need argon2id (CONFIG.md, Security)";
+        return stop(kExitTargetNotReady);
+    }
+    return -1;
+}
+
+// --merge (EOSERV_IMPORT.md 14.2, D4): the source's rows go in after the target's. A name the target has already, an
+// account's, a character's or a guild's tag or name, compared as the original compares them (case and trailing spaces
+// ignored, SCHEMA.md), is a duplicate_name and nothing is written: the original keys its logins, its characters and
+// its guilds by them, so two of one name cannot both be kept.
+std::string nameKeyOf(const std::optional<std::string>& v)
+{
+    std::string s = lowerCase(v.value_or(""));
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+const std::optional<std::string>* columnOf(const TargetRow& row, const std::string& column)
+{
+    for (const auto& [name, value] : row) {
+        if (name == column) {
+            return &value;
+        }
+    }
+    return nullptr;
+}
+
+std::size_t mergeClashes(db::Connection& target, const Converted& rows, Report& report)
+{
+    std::size_t clashes = 0;
+    auto check = [&](const char* table, const char* column, const std::vector<TargetRow>& converted,
+                     const char* reportTable, const char* what) {
+        std::set<std::string> taken;
+        const auto names = target.query(std::string("SELECT ") + column + " FROM " + table);
+        for (const auto& row : names->rows) {
+            taken.insert(nameKeyOf(row[0]));
+        }
+        for (const TargetRow& row : converted) {
+            const auto* value = columnOf(row, column);
+            if (value != nullptr && taken.count(nameKeyOf(*value)) != 0) {
+                report.add(
+                    Issue{"duplicate_name", reportTable, std::string(column) + "=" + value->value_or(""), column,
+                          std::string("the target has ") + what + " already, and --merge never makes two of one name"});
+                ++clashes;
+            }
+        }
+    };
+    check("endl_accounts", "account", rows.accounts, "accounts", "an account of this name");
+    check("endl_characters", "name", rows.characters, "characters", "a character of this name");
+    check("endl_guilds", "tag", rows.guilds, "guilds", "a guild of this tag");
+    check("endl_guilds", "name", rows.guilds, "guilds", "a guild of this name");
+    return clashes;
+}
+
+long long highestIdent(db::Connection& target, const char* table)
+{
+    const auto r = target.query(std::string("SELECT MAX(ident) FROM ") + table);
+    return r->rows.empty() ? 0 : std::stoll(r->rows[0][0].value_or("0"));
+}
+
+// Every ident of `rows` moved past the target's highest, and each account's characters and carried password with it.
+void moveIdentsPast(db::Connection& target, Converted& rows)
+{
+    const long long accounts = highestIdent(target, "endl_accounts");
+    auto shift = [](std::vector<TargetRow>& table, const char* column, long long by) {
+        for (TargetRow& row : table) {
+            for (auto& [name, value] : row) {
+                if (name == column && value) {
+                    value = std::to_string(std::stoll(*value) + by);
+                }
+            }
+        }
+    };
+    shift(rows.accounts, "ident", accounts);
+    shift(rows.characters, "ident", highestIdent(target, "endl_characters"));
+    shift(rows.characters, "ident_account", accounts);
+    shift(rows.guilds, "ident", highestIdent(target, "endl_guilds"));
+    shift(rows.banlist, "ident", highestIdent(target, "endl_banlist"));
+    for (ImportedPassword& password : rows.passwords) {
+        password.ident += accounts;
+    }
 }
 
 } // namespace
@@ -248,6 +465,7 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     std::string reportFile;
     bool json = false;
     bool replace = false;
+    bool merge = false;
     bool acceptLoss = false;
     bool resume = false;
     std::string acceptFile;
@@ -294,6 +512,8 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                 report.mode = report.mode == "check" ? "both" : "dry-run";
             } else if (a == "--replace") {
                 replace = true;
+            } else if (a == "--merge") {
+                merge = true;
             } else if (a == "--resume") {
                 resume = true;
             } else if (a == "--accept-loss") {
@@ -321,6 +541,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     if (acceptLoss && !acceptFile.empty()) {
         return usage("--accept-loss and --accept-loss-file cannot both be given");
     }
+    if (replace && merge) {
+        return usage("--replace empties the target and --merge keeps its rows: give one of them");
+    }
     std::vector<AcceptedLoss> accepted;
     if (!acceptFile.empty()) {
         try {
@@ -340,105 +563,23 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
     }
     report.sourceKind.clear();
-
-    // -- the source
     Source source;
-    try {
-        source = ReadSource(from);
-    } catch (const std::exception& e) {
-        report.add(Issue{"source_unreadable", "", "", "", e.what(), {}});
-        report.note = "the source cannot be read";
-        return finish(report, kExitSourceUnknown, json, reportFile, context);
-    }
-    report.sourceEngine = source.engine;
-    if (source.engine == "dump") {
-        // Without its character-set header a dump's text cannot be told apart: UTF-8 read as Windows-1252 would be
-        // carried wrong without a word, so the import stops before it writes anything (EOSERV_IMPORT.md 8.2).
-        const std::string& charset = source.dumpCharset;
-        const bool known = charset == "utf8mb4" || charset == "utf8" || charset == "utf8mb3" || charset == "latin1";
-        if (!known) {
-            *context.err << "verity-dbtool import-eoserv: " << source.path
-                         << (charset.empty() ? " has no character-set header (SET NAMES)"
-                                             : " was made over the " + charset + " character set")
-                         << ", so its text cannot be read safely. Make the dump again with:\n"
-                         << "  " << kDumpCommand << "\n";
-            return kExitUsage;
-        }
-    }
-    if (!DetectSchema(source, requested, report)) {
-        return finish(report, kExitSourceUnknown, json, reportFile, context);
-    }
-    if (noSalt && report.sourceKind != "reoserv") {
-        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
-    }
-
     Options options;
-    options.requestedKind = requested;
-    options.now = static_cast<std::int64_t>(std::time(nullptr));
-    std::string optionText = "kind=" + report.sourceKind + ";";
-    try {
-        if (!saltFile.empty()) {
-            options.salt = readFile(saltFile);
-            while (!options.salt.empty() && (options.salt.back() == '\n' || options.salt.back() == '\r')) {
-                options.salt.pop_back();
-            }
-        }
-        if (!sourceDir.empty()) {
-            if (!fs::is_directory(sourceDir)) {
-                return usage("--source-dir " + sourceDir + " is not a folder");
-            }
-        }
-        if (!sourceDir.empty() && report.sourceKind != "reoserv") {
-            const auto settings = ReadEoservConfig(sourceDir);
-            if (saltFile.empty()) {
-                const auto it = settings.find("PasswordSalt");
-                if (it != settings.end()) {
-                    options.salt = it->second;
-                }
-            }
-            const auto seose = settings.find("SeoseCompat");
-            options.seoseCompat = seose != settings.end() && yes(seose->second);
-        }
-        if (!worldMap.empty()) {
-            options.world = ReadWorldMap(worldMap);
-            optionText += "world=" + readFile(worldMap) + ";";
-        }
-    } catch (const SourceError& e) {
-        report.note = e.what();
-        return finish(report, kExitSourceUnknown, json, reportFile, context);
-    } catch (const std::exception& e) {
-        report.note = e.what();
-        return finish(report, kExitRuntime, json, reportFile, context);
+    if (const int stop = readInputs(
+            {from, requested, sourceDir, saltFile, worldMap, noSalt, merge}, "import-eoserv", report, source, options,
+            context, [&](int code) { return finish(report, code, json, reportFile, context); }, usage);
+        stop >= 0) {
+        return stop;
     }
-    optionText += "salt=" + options.salt + ";seose=" + (options.seoseCompat ? "1" : "0") + ";tool=" + context.version;
-    report.fingerprint = Fingerprint(source, optionText);
 
     // -- the target
     db::Config database;
-    report.targetPasswordHash = "unknown";
-    if (!config.empty()) {
-        try {
-            const auto settings =
-                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
-            security::ValidatePolicy(settings.passwords);
-            database = settings.database;
-            options.policy = settings.passwords;
-            report.targetPasswordHash = settings.passwords.scheme == security::Scheme::Argon2id ? "argon2id" : "legacy";
-        } catch (const std::exception& e) {
-            report.note = std::string("settings: ") + e.what();
-            return finish(report, kExitUsage, json, reportFile, context);
-        }
-    } else {
-        database.sqlitePath = to;
+    if (const int stop = readTarget(to, config, report, database, options, context,
+                                    [&](int code) { return finish(report, code, json, reportFile, context); });
+        stop >= 0) {
+        return stop;
     }
-    options.policy.scheme = security::Scheme::Argon2id;
     const bool mysql = database.backend == "mysql";
-    report.targetBackend = database.backend;
-    report.targetPath = mysql ? database.database : database.sqlitePath;
-    if (report.targetPasswordHash == "legacy") {
-        report.note = "[security] password_hash is legacy: imported passwords need argon2id (CONFIG.md, Security)";
-        return finish(report, kExitTargetNotReady, json, reportFile, context);
-    }
     if (!mysql && !fs::is_regular_file(database.sqlitePath)) {
         report.note =
             database.sqlitePath + " does not exist: make it with verity-dbtool setup --sqlite " + database.sqlitePath;
@@ -501,8 +642,9 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
                     return finish(report, kExitDone, json, reportFile, context);
                 }
             }
-            if (!replace) {
-                report.note = "the target has rows: give --replace to back it up and empty it first";
+            if (!replace && !merge) {
+                report.note = "the target has rows: give --replace to back it up and empty it first, or --merge to "
+                              "add the source to them";
                 return finish(report, kExitTargetNotReady, json, reportFile, context);
             }
         }
@@ -545,6 +687,25 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
             count.written = 0;
         }
         return finish(report, kExitSourceUnknown, json, reportFile, context);
+    }
+    // --merge: nothing of a name the target has, and every ident after the target's. An interrupted merge's staging
+    // file holds its rows as they were moved, so --resume takes it as it is (loadMysql).
+    if (merge && targetHasRows && !(resume && pending)) {
+        try {
+            if (const std::size_t clashes = mergeClashes(*target, rows, report); clashes > 0) {
+                for (auto& [table, count] : report.counts) {
+                    count.written = 0;
+                }
+                report.note = std::to_string(clashes) +
+                              " name(s) the target has already: nothing written. --merge refuses a name clash; rename "
+                              "them in the source (or the target) first";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+            moveIdentsPast(*target, rows);
+        } catch (const std::exception& e) {
+            report.note = std::string("the target: ") + e.what();
+            return finish(report, kExitRuntime, json, reportFile, context);
+        }
     }
     bool losses = report.countOf(Severity::Loss) > 0;
     if (losses && !acceptFile.empty()) {
@@ -643,13 +804,14 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
     }
     const auto started = static_cast<long long>(std::time(nullptr));
     if (mysql) {
-        return loadMysql(*target, rows, pending, targetHasRows, started, backup, report, json, reportFile, context);
+        return loadMysql(*target, rows, pending, targetHasRows && !merge, merge, started, backup, report, json,
+                         reportFile, context);
     }
     // SQLite: one transaction, all or nothing
     try {
         db::CreateImportTables(*target);
         target->exec("BEGIN");
-        if (targetHasRows) {
+        if (targetHasRows && !merge) {
             for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
                                       "endl_import_passwords", "endl_import_runs"}) {
                 target->exec(std::string("DELETE FROM ") + table);
@@ -670,8 +832,227 @@ int ImportEoserv(const std::vector<std::string>& args, const Context& context)
         report.note = std::string("the import failed and was rolled back: ") + e.what() + "; the backup is " + backup;
         return finish(report, kExitRuntime, json, reportFile, context);
     }
-    report.note = "imported";
+    report.note = merge && targetHasRows ? "imported (merged after the target's rows)" : "imported";
     return finish(report, kExitDone, json, reportFile, context);
+}
+
+namespace {
+
+const char* const kVerifyUsage =
+    "usage: verity-dbtool verify-import --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
+    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
+    "                                   [--world-map FILE]\n"
+    "       the same source, salt and world map the import was given\n";
+
+std::string shown(const std::optional<std::string>& v)
+{
+    return v ? "'" + *v + "'" : "NULL";
+}
+
+// A CHAR column gives its value back without the trailing spaces MySQL drops; both sides are read that way.
+std::optional<std::string> comparable(std::optional<std::string> v)
+{
+    if (v) {
+        while (!v->empty() && v->back() == ' ') {
+            v->pop_back();
+        }
+    }
+    return v;
+}
+
+// Every row of `table` by its key column, each as column -> value.
+std::map<std::string, std::map<std::string, std::optional<std::string>>> rowsByKey(db::Connection& c, const char* table,
+                                                                                   const char* key)
+{
+    std::map<std::string, std::map<std::string, std::optional<std::string>>> out;
+    const auto r = c.query(std::string("SELECT * FROM ") + table);
+    for (const auto& row : r->rows) {
+        std::map<std::string, std::optional<std::string>> named;
+        for (std::size_t i = 0; i < r->names.size(); ++i) {
+            named[r->names[i]] = comparable(row[i]);
+        }
+        out[named[key].value_or("")] = std::move(named);
+    }
+    return out;
+}
+
+} // namespace
+
+int VerifyImport(const std::vector<std::string>& args, const Context& context)
+{
+    Report report;
+    report.version = context.version;
+    report.mode = "verify";
+    Inputs in;
+    std::string to;
+    std::string config;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto value = [&](std::string& into) {
+            if (i + 1 >= args.size()) {
+                throw std::invalid_argument(a + " needs a value");
+            }
+            into = args[++i];
+        };
+        try {
+            if (a == "--from") {
+                value(in.from);
+            } else if (a == "--source") {
+                value(in.requested);
+                if (in.requested != "eoserv" && in.requested != "etheos" && in.requested != "reoserv") {
+                    throw std::invalid_argument("--source is eoserv, etheos or reoserv");
+                }
+            } else if (a == "--source-dir") {
+                value(in.sourceDir);
+            } else if (a == "--salt-file") {
+                value(in.saltFile);
+            } else if (a == "--to") {
+                value(to);
+            } else if (a == "--config") {
+                value(config);
+            } else if (a == "--world-map") {
+                value(in.worldMap);
+            } else {
+                throw std::invalid_argument("unknown argument " + a);
+            }
+        } catch (const std::invalid_argument& e) {
+            *context.err << "verity-dbtool verify-import: " << e.what() << "\n" << kVerifyUsage;
+            return kExitUsage;
+        }
+    }
+    auto usage = [&](const std::string& why) {
+        *context.err << "verity-dbtool verify-import: " << why << "\n" << kVerifyUsage;
+        return kExitUsage;
+    };
+    if (in.from.empty()) {
+        return usage("--from is needed");
+    }
+    if (to.empty() == config.empty()) {
+        return usage("give the target with --to or --config (one of them)");
+    }
+    in.noSalt = in.sourceDir.empty() && in.saltFile.empty();
+    if (in.noSalt && (in.requested == "eoserv" || in.requested == "etheos")) {
+        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
+    }
+    auto stop = [&](int code) {
+        report.exitCode = code;
+        *context.out << report.summary();
+        return code;
+    };
+    Source source;
+    Options options;
+    if (const int code = readInputs(in, "verify-import", report, source, options, context, stop, usage); code >= 0) {
+        return code;
+    }
+    db::Config database;
+    if (const int code = readTarget(to, config, report, database, options, context, stop); code >= 0) {
+        return code;
+    }
+    const bool mysql = database.backend == "mysql";
+    if (!mysql && !fs::is_regular_file(database.sqlitePath)) {
+        report.note = "the database " + database.sqlitePath + " does not exist";
+        return stop(kExitTargetNotReady);
+    }
+
+    // The conversion, without hashing: the rows the import wrote, and the issues it named for them.
+    options.wrapPasswords = false;
+    Converted rows;
+    try {
+        rows = Convert(source, options, report);
+    } catch (const std::exception& e) {
+        report.note = std::string("the conversion: ") + e.what();
+        return stop(kExitRuntime);
+    }
+    if (report.countOf(Severity::Error) > 0) {
+        report.note = "errors in the source: it cannot have been imported";
+        return stop(kExitSourceUnknown);
+    }
+
+    // Both sides read the same way: the conversion through a scratch SQLite database (as the dry run writes it),
+    // and the target, each table by its key.
+    std::random_device random;
+    const fs::path scratch =
+        fs::temp_directory_path() /
+        ("verity-verify-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
+    std::vector<std::string> differences;
+    std::size_t compared = 0;
+    try {
+        StageConverted(scratch.string(), context.sqliteSchema, rows);
+        auto expected = db::MakeSqliteConnection(scratch.string());
+        expected->open();
+        auto target = mysql ? context.connection(database) : db::MakeSqliteConnection(database.sqlitePath);
+        target->open();
+        std::map<std::string, std::string> sourceValue; // ident_account -> the source's password value
+        std::map<std::string, std::string> schemeOf;
+        for (const ImportedPassword& p : rows.passwords) {
+            sourceValue[std::to_string(p.ident)] = p.source;
+            schemeOf[std::to_string(p.ident)] = p.scheme;
+        }
+        for (const LoadTable& t : LoadTables()) {
+            const auto want = rowsByKey(*expected, t.table, t.key);
+            const auto have = rowsByKey(*target, t.table, t.key);
+            const bool passwords = std::string(t.table) == "endl_import_passwords";
+            for (const auto& [key, row] : want) {
+                const std::string where = std::string(t.table) + " " + t.key + "=" + key;
+                const auto found = have.find(key);
+                if (found == have.end()) {
+                    differences.push_back(where + ": the source gives this row; the target has none");
+                    continue;
+                }
+                ++compared;
+                for (const auto& [column, value] : row) {
+                    if (passwords && column == "stored") {
+                        continue; // below: the target's value must take the source's
+                    }
+                    const auto other = found->second.find(column);
+                    if (other == found->second.end()) {
+                        differences.push_back(where + ": the target has no column " + column);
+                    } else if (other->second != value) {
+                        differences.push_back(where + " " + column + ": the source gives " + shown(value) +
+                                              ", the target holds " + shown(other->second));
+                    }
+                }
+                if (passwords) {
+                    const std::string stored =
+                        found->second.count("stored") != 0 ? found->second.at("stored").value_or("") : std::string();
+                    const std::string& from = sourceValue[key];
+                    const bool same = schemeOf[key] == security::kSchemeEoservSha256
+                                          ? security::Verify(stored, lowerCase(from))
+                                          : stored == from;
+                    if (!same) {
+                        differences.push_back(where + " stored: the target's value does not take the source's " +
+                                              schemeOf[key] + " password");
+                    }
+                }
+            }
+            for (const auto& [key, row] : have) {
+                if (want.count(key) == 0) {
+                    differences.push_back(std::string(t.table) + " " + t.key + "=" + key +
+                                          ": the target has this row; the source gives none");
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        std::error_code ignored;
+        fs::remove(scratch, ignored);
+        report.note = std::string("the comparison: ") + e.what();
+        return stop(kExitRuntime);
+    }
+    std::error_code ignored;
+    fs::remove(scratch, ignored);
+    for (std::size_t i = 0; i < differences.size() && i < 50; ++i) {
+        *context.out << "differs  " << differences[i] << "\n";
+    }
+    if (differences.size() > 50) {
+        *context.out << "differs  ... and " << (differences.size() - 50) << " more\n";
+    }
+    report.note = differences.empty()
+                      ? "verified: the target holds the source's rows as the import maps them (" +
+                            std::to_string(compared) + " rows); every difference from the source is an issue above"
+                      : std::to_string(differences.size()) +
+                            " difference(s) the import's issues do not explain: the target is not this source's import "
+                            "(or was changed since; a login, for one, sets password_hash)";
+    return stop(differences.empty() ? kExitDone : kExitRuntime);
 }
 
 int SetPassword(const std::vector<std::string>& args, const Context& context)

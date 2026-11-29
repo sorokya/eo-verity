@@ -25,6 +25,8 @@
 //   verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH ... --to <db.sqlite> | --config FILE
 //                                                         the source's accounts, characters, guilds and bans
 //                                                         (--check, --dry-run, --report json; exit codes 0-6)
+//   verity-dbtool verify-import --from ... --to ...      the source mapped again and compared with the target, field
+//                                                         by field (10.3)
 //   verity-dbtool set-password <target> <account>         a new password from stdin or VERITY_SET_PASSWORD_FILE
 //   verity-dbtool ban-account <target> <account>          the original's permanent account ban (banned = 1);
 //   verity-dbtool unban-account <target> <account>        unban-account lifts it. Both need the server stopped
@@ -366,14 +368,17 @@ int run(const std::vector<std::string>& args)
         std::printf(problems == 0 ? "verify: OK\n" : "verify: %d rows differ\n", problems);
         return problems == 0 ? 0 : 1;
     }
-    if (!args.empty() && (args[0] == "import-eoserv" || args[0] == "setup" || args[0] == "set-password" ||
-                          args[0] == "ban-account" || args[0] == "unban-account")) {
+    if (!args.empty() && (args[0] == "import-eoserv" || args[0] == "verify-import" || args[0] == "setup" ||
+                          args[0] == "set-password" || args[0] == "ban-account" || args[0] == "unban-account")) {
         verity::import::Context context{
             VERITY_VERSION, kVeritySqliteSchema, &std::cout, &std::cerr, &std::cin, {}, {}, {}};
         context.mysqlSchema = kVerityMysqlSchema;
         const std::vector<std::string> rest(args.begin() + 1, args.end());
         if (args[0] == "import-eoserv") {
             return verity::import::ImportEoserv(rest, context);
+        }
+        if (args[0] == "verify-import") {
+            return verity::import::VerifyImport(rest, context);
         }
         if (args[0] == "setup") {
             return verity::tools::Setup(rest, context);
@@ -395,7 +400,8 @@ int run(const std::vector<std::string>& args)
         "verify <dump.sql> <db>\n"
         "       verity-dbtool upgrade-schema <target> | migrate-passwords <target> --backup <file> | "
         "restore-accounts <target> <file>\n"
-        "       verity-dbtool setup --sqlite <db> [--check] | setup --mysql --user <name> ... | import-eoserv ...\n"
+        "       verity-dbtool setup --sqlite <db> [--check] | setup --mysql --user <name> ... | import-eoserv ... | "
+        "verify-import ...\n"
         "       verity-dbtool set-password <target> <account>\n"
         "       verity-dbtool ban-account <target> <account> | unban-account <target> <account>\n"
         "       <target>: <db.sqlite> or --config FILE\n"

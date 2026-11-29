@@ -250,7 +250,7 @@ std::string Report::summary() const
         o << "target   " << targetPath << " (password_hash " << targetPasswordHash << ")\n";
     }
     if (mode != "check") {
-        o << (mode == "import" ? "wrote   " : "would write");
+        o << (mode == "import" ? "wrote   " : mode == "verify" ? "the import wrote" : "would write");
         for (const char* table : {"accounts", "characters", "guilds", "bans"}) {
             const auto it = counts.find(table);
             if (it != counts.end()) {
