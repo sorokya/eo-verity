@@ -1,0 +1,834 @@
+#include "tools/import/Command.h"
+
+#include "app/Settings.h"
+#include "db/Database.h"
+#include "db/ImportTables.h"
+#include "db/PasswordStore.h"
+#include "security/Password.h"
+#include "tools/OwnerOnlyFile.h"
+#include "tools/Setup.h"
+#include "tools/import/Eoserv.h"
+#include "tools/import/Load.h"
+#include "tools/import/Report.h"
+#include "tools/import/Source.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <istream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <ostream>
+#include <random>
+#include <sstream>
+
+namespace verity::import {
+
+namespace fs = std::filesystem;
+
+namespace {
+
+const char* const kUsage =
+    "usage: verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH (--source-dir DIR | --salt-file FILE)\n"
+    "                                   (--to DB.sqlite | --config FILE) [--source eoserv|etheos|reoserv]\n"
+    "                                   [--world-map FILE] [--check | --dry-run] [--report json]\n"
+    "                                   [--report-file FILE] [--backup FILE] [--replace] [--resume]\n"
+    "                                   [--accept-loss | --accept-loss-file FILE]\n"
+    "       --config: a [database] backend = mysql target is loaded in batches; --resume finishes a load\n"
+    "       that stopped. A REOSERV source needs neither --source-dir nor --salt-file\n";
+
+// How a dump: source is made (EOSERV_IMPORT.md 8.2): the SET NAMES header says how its text is encoded, and
+// --hex-blob writes binary values as the 0x literals the reader takes.
+const char* const kDumpCommand =
+    "mysqldump --single-transaction --default-character-set=utf8mb4 --hex-blob --no-tablespaces DBNAME > DUMP.sql";
+
+std::string readFile(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error("cannot read " + path);
+    }
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+std::string utcStamp()
+{
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y%m%dT%H%M%SZ", &tm);
+    return buf;
+}
+
+// A file name as an SQL literal. The connection takes MySQL's text (backslash escapes; db/MysqlDialect.h), so a Windows
+// path is escaped as MySQL would escape it.
+std::string sqlPath(const std::string& path)
+{
+    return db::MysqlLiteral(path, db::FieldKind::Text);
+}
+
+bool yes(std::string v)
+{
+    for (char& c : v) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return v == "yes" || v == "true" || v == "on" || v == "1" || v == "enabled";
+}
+
+// The report written where it was asked for, then the exit code.
+int finish(Report& report, int code, bool json, const std::string& reportFile, const Context& context)
+{
+    report.exitCode = code;
+    const std::string text = report.json();
+    if (!reportFile.empty()) {
+        // Account and character names are in it: the current user's alone (0600; on Windows an owner-only DACL)
+        try {
+            tools::WriteOwnerOnlyFile(reportFile, text, false);
+        } catch (const std::exception& e) {
+            *context.err << "verity-dbtool import-eoserv: the report file: " << e.what() << "\n";
+        }
+    }
+    if (json) {
+        *context.out << text;
+        *context.err << report.summary();
+    } else {
+        *context.out << report.summary();
+    }
+    return code;
+}
+
+std::size_t rowsIn(db::Connection& c, const char* table)
+{
+    const auto r = c.query(std::string("SELECT COUNT(*) FROM ") + table);
+    return r->rows.empty() ? 0 : static_cast<std::size_t>(std::stoll(r->rows[0][0].value_or("0")));
+}
+
+// A recent log in the server folder: a sign that a server may be running on this database (there is no lock file;
+// OPERATING.md: stop the server before an import).
+std::string recentLog(const fs::path& serverFolder)
+{
+    std::error_code ec;
+    const fs::path logs = serverFolder / "logs";
+    if (!fs::is_directory(logs, ec)) {
+        return "";
+    }
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto& entry : fs::directory_iterator(logs, ec)) {
+        const auto when = entry.last_write_time(ec);
+        if (!ec && now - when < std::chrono::minutes(10)) {
+            return entry.path().string();
+        }
+    }
+    return "";
+}
+
+// MariaDB (EOSERV_IMPORT.md 8.4): the converted rows into a SQLite staging file beside the backup, then into the
+// target in batches (Load.h). The staging file of an interrupted run is the same conversion (its name carries the
+// fingerprint), so --resume takes it as it is; it is deleted once the load is done.
+int loadMysql(db::Connection& target, const Converted& rows, const std::optional<db::ImportRun>& pending,
+              bool targetHasRows, long long started, const std::string& backup, Report& report, bool json,
+              const std::string& reportFile, const Context& context)
+{
+    const std::string hex = report.fingerprint.substr(7);
+    const fs::path staging = fs::absolute(backup).parent_path() / ("import-" + hex.substr(0, 16) + ".staging.sqlite");
+    std::error_code ignored;
+    try {
+        if (!pending || !fs::exists(staging)) {
+            fs::remove(staging, ignored);
+            StageConverted(staging.string(), context.sqliteSchema, rows);
+        }
+        db::ImportRun run;
+        if (pending) {
+            run = *pending;
+        } else {
+            if (targetHasRows) {
+                for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
+                                          "endl_import_passwords", "endl_import_runs"}) {
+                    target.exec(std::string("DELETE FROM ") + table);
+                }
+            }
+            run.phase = LoadTables().front().phase;
+            run.runId = db::BeginImportRun(target, report.sourceKind, hex, run.phase, started);
+        }
+        LoadStaged(target, staging.string(), run, LoadOptions{}, static_cast<long long>(std::time(nullptr)));
+    } catch (const std::exception& e) {
+        for (auto& [table, count] : report.counts) {
+            count.written = 0;
+        }
+        report.note = std::string("the load stopped: ") + e.what() +
+                      ". Run the same command again with --resume to finish it; the backup is " + backup;
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    fs::remove(staging, ignored);
+    report.note = pending ? "imported (the interrupted load is finished)" : "imported";
+    return finish(report, kExitDone, json, reportFile, context);
+}
+
+} // namespace
+
+std::unique_ptr<db::Connection> Context::connection(const db::Config& config) const
+{
+    return connect ? connect(config) : db::MakeConnection(config);
+}
+
+std::optional<std::string> Context::environment(const std::string& name) const
+{
+    return env ? env(name) : app::ProcessEnvironment(name);
+}
+
+namespace {
+
+// A carriage return in a secret is nearly always a Windows line ending. verity-dbtool and verity-server drop one at
+// the end of a _FILE, but MariaDB's image keeps it in MARIADB_ROOT_PASSWORD_FILE, so the two would disagree and the
+// login would be refused without saying why. The value itself is never printed.
+void warnOfCarriageReturn(const Context& context, const std::string& where, const std::string& raw,
+                          const std::string& used)
+{
+    if (raw.find('\r') == std::string::npos || context.err == nullptr) {
+        return;
+    }
+    *context.err << "warning: " << where << " holds a carriage return, most likely a Windows line ending. "
+                 << (used.find('\r') == std::string::npos
+                         ? "It is left out here, but MariaDB's own *_FILE settings keep it"
+                         : "It is kept as part of the secret")
+                 << ": save it with a plain newline ending, or none (docs/server/DOCKER.md)\n";
+}
+
+} // namespace
+
+std::optional<std::string> Secret(const Context& context, const std::string& name)
+{
+    if (auto value = context.environment(name)) {
+        warnOfCarriageReturn(context, name, *value, *value);
+        return value;
+    }
+    const auto file = context.environment(name + "_FILE");
+    if (!file || file->empty()) {
+        return std::nullopt;
+    }
+    std::ifstream in(*file, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error(name + "_FILE: cannot read " + *file);
+    }
+    std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string raw = value;
+    if (!value.empty() && value.back() == '\n') {
+        value.pop_back();
+    }
+    if (!value.empty() && value.back() == '\r') {
+        value.pop_back();
+    }
+    warnOfCarriageReturn(context, name + "_FILE (" + *file + ")", raw, value);
+    return value;
+}
+
+int ImportEoserv(const std::vector<std::string>& args, const Context& context)
+{
+    Report report;
+    report.version = context.version;
+    report.mode = "import";
+    std::string from;
+    std::string sourceDir;
+    std::string saltFile;
+    std::string to;
+    std::string config;
+    std::string worldMap;
+    std::string backup;
+    std::string reportFile;
+    bool json = false;
+    bool replace = false;
+    bool acceptLoss = false;
+    bool resume = false;
+    std::string acceptFile;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        auto value = [&](std::string& into) {
+            if (i + 1 >= args.size()) {
+                throw std::invalid_argument(a + " needs a value");
+            }
+            into = args[++i];
+        };
+        try {
+            if (a == "--from") {
+                value(from);
+            } else if (a == "--source") {
+                value(report.sourceKind);
+                if (report.sourceKind != "eoserv" && report.sourceKind != "etheos" && report.sourceKind != "reoserv") {
+                    throw std::invalid_argument("--source is eoserv, etheos or reoserv");
+                }
+            } else if (a == "--source-dir") {
+                value(sourceDir);
+            } else if (a == "--salt-file") {
+                value(saltFile);
+            } else if (a == "--to") {
+                value(to);
+            } else if (a == "--config") {
+                value(config);
+            } else if (a == "--world-map") {
+                value(worldMap);
+            } else if (a == "--backup") {
+                value(backup);
+            } else if (a == "--report-file") {
+                value(reportFile);
+            } else if (a == "--report") {
+                std::string kind;
+                value(kind);
+                if (kind != "json") {
+                    throw std::invalid_argument("--report takes json");
+                }
+                json = true;
+            } else if (a == "--check") {
+                report.mode = report.mode == "dry-run" ? "both" : "check";
+            } else if (a == "--dry-run") {
+                report.mode = report.mode == "check" ? "both" : "dry-run";
+            } else if (a == "--replace") {
+                replace = true;
+            } else if (a == "--resume") {
+                resume = true;
+            } else if (a == "--accept-loss") {
+                acceptLoss = true;
+            } else if (a == "--accept-loss-file") {
+                value(acceptFile);
+            } else {
+                throw std::invalid_argument("unknown argument " + a);
+            }
+        } catch (const std::invalid_argument& e) {
+            *context.err << "verity-dbtool import-eoserv: " << e.what() << "\n" << kUsage;
+            return kExitUsage;
+        }
+    }
+    auto usage = [&](const std::string& why) {
+        *context.err << "verity-dbtool import-eoserv: " << why << "\n" << kUsage;
+        return kExitUsage;
+    };
+    if (report.mode == "both") {
+        return usage("--check and --dry-run cannot both be given");
+    }
+    if (from.empty()) {
+        return usage("--from is needed");
+    }
+    if (acceptLoss && !acceptFile.empty()) {
+        return usage("--accept-loss and --accept-loss-file cannot both be given");
+    }
+    std::vector<AcceptedLoss> accepted;
+    if (!acceptFile.empty()) {
+        try {
+            accepted = ReadAcceptedLosses(readFile(acceptFile), report.tool);
+        } catch (const std::exception& e) {
+            return usage("--accept-loss-file " + acceptFile + ": " + e.what());
+        }
+    }
+    if (to.empty() == config.empty()) {
+        return usage("give the target with --to or --config (one of them)");
+    }
+    const std::string requested = report.sourceKind;
+    // EOSERV and etheos hash with their PasswordSalt, from their config; REOSERV has none (2.1). Without --source,
+    // the source's kind says whether it is needed (below).
+    const bool noSalt = sourceDir.empty() && saltFile.empty();
+    if (noSalt && (requested == "eoserv" || requested == "etheos")) {
+        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
+    }
+    report.sourceKind.clear();
+
+    // -- the source
+    Source source;
+    try {
+        source = ReadSource(from);
+    } catch (const std::exception& e) {
+        report.add(Issue{"source_unreadable", "", "", "", e.what(), {}});
+        report.note = "the source cannot be read";
+        return finish(report, kExitSourceUnknown, json, reportFile, context);
+    }
+    report.sourceEngine = source.engine;
+    if (source.engine == "dump") {
+        // Without its character-set header a dump's text cannot be told apart: UTF-8 read as Windows-1252 would be
+        // carried wrong without a word, so the import stops before it writes anything (EOSERV_IMPORT.md 8.2).
+        const std::string& charset = source.dumpCharset;
+        const bool known = charset == "utf8mb4" || charset == "utf8" || charset == "utf8mb3" || charset == "latin1";
+        if (!known) {
+            *context.err << "verity-dbtool import-eoserv: " << source.path
+                         << (charset.empty() ? " has no character-set header (SET NAMES)"
+                                             : " was made over the " + charset + " character set")
+                         << ", so its text cannot be read safely. Make the dump again with:\n"
+                         << "  " << kDumpCommand << "\n";
+            return kExitUsage;
+        }
+    }
+    if (!DetectSchema(source, requested, report)) {
+        return finish(report, kExitSourceUnknown, json, reportFile, context);
+    }
+    if (noSalt && report.sourceKind != "reoserv") {
+        return usage("give --source-dir (for the source's PasswordSalt) or --salt-file");
+    }
+
+    Options options;
+    options.requestedKind = requested;
+    options.now = static_cast<std::int64_t>(std::time(nullptr));
+    std::string optionText = "kind=" + report.sourceKind + ";";
+    try {
+        if (!saltFile.empty()) {
+            options.salt = readFile(saltFile);
+            while (!options.salt.empty() && (options.salt.back() == '\n' || options.salt.back() == '\r')) {
+                options.salt.pop_back();
+            }
+        }
+        if (!sourceDir.empty()) {
+            if (!fs::is_directory(sourceDir)) {
+                return usage("--source-dir " + sourceDir + " is not a folder");
+            }
+        }
+        if (!sourceDir.empty() && report.sourceKind != "reoserv") {
+            const auto settings = ReadEoservConfig(sourceDir);
+            if (saltFile.empty()) {
+                const auto it = settings.find("PasswordSalt");
+                if (it != settings.end()) {
+                    options.salt = it->second;
+                }
+            }
+            const auto seose = settings.find("SeoseCompat");
+            options.seoseCompat = seose != settings.end() && yes(seose->second);
+        }
+        if (!worldMap.empty()) {
+            options.world = ReadWorldMap(worldMap);
+            optionText += "world=" + readFile(worldMap) + ";";
+        }
+    } catch (const SourceError& e) {
+        report.note = e.what();
+        return finish(report, kExitSourceUnknown, json, reportFile, context);
+    } catch (const std::exception& e) {
+        report.note = e.what();
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    optionText += "salt=" + options.salt + ";seose=" + (options.seoseCompat ? "1" : "0") + ";tool=" + context.version;
+    report.fingerprint = Fingerprint(source, optionText);
+
+    // -- the target
+    db::Config database;
+    report.targetPasswordHash = "unknown";
+    if (!config.empty()) {
+        try {
+            const auto settings =
+                app::LoadSettings(config, [&](const std::string& name) { return context.environment(name); });
+            security::ValidatePolicy(settings.passwords);
+            database = settings.database;
+            options.policy = settings.passwords;
+            report.targetPasswordHash = settings.passwords.scheme == security::Scheme::Argon2id ? "argon2id" : "legacy";
+        } catch (const std::exception& e) {
+            report.note = std::string("settings: ") + e.what();
+            return finish(report, kExitUsage, json, reportFile, context);
+        }
+    } else {
+        database.sqlitePath = to;
+    }
+    options.policy.scheme = security::Scheme::Argon2id;
+    const bool mysql = database.backend == "mysql";
+    report.targetBackend = database.backend;
+    report.targetPath = mysql ? database.database : database.sqlitePath;
+    if (report.targetPasswordHash == "legacy") {
+        report.note = "[security] password_hash is legacy: imported passwords need argon2id (CONFIG.md, Security)";
+        return finish(report, kExitTargetNotReady, json, reportFile, context);
+    }
+    if (!mysql && !fs::is_regular_file(database.sqlitePath)) {
+        report.note =
+            database.sqlitePath + " does not exist: make it with verity-dbtool setup --sqlite " + database.sqlitePath;
+        return finish(report, kExitTargetNotReady, json, reportFile, context);
+    }
+    if (resume && !mysql) {
+        return usage("--resume continues a MariaDB load; a SQLite import is one transaction, with nothing to resume");
+    }
+    std::unique_ptr<db::Connection> target;
+    bool targetHasRows = false;
+    std::optional<db::ImportRun> pending; // a MariaDB load that did not finish
+    try {
+        target = mysql ? context.connection(database) : db::MakeSqliteConnection(database.sqlitePath);
+        target->open();
+        if (mysql && !tools::HasDecode(*target)) {
+            report.note = tools::kNoDecodeMessage;
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (!db::HasPasswordHashColumn(*target)) {
+            report.note = mysql
+                              ? "the target has no endl_accounts.password_hash: make the database with "
+                                "verity-dbtool setup --mysql (or run verity-dbtool upgrade-schema)"
+                              : "the target has no endl_accounts.password_hash: run verity-dbtool upgrade-schema first";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        if (mysql && !(db::HasImportPasswordsTable(*target) && db::HasImportRunsTable(*target))) {
+            report.note = "the target has no import tables: make the database with verity-dbtool setup --mysql, which "
+                          "creates every table, so the server's user needs no CREATE right";
+            return finish(report, kExitTargetNotReady, json, reportFile, context);
+        }
+        const std::string hex = report.fingerprint.substr(7);
+        for (const auto& run : db::ImportRuns(*target)) {
+            if (run.phase != "done") {
+                pending = run;
+            }
+        }
+        if (pending && !replace) {
+            if (!resume) {
+                report.note = "an interrupted load is waiting (run " + std::to_string(pending->runId) + ", at " +
+                              pending->phase + "): rerun with --resume to finish it, or --replace to start again";
+                return finish(report, kExitResume, json, reportFile, context);
+            }
+            if (pending->fingerprint != hex) {
+                report.note = "the interrupted load (run " + std::to_string(pending->runId) +
+                              ") came from another source or other options: --resume continues only the same "
+                              "import; give --replace to start again";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+        }
+        if (pending && replace) {
+            pending.reset(); // started again from the start, after the backup
+        }
+        for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist"}) {
+            targetHasRows = targetHasRows || rowsIn(*target, table) > 0;
+        }
+        if (targetHasRows && !(resume && pending)) {
+            for (const auto& run : db::ImportRuns(*target)) {
+                if (run.fingerprint == hex && run.phase == "done") {
+                    report.note = "the target holds this same import already: nothing to do";
+                    return finish(report, kExitDone, json, reportFile, context);
+                }
+            }
+            if (!replace) {
+                report.note = "the target has rows: give --replace to back it up and empty it first";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+        }
+        if (targetHasRows) {
+            // The original marks a character online while it plays: a server is running on this database.
+            const auto online = target->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
+            if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
+                report.note = "characters are online in the target: stop the server first";
+                return finish(report, kExitTargetNotReady, json, reportFile, context);
+            }
+        }
+    } catch (const std::exception& e) {
+        report.note = std::string("the target: ") + e.what();
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    if (!mysql) {
+        fs::path folder = fs::absolute(database.sqlitePath).parent_path();
+        if (folder.filename() == "data") {
+            folder = folder.parent_path();
+        }
+        const std::string log = recentLog(folder);
+        if (!log.empty()) {
+            *context.err << "warning: " << log
+                         << " changed in the last 10 minutes: stop the server before an import (it keeps no lock)\n";
+        }
+    }
+
+    // -- the conversion
+    options.wrapPasswords = report.mode != "check";
+    Converted rows;
+    try {
+        rows = Convert(source, options, report);
+    } catch (const std::exception& e) {
+        report.note = std::string("the conversion: ") + e.what();
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    if (report.countOf(Severity::Error) > 0) {
+        report.note = "errors in the source: nothing written";
+        for (auto& [table, count] : report.counts) {
+            count.written = 0;
+        }
+        return finish(report, kExitSourceUnknown, json, reportFile, context);
+    }
+    bool losses = report.countOf(Severity::Loss) > 0;
+    if (losses && !acceptFile.empty()) {
+        // every loss must be on the operator's list; then the list stands for --accept-loss. Each loss it covers
+        // names the first entry that does (8.5, accepted_entry).
+        for (Issue& issue : report.issues) {
+            if (SeverityOf(issue.code) != Severity::Loss) {
+                continue;
+            }
+            for (std::size_t i = 0; i < accepted.size(); ++i) {
+                if (accepted[i].covers(issue)) {
+                    issue.accepted = true;
+                    issue.acceptedEntry = i;
+                    break;
+                }
+            }
+            if (!issue.accepted) {
+                report.uncovered.push_back(issue);
+            }
+        }
+        if (report.uncovered.empty()) {
+            acceptLoss = true;
+            report.acceptedBy = acceptFile;
+        }
+    } else if (losses && acceptLoss) {
+        for (Issue& issue : report.issues) {
+            issue.accepted = SeverityOf(issue.code) == Severity::Loss;
+        }
+    }
+    if (report.mode == "check") {
+        const bool stop = losses && !acceptLoss;
+        report.note = !losses ? "checked: nothing written"
+                      : stop  ? "checked: losses found (a dry run lists them the same way); nothing written"
+                              : "checked: losses found, all accepted; nothing written";
+        if (stop && !acceptFile.empty()) {
+            report.note = "checked: " + std::to_string(report.uncovered.size()) + " loss(es) not in " + acceptFile +
+                          "; nothing written";
+        }
+        return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
+    }
+    if (report.mode == "dry-run") {
+        // The whole conversion into a temporary database, then deleted: the rows must go in as the target takes them.
+        // Its name draws from std::random_device: std::rand() is unseeded, so two dry runs started in the same second
+        // (two operators, or the tests' processes) took the same file and the second failed.
+        std::random_device random;
+        const fs::path temp =
+            fs::temp_directory_path() /
+            ("verity-import-" + utcStamp() + "-" + std::to_string(random()) + std::to_string(random()) + ".sqlite");
+        try {
+            StageConverted(temp.string(), context.sqliteSchema, rows);
+            fs::remove(temp);
+        } catch (const std::exception& e) {
+            std::error_code ignored;
+            fs::remove(temp, ignored);
+            report.note = std::string("the dry run's database: ") + e.what();
+            return finish(report, kExitRuntime, json, reportFile, context);
+        }
+        const bool stop = losses && !acceptLoss;
+        report.note = stop ? "nothing written (dry run). To import with these losses: add --accept-loss"
+                           : "nothing written (dry run)";
+        if (stop && !acceptFile.empty()) {
+            report.note = "nothing written (dry run): " + std::to_string(report.uncovered.size()) +
+                          " loss(es) not in " + acceptFile;
+        }
+        return finish(report, stop ? kExitLoss : kExitDone, json, reportFile, context);
+    }
+    if (losses && !acceptLoss) {
+        for (auto& [table, count] : report.counts) {
+            count.written = 0;
+        }
+        report.note = acceptFile.empty()
+                          ? "losses found: nothing written. Read them (a --dry-run lists them), then add --accept-loss"
+                          : "losses found: nothing written. " + std::to_string(report.uncovered.size()) +
+                                " of them are not in " + acceptFile;
+        return finish(report, kExitLoss, json, reportFile, context);
+    }
+    // -- the import: a backup first
+    if (backup.empty()) {
+        backup = (fs::path("backups") / ("import-" + utcStamp() + (mysql ? ".sql" : ".sqlite"))).string();
+    }
+    if (fs::exists(backup)) {
+        return usage("the backup file " + backup + " exists already: give a new one with --backup");
+    }
+    try {
+        const fs::path parent = fs::absolute(backup).parent_path();
+        fs::create_directories(parent);
+        if (mysql) {
+            BackupMysql(*target, backup);
+        } else {
+            target->exec("VACUUM INTO " + sqlPath(backup));
+        }
+        report.targetBackup = backup;
+    } catch (const std::exception& e) {
+        report.note = std::string("the backup: ") + e.what() + ": nothing written";
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    const auto started = static_cast<long long>(std::time(nullptr));
+    if (mysql) {
+        return loadMysql(*target, rows, pending, targetHasRows, started, backup, report, json, reportFile, context);
+    }
+    // SQLite: one transaction, all or nothing
+    try {
+        db::CreateImportTables(*target);
+        target->exec("BEGIN");
+        if (targetHasRows) {
+            for (const char* table : {"endl_accounts", "endl_characters", "endl_guilds", "endl_banlist",
+                                      "endl_import_passwords", "endl_import_runs"}) {
+                target->exec(std::string("DELETE FROM ") + table);
+            }
+        }
+        WriteConverted(*target, rows);
+        db::RecordImportRun(*target, report.sourceKind, report.fingerprint.substr(7), started,
+                            static_cast<long long>(std::time(nullptr)));
+        target->exec("COMMIT");
+    } catch (const std::exception& e) {
+        try {
+            target->exec("ROLLBACK");
+        } catch (const std::exception&) {
+        }
+        for (auto& [table, count] : report.counts) {
+            count.written = 0;
+        }
+        report.note = std::string("the import failed and was rolled back: ") + e.what() + "; the backup is " + backup;
+        return finish(report, kExitRuntime, json, reportFile, context);
+    }
+    report.note = "imported";
+    return finish(report, kExitDone, json, reportFile, context);
+}
+
+int SetPassword(const std::vector<std::string>& args, const Context& context)
+{
+    std::string config;
+    std::vector<std::string> positional;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--config" && i + 1 < args.size()) {
+            config = args[++i];
+        } else if (args[i].rfind("--", 0) == 0) {
+            *context.err << "verity-dbtool set-password: unknown argument " << args[i]
+                         << " (the password is read from stdin or VERITY_SET_PASSWORD_FILE, never an argument)\n";
+            return kExitUsage;
+        } else {
+            positional.push_back(args[i]);
+        }
+    }
+    const std::size_t wanted = config.empty() ? 2 : 1;
+    if (positional.size() != wanted) {
+        *context.err << "usage: verity-dbtool set-password (<db.sqlite> | --config FILE) <account>\n"
+                        "       the password: the first line of stdin, or the file VERITY_SET_PASSWORD_FILE names; "
+                        "never an argument\n";
+        return kExitUsage;
+    }
+    try {
+        db::Config database;
+        security::PasswordPolicy policy;
+        if (!config.empty()) {
+            const auto settings = app::LoadSettings(config);
+            security::ValidatePolicy(settings.passwords);
+            database = settings.database;
+            policy = settings.passwords;
+        } else {
+            database.sqlitePath = positional.front();
+        }
+        policy.scheme = security::Scheme::Argon2id;
+        if (database.backend == "sqlite" && !fs::is_regular_file(database.sqlitePath)) {
+            *context.err << "verity-dbtool set-password: " << database.sqlitePath << " does not exist\n";
+            return kExitTargetNotReady;
+        }
+        std::string password;
+        if (const char* file = std::getenv("VERITY_SET_PASSWORD_FILE"); file != nullptr && *file != '\0') {
+            std::istringstream lines(readFile(file));
+            std::getline(lines, password);
+        } else if (context.in != nullptr) {
+            std::getline(*context.in, password);
+        }
+        while (!password.empty() && (password.back() == '\r' || password.back() == '\n')) {
+            password.pop_back();
+        }
+        // The original's rule, as every argon2id password (CONFIG.md, Security)
+        const std::string sanitized = OriginalSanitize(password);
+        if (sanitized.empty()) {
+            *context.err << "verity-dbtool set-password: no password read (or only characters the original drops)\n";
+            return kExitUsage;
+        }
+        auto c = db::MakeConnection(database);
+        c->open();
+        if (!db::HasPasswordHashColumn(*c)) {
+            *context.err << "verity-dbtool set-password: no password_hash column: run upgrade-schema first\n";
+            return kExitTargetNotReady;
+        }
+        const std::string account = OriginalSanitize(positional.back());
+        const auto found = c->query("SELECT ident FROM endl_accounts WHERE account = " +
+                                    db::MysqlLiteral(account, db::FieldKind::Text));
+        if (found->rows.empty()) {
+            *context.err << "verity-dbtool set-password: no account " << account << "\n";
+            return kExitRuntime;
+        }
+        const std::string ident = found->rows[0][0].value_or("0");
+        c->exec("UPDATE endl_accounts SET password = '', password_hash = " +
+                db::MysqlLiteral(security::Hash(sanitized, policy), db::FieldKind::Text) + " WHERE ident = " + ident);
+        if (db::HasImportPasswordsTable(*c)) {
+            c->exec("DELETE FROM endl_import_passwords WHERE ident_account = " + ident);
+        }
+        *context.out << "set-password: " << account << " has a new password\n";
+        return kExitDone;
+    } catch (const std::exception& e) {
+        *context.err << "verity-dbtool set-password: " << e.what() << "\n";
+        return kExitRuntime;
+    }
+}
+
+int BanAccount(const std::vector<std::string>& args, const Context& context, bool ban)
+{
+    const char* const name = ban ? "ban-account" : "unban-account";
+    std::string config;
+    std::vector<std::string> positional;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (args[i] == "--config" && i + 1 < args.size()) {
+            config = args[++i];
+        } else if (args[i].rfind("--", 0) == 0) {
+            *context.err << "verity-dbtool " << name << ": unknown argument " << args[i] << "\n";
+            return kExitUsage;
+        } else {
+            positional.push_back(args[i]);
+        }
+    }
+    if (positional.size() != (config.empty() ? 2U : 1U)) {
+        *context.err << "usage: verity-dbtool " << name << " (<db.sqlite> | --config FILE) <account>\n";
+        return kExitUsage;
+    }
+    try {
+        db::Config database;
+        if (!config.empty()) {
+            database = app::LoadSettings(config).database;
+        } else {
+            database.sqlitePath = positional.front();
+        }
+        if (database.backend == "sqlite" && !fs::is_regular_file(database.sqlitePath)) {
+            *context.err << "verity-dbtool " << name << ": " << database.sqlitePath << " does not exist\n";
+            return kExitTargetNotReady;
+        }
+        auto c = db::MakeConnection(database);
+        c->open();
+        // The same rule as the import: the original keeps no lock, so a character marked online is the sign of a
+        // running server, which keeps the account in memory and would not see the change.
+        const auto online = c->query("SELECT COUNT(*) FROM endl_characters WHERE online <> 0");
+        if (!online->rows.empty() && online->rows[0][0].value_or("0") != "0") {
+            *context.err << "verity-dbtool " << name
+                         << ": characters are online in the target: stop the server first\n";
+            return kExitTargetNotReady;
+        }
+        if (database.backend == "sqlite") {
+            fs::path folder = fs::absolute(database.sqlitePath).parent_path();
+            if (folder.filename() == "data") {
+                folder = folder.parent_path();
+            }
+            const std::string log = recentLog(folder);
+            if (!log.empty()) {
+                *context.err << "warning: " << log
+                             << " changed in the last 10 minutes: stop the server first (it keeps no lock)\n";
+            }
+        }
+        // the account as the original stores and looks it up (Db_SanitizeString)
+        const std::string account = OriginalSanitize(positional.back());
+        const auto found = c->query("SELECT ident, banned FROM endl_accounts WHERE account = " +
+                                    db::MysqlLiteral(account, db::FieldKind::Text));
+        if (account.empty() || found->rows.empty()) {
+            *context.err << "verity-dbtool " << name << ": no account "
+                         << (account.empty() ? positional.back() : account) << "\n";
+            return kExitRuntime;
+        }
+        const bool wasBanned = std::stoll(found->rows[0][1].value_or("0")) > 0;
+        if (wasBanned == ban) {
+            *context.out << name << ": " << account << (ban ? " is banned already" : " is not banned") << "\n";
+            return kExitDone;
+        }
+        c->exec(std::string("UPDATE endl_accounts SET banned = ") + (ban ? "1" : "0") +
+                " WHERE ident = " + found->rows[0][0].value_or("0"));
+        *context.out << name << ": " << account << (ban ? " is banned: the login refuses it" : " is no longer banned")
+                     << "\n";
+        return kExitDone;
+    } catch (const std::exception& e) {
+        *context.err << "verity-dbtool " << name << ": " << e.what() << "\n";
+        return kExitRuntime;
+    }
+}
+
+} // namespace verity::import

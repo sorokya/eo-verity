@@ -55,6 +55,20 @@ if(TARGET verity_vcl)
     endif()
     gtest_discover_tests(server_tests DISCOVERY_TIMEOUT 60)
 
+    # The import from EOSERV, etheos and REOSERV (docs/server/EOSERV_IMPORT.md): each mapping, the carried password,
+    # the report.
+    add_executable(import_tests db/import_eoserv_test.cpp db/import_reoserv_test.cpp db/import_command_test.cpp
+        db/import_load_test.cpp db/setup_test.cpp security/import_password_test.cpp
+        $<TARGET_OBJECTS:verity_test_no_dialogs>)
+    target_link_libraries(import_tests PRIVATE verity_import verity_vcl verity_schema GTest::gtest GTest::gtest_main)
+    target_compile_definitions(import_tests PRIVATE
+        VERITY_IMPORT_REPORT_SCHEMA="${PROJECT_SOURCE_DIR}/docs/server/import-report.schema.json"
+        VERITY_ACCEPT_LOSS_SCHEMA="${PROJECT_SOURCE_DIR}/docs/server/accept-loss.schema.json"
+        VERITY_IMPORT_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/import/db")
+    verity_strict_warnings(import_tests)
+    verity_semantics(import_tests)
+    gtest_discover_tests(import_tests DISCOVERY_TIMEOUT 60)
+
     # The game timer's tick schedule, two of whose tests measure real time (TimerService.*): each runs alone, as a
     # busy host's other tests (ctest -j, world_tests above all) would move the ticks they measure.
     add_executable(timer_tests app/timer_test.cpp $<TARGET_OBJECTS:verity_test_no_dialogs>)
@@ -88,6 +102,7 @@ if(TARGET verity_vcl)
     # listener, port, game data or other process. The developer suite's core (docs/server/BUILD.md).
     add_executable(world_tests world/World.cpp world/WorldData.cpp world/Protocol.cpp world/Flows.cpp world/Game.cpp
         world/account_test.cpp world/db_error_test.cpp world/game_test.cpp world/v03_game_test.cpp world/v03_create_test.cpp world/v03_player_test.cpp world/v03_items_test.cpp world/v03_screen_test.cpp world/v03_shop_test.cpp world/v03_lookup_test.cpp world/quirks_test.cpp world/v03_tp_test.cpp world/activity_test.cpp
+        world/import_login_test.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/MainFormLoader.cpp ${PROJECT_SOURCE_DIR}/server/src/app/TestHooks.cpp
         ${PROJECT_SOURCE_DIR}/server/src/app/ZeroedHeap.cpp
         $<TARGET_OBJECTS:verity_test_no_dialogs>)

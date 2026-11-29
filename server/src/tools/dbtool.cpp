@@ -17,6 +17,18 @@
 //   verity-dbtool restore-accounts <target> <file>              endl_accounts from such a backup again
 // Only counts are printed, never a password or a hash.
 //
+// Moving from EOSERV or etheos (docs/server/EOSERV_IMPORT.md, docs/MIGRATING_FROM_EOSERV.md):
+//   verity-dbtool setup --sqlite <db.sqlite> [--check]   a new database with the import tables (an existing one
+//                                                         is checked, never changed)
+//   verity-dbtool setup --mysql --user NAME ...           a MariaDB database, every table, and a user with SELECT,
+//                                                         INSERT, UPDATE and DELETE only (tools/Setup.h)
+//   verity-dbtool import-eoserv --from sqlite:PATH|dump:PATH ... --to <db.sqlite> | --config FILE
+//                                                         the source's accounts, characters, guilds and bans
+//                                                         (--check, --dry-run, --report json; exit codes 0-6)
+//   verity-dbtool set-password <target> <account>         a new password from stdin or VERITY_SET_PASSWORD_FILE
+//   verity-dbtool ban-account <target> <account>          the original's permanent account ban (banned = 1);
+//   verity-dbtool unban-account <target> <account>        unban-account lifts it. Both need the server stopped
+//
 // The dump is parsed, not run: only INSERT statements are taken (CREATE/DROP/LOCK and comments are skipped), and
 // they go through the same MySQL dialect translation the server uses, into tables that apply MySQL's storage rules.
 #include "app/Seh.h"
@@ -25,6 +37,10 @@
 #include "db/MysqlDialect.h"
 #include "db/PasswordStore.h"
 #include "resume/Resume.h"
+#include "tools/Setup.h"
+#include "tools/import/Command.h"
+#include "tools/import/Report.h"
+#include "tools/import/Source.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -35,11 +51,13 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
 
 extern const char* const kVeritySqliteSchema; // generated from server/sql/schema.sqlite.sql
+extern const char* const kVerityMysqlSchema;  // generated from server/sql/schema.mysql.sql
 
 namespace {
 
@@ -56,232 +74,57 @@ std::string readFile(const std::string& path)
     return s.str();
 }
 
-// Splits SQL text into statements at ';' outside literals and comments (MySQL rules: backslash escapes in quotes,
-// -- and # line comments, /* */ comments; /*! ... */ version comments are dropped too).
+// The dump's statements and INSERTs, read as import-eoserv reads them (tools/import/Source.h).
 std::vector<std::string> splitStatements(const std::string& text)
 {
-    std::vector<std::string> out;
-    std::string current;
-    std::size_t i = 0;
-    while (i < text.size()) {
-        const char c = text[i];
-        if (c == '\'' || c == '"' || c == '`') {
-            const char quote = c;
-            current += c;
-            ++i;
-            while (i < text.size()) {
-                const char d = text[i];
-                current += d;
-                ++i;
-                if (d == '\\' && quote != '`' && i < text.size()) {
-                    current += text[i];
-                    ++i;
-                    continue;
-                }
-                if (d == quote) {
-                    if (i < text.size() && text[i] == quote) {
-                        current += text[i];
-                        ++i;
-                        continue;
-                    }
-                    break;
-                }
-            }
-            continue;
-        }
-        if ((c == '-' && i + 1 < text.size() && text[i + 1] == '-') || c == '#') {
-            while (i < text.size() && text[i] != '\n') {
-                ++i;
-            }
-            continue;
-        }
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            const std::size_t end = text.find("*/", i + 2);
-            i = end == std::string::npos ? text.size() : end + 2;
-            continue;
-        }
-        if (c == ';') {
-            out.push_back(current);
-            current.clear();
-            ++i;
-            continue;
-        }
-        current += c;
-        ++i;
-    }
-    out.push_back(current);
-    std::vector<std::string> nonEmpty;
-    for (auto& s : out) {
-        if (s.find_first_not_of(" \t\r\n") != std::string::npos) {
-            nonEmpty.push_back(s);
-        }
-    }
-    return nonEmpty;
+    return verity::import::SplitStatements(text);
 }
 
 bool startsWithWord(const std::string& s, const char* word)
 {
-    const std::size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) {
-        return false;
-    }
-    std::size_t n = 0;
-    while (word[n] != '\0') {
-        if (a + n >= s.size() || std::toupper(static_cast<unsigned char>(s[a + n])) != word[n]) {
-            return false;
-        }
-        ++n;
-    }
-    return true;
+    return verity::import::StartsWithWord(s, word);
 }
 
-// The table an INSERT writes ("INSERT INTO `t` ..." or "INSERT INTO t ...").
 std::string insertTable(const std::string& s)
 {
-    std::size_t i = s.find_first_not_of(" \t\r\n");
-    i = s.find("INTO", i);
-    if (i == std::string::npos) {
-        i = s.find("into");
-    }
-    i = s.find_first_not_of(" \t\r\n", i + 4);
-    std::string name;
-    if (s[i] == '`') {
-        const std::size_t end = s.find('`', i + 1);
-        name = s.substr(i + 1, end - i - 1);
-    } else {
-        while (i < s.size() && (std::isalnum(static_cast<unsigned char>(s[i])) != 0 || s[i] == '_' || s[i] == '.')) {
-            name += s[i++];
-        }
-    }
-    const std::size_t dot = name.rfind('.');
-    return dot == std::string::npos ? name : name.substr(dot + 1);
+    return verity::import::InsertTable(s);
 }
 
-// The columns an INSERT names ("INSERT INTO `t` (`a`,`b`) VALUES ..."); none for one without a column list, as
-// mysqldump writes them.
 std::vector<std::string> insertColumns(const std::string& s)
 {
-    std::size_t values = s.find("VALUES");
-    if (values == std::string::npos) {
-        values = s.find("values");
-    }
-    const std::size_t open = s.find('(');
-    if (values == std::string::npos || open == std::string::npos || open > values) {
-        return {};
-    }
-    std::vector<std::string> columns;
-    std::string name;
-    for (std::size_t i = open + 1; i < values && s[i] != ')'; ++i) {
-        if (s[i] == ',') {
-            columns.push_back(name);
-            name.clear();
-        } else if (s[i] != '`' && std::isspace(static_cast<unsigned char>(s[i])) == 0) {
-            name += s[i];
-        }
-    }
-    if (!name.empty()) {
-        columns.push_back(name);
-    }
-    return columns;
+    return verity::import::InsertColumns(s);
 }
 
-// The value tuples of an INSERT ... VALUES (...),(...) with MySQL literals: NULL, numbers, 'strings', 0xHEX.
 std::vector<Row> insertRows(const std::string& s)
 {
-    std::vector<Row> rows;
-    std::size_t i = s.find("VALUES");
-    if (i == std::string::npos) {
-        i = s.find("values");
+    return verity::import::InsertRows(s);
+}
+
+// A file or database a command needs is not there: the exit codes import-eoserv gives a missing input
+// (EOSERV_IMPORT.md 8.6), 5 for what a command reads from and 4 for the database it changes. Each is checked before
+// anything is opened, as SQLite would make an empty database at a path that has none.
+class MissingInput : public std::runtime_error {
+public:
+    MissingInput(const std::string& what, int code) : std::runtime_error(what), code_(code) {}
+    int code() const { return code_; }
+
+private:
+    int code_;
+};
+
+void needInput(const std::string& path, const char* what)
+{
+    if (!std::filesystem::is_regular_file(path)) {
+        throw MissingInput(std::string(what) + " " + path + " does not exist", verity::import::kExitSourceUnknown);
     }
-    if (i == std::string::npos) {
-        return rows;
+}
+
+void needTarget(const std::string& path)
+{
+    if (!std::filesystem::is_regular_file(path)) {
+        throw MissingInput("the database " + path + " does not exist: make it with verity-dbtool init or setup",
+                           verity::import::kExitTargetNotReady);
     }
-    i += 6;
-    auto skip = [&] {
-        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i])) != 0) {
-            ++i;
-        }
-    };
-    for (;;) {
-        skip();
-        if (i >= s.size() || s[i] != '(') {
-            break;
-        }
-        ++i;
-        Row row;
-        for (;;) {
-            skip();
-            if (s[i] == '\'' || s[i] == '"') {
-                const char quote = s[i++];
-                std::string v;
-                while (i < s.size()) {
-                    const char d = s[i];
-                    if (d == '\\' && i + 1 < s.size()) {
-                        const char e = s[i + 1];
-                        v += e == '0'   ? '\0'
-                             : e == 'n' ? '\n'
-                             : e == 'r' ? '\r'
-                             : e == 't' ? '\t'
-                             : e == 'Z' ? '\x1A'
-                             : e == 'b' ? '\b'
-                                        : e;
-                        i += 2;
-                        continue;
-                    }
-                    if (d == quote) {
-                        if (i + 1 < s.size() && s[i + 1] == quote) {
-                            v += quote;
-                            i += 2;
-                            continue;
-                        }
-                        ++i;
-                        break;
-                    }
-                    v += d;
-                    ++i;
-                }
-                row.emplace_back(v);
-            } else if (s.compare(i, 4, "NULL") == 0) {
-                row.emplace_back(std::nullopt);
-                i += 4;
-            } else if (s.compare(i, 2, "0x") == 0) {
-                i += 2;
-                std::string v;
-                while (i + 1 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i])) != 0) {
-                    v += static_cast<char>(std::stoi(s.substr(i, 2), nullptr, 16));
-                    i += 2;
-                }
-                row.emplace_back(v);
-            } else {
-                std::string v;
-                while (i < s.size() && s[i] != ',' && s[i] != ')') {
-                    v += s[i++];
-                }
-                while (!v.empty() && std::isspace(static_cast<unsigned char>(v.back())) != 0) {
-                    v.pop_back();
-                }
-                row.emplace_back(v);
-            }
-            skip();
-            if (s[i] == ',') {
-                ++i;
-                continue;
-            }
-            if (s[i] == ')') {
-                ++i;
-                break;
-            }
-            throw std::runtime_error("unreadable VALUES near: " + s.substr(i, 40));
-        }
-        rows.push_back(std::move(row));
-        skip();
-        if (i < s.size() && s[i] == ',') {
-            ++i;
-            continue;
-        }
-        break;
-    }
-    return rows;
 }
 
 void init(const std::string& path)
@@ -373,8 +216,8 @@ Target target(const std::vector<std::string>& args)
         database.sqlitePath = positional.front();
         positional.erase(positional.begin());
     }
-    if (database.backend == "sqlite" && !std::filesystem::is_regular_file(database.sqlitePath)) {
-        throw std::runtime_error(database.sqlitePath + " does not exist");
+    if (database.backend == "sqlite") {
+        needTarget(database.sqlitePath);
     }
     t.connection = verity::db::MakeConnection(database);
     t.connection->open();
@@ -419,6 +262,7 @@ int passwordCommand(const std::vector<std::string>& args)
         return 0;
     }
     if (args[0] == "restore-accounts" && t.rest.size() == 1) {
+        needInput(t.rest[0], "the backup file");
         const std::size_t rows = verity::db::RestoreAccounts(*t.connection, readFile(t.rest[0]));
         std::printf("restored %zu accounts\n", rows);
         return 0;
@@ -444,6 +288,7 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "import") {
+        needInput(args[1], "the dump");
         init(args[2]);
         auto c = verity::db::MakeSqliteConnection(args[2]);
         c->open();
@@ -466,6 +311,7 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "export") {
+        needInput(args[1], "the database");
         auto c = verity::db::MakeSqliteConnection(args[1]);
         c->open();
         std::ofstream out(args[2], std::ios::binary);
@@ -490,6 +336,8 @@ int run(const std::vector<std::string>& args)
         return 0;
     }
     if (args.size() == 3 && args[0] == "verify") {
+        needInput(args[1], "the dump");
+        needInput(args[2], "the database");
         std::map<std::string, std::vector<Row>> dump;
         for (const auto& statement : splitStatements(readFile(args[1]))) {
             if (startsWithWord(statement, "INSERT")) {
@@ -518,19 +366,66 @@ int run(const std::vector<std::string>& args)
         std::printf(problems == 0 ? "verify: OK\n" : "verify: %d rows differ\n", problems);
         return problems == 0 ? 0 : 1;
     }
+    if (!args.empty() && (args[0] == "import-eoserv" || args[0] == "setup" || args[0] == "set-password" ||
+                          args[0] == "ban-account" || args[0] == "unban-account")) {
+        verity::import::Context context{
+            VERITY_VERSION, kVeritySqliteSchema, &std::cout, &std::cerr, &std::cin, {}, {}, {}};
+        context.mysqlSchema = kVerityMysqlSchema;
+        const std::vector<std::string> rest(args.begin() + 1, args.end());
+        if (args[0] == "import-eoserv") {
+            return verity::import::ImportEoserv(rest, context);
+        }
+        if (args[0] == "setup") {
+            return verity::tools::Setup(rest, context);
+        }
+        if (args[0] == "set-password") {
+            return verity::import::SetPassword(rest, context);
+        }
+        return verity::import::BanAccount(rest, context, args[0] == "ban-account");
+    }
     if (!args.empty() &&
         (args[0] == "upgrade-schema" || args[0] == "migrate-passwords" || args[0] == "restore-accounts")) {
         if (const int code = passwordCommand(args); code >= 0) {
             return code;
         }
     }
-    std::fprintf(stderr, "usage: verity-dbtool init <db> | import <dump.sql> <db> | export <db> <out.sql> | "
-                         "verify <dump.sql> <db>\n"
-                         "       verity-dbtool upgrade-schema <target> | migrate-passwords <target> --backup <file> | "
-                         "restore-accounts <target> <file>\n"
-                         "       <target>: <db.sqlite> or --config FILE\n"
-                         "       verity-dbtool --version\n");
+    std::fprintf(
+        stderr,
+        "usage: verity-dbtool init <db> | import <dump.sql> <db> | export <db> <out.sql> | "
+        "verify <dump.sql> <db>\n"
+        "       verity-dbtool upgrade-schema <target> | migrate-passwords <target> --backup <file> | "
+        "restore-accounts <target> <file>\n"
+        "       verity-dbtool setup --sqlite <db> [--check] | setup --mysql --user <name> ... | import-eoserv ...\n"
+        "       verity-dbtool set-password <target> <account>\n"
+        "       verity-dbtool ban-account <target> <account> | unban-account <target> <account>\n"
+        "       <target>: <db.sqlite> or --config FILE\n"
+        "       verity-dbtool --version\n");
     return 2;
+}
+
+} // namespace
+
+namespace {
+
+// Every command ends with "exit N", so what it did needs no `echo $?` (docs/MIGRATING_FROM_EOSERV.md): on stdout, or
+// on stderr after the summary when import-eoserv --report json keeps stdout for the JSON report (its exit_code). A
+// usage error ends with it too. Only --version is left alone: it prints the version and nothing else, which
+// tools/release.py reads.
+enum class ExitLine { None, Stdout, Stderr };
+
+ExitLine exitLineOf(const std::vector<std::string>& args)
+{
+    if (args.size() == 1 && args[0] == "--version") {
+        return ExitLine::None;
+    }
+    if (!args.empty() && args[0] == "import-eoserv") {
+        for (std::size_t i = 1; i + 1 < args.size(); ++i) {
+            if (args[i] == "--report" && args[i + 1] == "json") {
+                return ExitLine::Stderr;
+            }
+        }
+    }
+    return ExitLine::Stdout;
 }
 
 } // namespace
@@ -538,10 +433,26 @@ int run(const std::vector<std::string>& args)
 int main(int argc, char** argv)
 {
     verity::app::InstallCrashReporting(); // a crash logs and exits, never a dialog
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    int code = 1;
     try {
-        return run(std::vector<std::string>(argv + 1, argv + argc));
+        code = run(args);
+    } catch (const MissingInput& e) {
+        std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
+        code = e.code();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "verity-dbtool: %s\n", e.what());
-        return 1;
+        code = 1;
     }
+    if (const ExitLine line = exitLineOf(args); line != ExitLine::None) {
+        // after everything else the command wrote, on either stream
+        std::cout.flush();
+        std::cerr.flush();
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::FILE* stream = line == ExitLine::Stdout ? stdout : stderr;
+        std::fprintf(stream, "exit %d\n", code);
+        std::fflush(stream);
+    }
+    return code;
 }

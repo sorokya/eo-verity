@@ -49,6 +49,9 @@
 -        if (players->GetActiveCount() > 1)
 +        if (players->GetActiveCount() > 1 && verity::port::LicenceRequired())
 
+@@ Packets.cpp A-IMPORTPW
++        verity::port::CheckImportedPassword(GUI->myquery, query_result->data, login_password); // A-IMPORTPW
+
 @@ Packets.cpp A-PWHASH
 -            "SELECT ident, account, DECODE(password,'eoeokeyendl') as password, type, signup, serial_c, serial_h, "
 +            String("SELECT ident, account, DECODE(password,'eoeokeyendl') as password, ") +

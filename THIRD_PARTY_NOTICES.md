@@ -12,7 +12,9 @@ tools package) or is only used to build or test it.
 | --- | --- | --- | --- |
 | TinySoundFont 0.9 (`tsf.h`), Bernhard Schelling, based on SFZero by Steve Folta | `platform/third_party/tinysoundfont/` | MIT (text in `LICENSE` there) | yes, compiled into the web client |
 | TinyMidiLoader 0.7 (`tml.h`), Bernhard Schelling | same folder | zlib (text at the top of `tml.h`) | yes, compiled into the web client |
+| crypt_blowfish 1.3 (`crypt_blowfish.c`, `crypt_blowfish.h`), Solar Designer, from https://www.openwall.com/crypt/ (`crypt_blowfish-1.3.tar.gz`, SHA-256 in `README.md` there), unchanged | `server/src/security/third_party/crypt_blowfish/` | public domain, with a fallback licence permitting redistribution and use with or without modification (text at the top of each file) | yes, compiled into the server and `verity-dbtool` (the check of imported etheos bcrypt passwords) |
 | The `vcpkg-boost` helper port, adapted from Microsoft's vcpkg | `cmake/vcpkg-overlay/ports/vcpkg-boost/` | MIT (vcpkg's; its `LICENSE.txt` is installed with the port) | no (build only) |
+| EOSERV's database schema scripts (`install.sql` and two upgrades), Julian Smythe, from https://github.com/eoserv/eoserv at `7025373`; etheos's (`install.sql` and one upgrade), from https://github.com/ethanmoffat/etheos at `d6b6395`; REOSERV's (`data/migrations/0001-bootstrap.sqlite.sql`, `0001-bootstrap.mysql.sql` and `0003-unique-character-name.sql`, as `reoserv-*.sql`), Richard Leek, from https://github.com/sorokya/reoserv at `f5c6b3b`. Line endings changed to LF, otherwise unchanged | `tests/fixtures/import/db/` | zlib (text in `LICENSE-eoserv.txt` and `LICENSE-etheos.txt` there); REOSERV's MIT (text in `LICENSE-reoserv.txt`) | no (tests only: the import tests build their source databases from them) |
 
 ## Downloaded by the build
 
