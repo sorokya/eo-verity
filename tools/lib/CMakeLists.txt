@@ -10,6 +10,7 @@ add_library(verity_toollib STATIC
     src/Config.cpp
     src/Diff.cpp
     src/EoNumber.cpp
+    src/EoPacket.cpp
     src/Fingerprint.cpp
     src/Issues.cpp
     src/Json.cpp
@@ -39,6 +40,7 @@ if(VERITY_BUILD_TESTS)
         tests/config_test.cpp
         tests/diff_test.cpp
         tests/eonumber_test.cpp
+        tests/eopacket_test.cpp
         tests/fingerprint_test.cpp
         tests/issues_test.cpp
         tests/json_test.cpp

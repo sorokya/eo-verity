@@ -16,7 +16,7 @@ that code runs on Windows, Linux and Docker, from clang, MSVC and gcc, and behav
 | database | `server/src/db/` | The `Db` interface behind `TQuery`: SQLite (default) or MariaDB/MySQL. The game's SQL text is unchanged. On SQLite, `MysqlDialect` translates the MySQL 4/5 text the statements use (S-SQL), and `Sqlite.cpp` registers the MySQL functions and collation they need (`ENCODE`/`DECODE` from `MysqlCrypt`, `MYSQL_CI`, ...). `PasswordStore` and `security/` hold the opt-in password hashing. |
 | resume | `server/src/resume/` | The seamless reconnect for WebSocket clients (A-RESUME, PROTOCOL-EXT.md). WebSocket text frames carry its messages, which the game never sees. It issues and checks tokens (stored as SHA-256 in `endl_resume_tokens`) and the content ids. A valid resume grants one password-free LOGIN to the token's account; the units reach it through `verity::port` (`vcl/PortResume.cpp`). |
 | application | `server/src/app/` | `main.cpp` builds the runtime in the order `Application->CreateForm` did, then runs the loop. `Settings` reads `config/verity.ini` (CONFIG.md). `Timers` is the `TTimer` stand-in (S-TIMER). `Console` replaces the window. `Seh` turns access violations into the exceptions BCB5 raised (S-AV). `ZeroedHeap` makes every allocation start zeroed, as the BCB5 heap's fresh pages did (S-UNINIT). `TestHooks` is the lockstep replay's control surface, in test builds only. |
-| tools | `server/src/tools/`, `server/tools/` | `verity-dbtool` (init, import/export/verify a MySQL dump, upgrade-schema, migrate-passwords, restore-accounts). Python: `packet_tests.py`, `oracle_replay.py`, `replay_coverage.py`, `fuzz_packets.py`. C++ developer tools in `tools/`: `verity-check` (the gate), `verity-gen-schema` (the schemas), `verity-inventory` (INVENTORY.md, FEATURES.md), `verity-source-ledger` (the ported units against the archive, by adaptations.ledger). |
+| tools | `server/src/tools/`, `server/tools/` | `verity-dbtool` (init, import/export/verify a MySQL dump, upgrade-schema, migrate-passwords, restore-accounts). Python: `packet_tests.py`, `oracle_replay.py`, `fuzz_packets.py`. C++ developer tools in `tools/`: `verity-check` (the gate), `verity-gen-schema` (the schemas), `verity-inventory` (INVENTORY.md, FEATURES.md), `verity-source-ledger` (the ported units against the archive, by adaptations.ledger), `verity-replay-coverage` (features_status.tsv from matched replays). |
 
 ## Threads
 
@@ -84,7 +84,8 @@ The server folder has the original's layout: `config/`, `maps/`, `pub/`, `quests
     timer one firing at a time.
   - The server must send every byte the original sent, and hold the original's RNG state before every firing.
   - `test.*` console commands drive it. They exist only in that build.
-- **`replay_coverage.py`:** marks in FEATURES.md the rows a matched replay reached.
+- **`verity-replay-coverage`** (tools/coverage)**:** marks in features_status.tsv the FEATURES.md rows a matched
+  replay reached.
 - **`packet_tests.py`:** runs the normal build against fixed packet files, including trace-confirmed ones taken from
   the oracle runs.
 - **`verity-check`** (tools/check)**:** runs the whole gate in order: format, source ledger, builds and tests on each
