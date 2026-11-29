@@ -557,7 +557,7 @@ class ReoservImport(WorldImport):
         for npc, drops in records or []:
             self.report.count("drops", read=1)
             if npc in first:
-                self.report.add("defaulted", f"npc {npc}: a second drop record ({len(drops)} drop(s): items "
+                self.report.add("field_dropped", f"npc {npc}: a second drop record ({len(drops)} drop(s): items "
                                 f"{', '.join(str(d.item) for d in drops) or 'none'}); REOSERV uses the first, so it is "
                                 "left out", file=where, key=str(npc))
                 self.report.count("drops", skipped=1)
@@ -602,8 +602,8 @@ class ReoservImport(WorldImport):
             self.report.count("maps", read=1)
             map_id = int(stem)
             if map_id < 1 or map_id > eo.MAX[2] or map_id > 99999:
-                self.report.add("defaulted", f"map {map_id}: past the original's map ids; left out",
-                                file=f"data/maps/{name}")
+                self.report.add("field_dropped", f"map {map_id}: past the original's map ids; left out",
+                                file=f"data/maps/{name}", key=str(map_id))
                 self.report.count("maps", skipped=1)
                 continue
             path = os.path.join(folder, name)

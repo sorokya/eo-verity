@@ -98,7 +98,7 @@ The target is EO Verity's `endless_db`, the original's seven tables ([docs/serve
 | `nav_map`, `nav_x`, `nav_y`, `nav_direction` | `map`, `x`, `y`, `direction` | same names | |
 | `level`, `experience` | `level`, `exp` | `level`, `experience` | the same curve: the original needs (1.1 L)^3 x 100 [code: Gamecontrol.cpp:18-24] |
 | `hp_now`, `mp_now` | `hp`, `tp` | `hp`, `tp` | |
-| `hp_max`, `mp_max`, `sp_max` | (none: computed) | (none) | the original stores a base that grows at each level [code: Packets.cpp:7111-7115, Players.cpp:1453-1474]; the import replays the original's level-ups with the random part at its mean, deterministic |
+| `hp_max`, `mp_max`, `sp_max` | (none: computed) | (none) | the original stores a base that grows at each level [code: Packets.cpp:7111-7115, Players.cpp:1453-1474]; the import replays the original's level-ups, deterministic: level 0 starts at hp 10, tp 10, sp 20; each level adds hp 2 + r + level/10, tp 2 + r and sp 1 + level/20, where r is 1 on even levels (a stand-in for the original's random(2)); each is capped at 64000. One `base_stats_estimated` entry (info) gives the formula and the number of characters |
 | `stat_strenght` ... `stat_charisma` | `str`, `int`, `wis`, `agi`, `con`, `cha` | `strength` ... `charisma` | |
 | `stat_points`, `skill_points` | `statpoints`, `skillpoints` | `stat_points`, `skill_points` | |
 | `alignment_good` | `karma` (0 to 2000) | `karma` | **karma - 1000**: the original stores -1000 to 1000 and sends karma + 1000 [code: Packets.cpp:1715, 7034-7037] |
@@ -202,12 +202,13 @@ hash can be checked against the sanitised text.
 
    `endl_accounts.password` stays empty, so the legacy path can never accept the account.
 
-2. **At the player's next login**, one adaptation (A-IMPORTPW, a ledgered hunk in `Packets.cpp`'s login callback)
-   gives the typed password, which is still in `query_result->data`, to a new `verity::port` check. It runs only
-   when the account has an `endl_import_passwords` row. It rebuilds the source's input (salt, lower-case name,
+2. **At the player's next login**, one adaptation (A-IMPORTPW, a ledgered hunk in `Packets.cpp`'s login callback,
+   on a line of its own after `String login_password = ...`) gives the typed password, which is still in
+   `query_result->data`, to a new `verity::port` check. It runs only when the account has an `endl_import_passwords`
+   row. It rebuilds the source's input (salt, lower-case name,
    typed password) and checks it in constant time.
-3. **On success**, it writes `password_hash` = Argon2id of the sanitised password (EO Verity's normal hash) and
-   deletes the import row. From then on the account is an ordinary argon2id account.
+3. **On success**, it writes `password_hash` = Argon2id of the sanitised password (EO Verity's normal hash); the
+   import row is deleted at the next start-up. From then on the account is an ordinary argon2id account.
 4. **On failure**, the normal reply follows: wrong password.
 
 Why this is safe:
@@ -229,10 +230,11 @@ Needed pieces:
 
 | case | what happens |
 |---|---|
+| etheos `password_version = 2` (bcrypt), until D2 reads it; `SeoseCompat` accounts; a stored value that is not a hex digest | `password_reset_required`, with no carried row |
 | etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required` |
 | `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
-| a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the account stays `password_reset_required` |
-| an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password` |
+| a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
+| an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password`, which reads it only from stdin or `VERITY_SET_PASSWORD_FILE` |
 
 **What changes for players (decided, [section 12](#12-decisions)).** After their first login, passwords follow the
 original's rule: case-insensitive, the characters `' % [ * ] ( , ) & { # } " : ; = / \` ignored (CONFIG.md,
@@ -466,12 +468,13 @@ verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --sourc
 | `--from` | `sqlite:PATH`, `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`), or `mysql://USER@HOST:PORT/DB` (the password from `VERITY_IMPORT_PASSWORD` or `VERITY_IMPORT_PASSWORD_FILE`). The source is opened read-only (SQLite `mode=ro`); a SELECT-only user is recommended |
 | `--source-dir` | the source server's folder, for the salt and `home.ini`; REOSERV: for `Config.toml` |
 | `--to` / `--config` | the target, as the other subcommands take it |
-| `--check` | reads the source and the target and stops: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty). Writes nothing |
-| `--dry-run` | the whole conversion into a temporary SQLite file, then deleted; reports every row-level issue. Writes nothing |
+| `--check` | reads the source and the target, and runs the conversion without hashing: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty), and the same losses a dry run lists (exit 3 when there are any). Writes nothing. Without `--config` the report gives `target.password_hash` as `unknown`: the tool cannot see the server's setting |
+| `--dry-run` | the whole conversion into a scratch SQLite database, then deleted; reports every row-level issue. Exit 3 for losses not accepted, 0 with `--accept-loss` (or a file covering them all). Writes nothing |
 | `--report json` | the report (8.5) on stdout; the human summary goes to stderr |
 | `--backup` | where the target is backed up before any write; default `backups/import-<UTC time>.sqlite` or `.sql`; must not exist |
 | `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it a non-empty target is exit 4 |
 | `--accept-loss` | allows the losses the dry run listed. Without it any loss is exit 3, before anything is written |
+| `--accept-loss-file` | allows only the losses an operator's file lists (8.5, "Accepting losses"); any other is exit 3, before anything is written |
 | `--resume` | MariaDB: continues an interrupted load (8.4) |
 
 ### 8.3 verity-worldtool
@@ -479,9 +482,19 @@ verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --sourc
 ```
 python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
                                    --to NEW_DIR [--quests translate|skip] [--write-config]
-                                   [--check | --dry-run] [--report json] [--report-file FILE] [--accept-loss]
+                                   [--check | --dry-run] [--report json] [--report-file FILE] [--work-dir DIR]
+                                   [--accept-loss | --accept-loss-file FILE]
 python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 ```
+
+- `--dry-run` writes the whole world into a scratch folder and runs `verify` on it, losses or not, then deletes it,
+  so `verify`'s result is known before any loss is accepted. With losses not accepted it ends with exit 3; a world
+  that fails `verify` is exit 1. The scratch folder goes in `--work-dir`, else beside `--report-file`, else beside
+  `--to`; never in the system's temporary folder, so a run writes only where its operator pointed it.
+- `maxmaps` and `maxquests` are always written into the new folder's `config/server.ini`, since the converted world
+  needs them; `--write-config` writes the other proposed keys too.
+- The new folder's `maps/` holds only the source's maps: every base map gives way, and each base map with no
+  counterpart in the source is named (`defaulted`).
 
 - `--to` must not exist, or be empty. The tool copies `--base`, then lays the converted world over it. It never
   writes into a live server folder. Replacing a running server's folder is the operator's own step: stop, rename,
@@ -515,6 +528,9 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 - **Login:** a row is used only while its account has no hash. It is dropped from memory at the account's first good
   login, and the A-PWHASH write then stores the argon2id hash. The next start-up deletes the row.
 - **Imports need the server stopped:** an import made while the server runs is not seen until the next start.
+  The original keeps no lock or pid file, so the import guards in two ways: every mode warns when the server
+  folder's `logs/` changed in the last 10 minutes, and `--replace` refuses (exit 4) while any
+  `endl_characters.online` is not 0.
 
 ### 8.5 The report
 
@@ -549,9 +565,38 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 | code | severity | |
 |---|---|---|
 | `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run |
-| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss` |
+| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
-| `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned` | info | |
+| `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated` | info | |
+
+**Accepting losses.** Both tools take `--accept-loss-file FILE` in place of `--accept-loss`, so an operator can accept
+losses ahead of an unattended run. The file is the operator's, never the tool's or an agent's. Its schema is
+`docs/server/accept-loss.schema.json`, beside the report's:
+
+```json
+{
+  "format": 1,
+  "tool": "verity-dbtool import-eoserv",
+  "accept": [
+    { "code": "ban_timed_not_carried" },
+    { "code": "blob_overflow", "table": "characters", "key": "name=alice", "field": "bank" },
+    { "code": "value_clamped", "file": "config.ini", "key": "MaxShopBuy" }
+  ]
+}
+```
+
+- `format` is required, and is 1. `tool` is optional; when given it must be the report's `tool`, so a file written for
+  one tool is never used by the other.
+- Each entry names a loss code, and may name the issue's `file`, `table`, `key` and `field`. An entry with only its
+  code covers every loss of that code; one with more covers only the losses whose fields equal all of its own.
+- The run goes ahead only when every loss is covered. Otherwise it stops with exit 3 before writing, and the summary
+  lists each loss not covered by its code, file, table, key and field.
+- Exit 2: a file that is not JSON, any other member at either level, a code that is not a loss, a value that is not
+  text or a number, or `--accept-loss` and `--accept-loss-file` together.
+- Every covered loss stays in the report as it was, and the report gains `"accepted_by": "<file>"` at its top level.
+  When some losses are not covered, it also gains `uncovered`: one item per loss, with its `code` and whichever of
+  `file`, `table`, `key` and `field` it has. An entry that names a field an issue lacks covers none of those
+  issues (the database import's issues name no `file`).
 
 ### 8.6 Exit codes
 
@@ -786,7 +831,9 @@ Every row is a loss: the import names it in its report, and stops with exit 3 un
 | text over the original's columns, or outside Windows-1252 | all | `text_truncated`, `text_unmappable` | the columns' sizes and latin1 (3.1) |
 | lists over the original's blob space | all | `blob_overflow` | two 255-byte columns (1.3) |
 | a character whose `account` is NULL or names no account (the entry names the character and that value) | EOSERV, etheos | `character_orphaned` | `endl_characters.ident_account` must name an account; EOSERV keeps only an index on `characters.account` ([E] `install.sql`) |
-| a permanent ban on a hardware id alone (no `ip`, no `username`); the entry lists the hdid, the setter and the imported accounts whose `serial_h` is that hdid, for the operator to ban on purpose | EOSERV, etheos | `ban_hdid_not_carried` | a ban row needs a dotted ip: an empty one throws in Banned::AddBan and is dropped, a different first ip part skips the row whatever the hdid, and `*.*.*.*` would ban every client [code: Banned.cpp:41-75, 150-153] |
+| a permanent ban on a hardware id alone (no `ip`, no `username`): no banlist row is written (never a wildcard row) and no account is banned; the entry lists the hdid, the setter and the imported accounts whose `serial_h` is that hdid, for the operator to ban on purpose | EOSERV, etheos | `ban_hdid_not_carried` | a ban row needs a dotted ip: an empty one throws in Banned::AddBan and is dropped, a different first ip part skips the row whatever the hdid, and `*.*.*.*` would ban every client [code: Banned.cpp:41-75, 150-153] |
+| a file the source's own settings count but do not have: a map from 1 to `Maps` missing from its maps folder (the entry names the file; the map is empty in the new world) | EOSERV, etheos | `source_missing` | the original loads each map from 1 to `maxmaps`, and a missing file is an empty map |
+| a list EOSERV cannot read whole (a drop, trade, craft or learn list whose items do not come in full groups), a second drop record for one NPC (REOSERV uses the first), a map past the original's map ids | all | `field_dropped` | the source server skips them too, so the import leaves them out; the operator's data still goes, so it is named |
 | a non-default home whose innkeeper has vendor id 1, or two homes on the same vendor id | EOSERV, etheos | `inn_index_conflict` | the original finds an inn by its record's position, the NPC's vendor id - 1, and index 0 is also the default inn (home 0) [code: Packets.cpp:3938-3954] |
 | a number past the original's field (a price over 16,194,276, an amount over 252, `MaxShopBuy` over 100) | all | `value_clamped` (the field, the source value and the value used; the `MaxShopBuy` cut once, on the config key) | the pub fields' widths; the original bans a player who buys more than 100 at once [code: Packets.cpp:3450] |
 

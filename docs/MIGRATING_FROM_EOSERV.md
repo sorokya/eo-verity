@@ -3,8 +3,8 @@
 This guide moves a running EOSERV, etheos or REOSERV server to EO Verity, step by step. When it is done:
 
 - the server runs on EO Verity;
-- players log in with their old account names and passwords;
-- their characters keep their items, gold, levels and positions;
+- players log in with their old account names and passwords (the database steps, 5 to 8);
+- their characters keep their items, gold, levels and positions (the same);
 - the world comes along: maps, items, NPCs, spells, classes, shops, skill masters, drops, homes and news;
 - quests come along where the original's quest engine can run them.
 
@@ -20,6 +20,13 @@ It is written for a server operator, and for an AI agent following AGENTS.md (se
 > the design's (EOSERV_IMPORT.md, sections 8.2, 8.6 and 9.1). They are checked against the finished commands before
 > 1.3.0 ships. The world steps (3 and 4) and the site step (10) describe the world tool as it is.
 
+> **Moving only the world.** The world steps (3, 4 and 10) work on their own. They make a new server folder with the
+> source's maps, items, NPCs, spells, classes, shops, skill masters, drops, homes, news and quests. Accounts and
+> characters need the database steps, and those need a `verity-dbtool` that has `setup` and `import-eoserv` (from
+> 1.3.0). With an earlier `verity-dbtool` (its usage lists neither), a world-only move is all it can do: step 5
+> makes an empty database with `init`, steps 6 to 8 are left out, and players make new accounts. That is a choice for
+> the operator, not a fault in the steps.
+
 ## Before you start
 
 You need:
@@ -28,10 +35,10 @@ You need:
 |---|---|
 | the EO Verity server package (`verity-server`, `verity-dbtool`, the example configs) | the release |
 | the EO Verity tools package (`verity_worldtool.py`, `worldimport/`, `assets.py`) | the release |
-| the EO Verity web package (the site's page) | the release |
+| the EO Verity web package (the site's page), for step 10 only | the release |
 | your own 0.0.28 GameServer folder (its `config/server.ini`, `pub/`, `maps/`, `quests/`) | your own copy; EO Verity never ships game data |
-| your own 0.0.28 client folder, for the site's assets | your own copy |
-| Python 3.10 or later (3.11 or later for REOSERV) | python.org or your system's packages |
+| your own 0.0.28 client folder, for the site's assets: step 10 only | your own copy |
+| Python 3.10 or later (3.11 or later for REOSERV) | python.org or your system's packages. The commands say `python3`, as on Linux and macOS; on Windows type `python` (or `py -3`) |
 | the source server's folder and its database | your server |
 
 In the commands below:
@@ -41,7 +48,7 @@ In the commands below:
 | `SOURCE_DIR` | the source server's folder (read only, never changed) |
 | `BASE_DIR` | your 0.0.28 GameServer folder (read only, never changed) |
 | `NEW_DIR` | the new server's folder. It must not exist yet: the world tool makes it |
-| `WORK_DIR` | a folder of your own for backups and reports. Keep it outside `NEW_DIR` |
+| `WORK_DIR` | a folder of your own for backups, reports and the dry run's scratch copy. Keep it outside `NEW_DIR` |
 | `TOOLS` | the unpacked tools package (in a source checkout: `client/tools`) |
 | `SERVER` | the unpacked server package (in a source checkout: the build folder's `server/`) |
 | `CLIENT_DIR` | your 0.0.28 client folder |
@@ -61,10 +68,10 @@ Every command prints a summary and ends with `exit N`. The exit codes:
 
 | code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
 |---|---|---|
-| 0 | done; or a `--check` or `--dry-run` found no error and no loss | the same |
+| 0 | done; or a `--check` or `--dry-run` found no error and no loss left unaccepted | the same |
 | 1 | something failed while running, or `verify` found a problem. `NEW_DIR` is put back as it was | something failed while running; nothing was written, or the message names the backup |
 | 2 | a wrong argument: read the message and fix the command | the same, or a wrong setting |
-| 3 | losses found and `--accept-loss` not given. Read the report (below) | the same |
+| 3 | losses found and not accepted: no `--accept-loss`, or an `--accept-loss-file` that does not list them all. Read the report (below) | the same |
 | 4 | `--to` is not empty | the target database is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
 | 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads | the source database is not recognised, or its schema version is not supported |
 | 6 | | a MariaDB load was interrupted: run the same command again with `--resume` |
@@ -110,14 +117,20 @@ python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --
 
 ## Step 4. Convert the world
 
-First the same run with `--dry-run`: it writes the whole world to a temporary folder, checks it, and deletes it.
+First the same run with `--dry-run`. It writes the whole world to a scratch folder, checks it with `verify`, and
+deletes it. The scratch folder goes beside the report file (in `WORK_DIR` here); `--work-dir DIR` puts it in `DIR`
+instead, and without either it goes beside `NEW_DIR`. It never goes to the system's temporary folder. The dry run
+writes and checks the world even when there are losses, so you see `verify`'s result before you accept any. With
+losses it then ends with exit 3 and the line "a real run needs --accept-loss"; exit 1 means the world as written
+fails `verify` (the lines starting `verify:` say why), which accepting a loss would not fix.
 
 ```
 python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
     --dry-run --report json --report-file WORK_DIR/world-dry-run.json
 ```
 
-Then the real run. Add `--accept-loss` only if the report listed losses, and only after you have read them:
+Then the real run. Add `--accept-loss` only if the report listed losses, and only after you have read them (or
+`--accept-loss-file`, below):
 
 ```
 python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
@@ -127,20 +140,47 @@ python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --
 The exit codes are those of step 3. Exit 1 means the written world failed its own check: the lines starting
 `verify:` say why, and `NEW_DIR` has been removed again.
 
+**Accepting losses ahead of time.** In place of `--accept-loss`, `--accept-loss-file FILE` goes ahead only with the
+losses `FILE` lists. Any loss it does not list stops the run with exit 3, before anything is written, and the summary
+lists each one. The file is the operator's, written after reading a dry run's report:
+
+```json
+{
+  "format": 1,
+  "tool": "verity-worldtool import",
+  "accept": [
+    { "code": "quest_not_carried" },
+    { "code": "config_not_carried" },
+    { "code": "value_clamped", "key": "MaxShopBuy" }
+  ]
+}
+```
+
+- `format` must be 1.
+- `tool` is optional. When given, it must be the report's `tool`, so a file meant for the world tool is never taken
+  by the database import (`verity-dbtool import-eoserv`), which reads the same format.
+- An entry names a loss code, and may name more of the issue's fields from the report: `file`, `table`, `key`,
+  `field`. It covers every loss whose fields equal all of its own. So `{ "code": "quest_not_carried" }` accepts every
+  quest left out, while the `value_clamped` entry above accepts only the `MaxShopBuy` cut.
+- Any other member is refused, with exit 2.
+- The report keeps every accepted loss, and names the file as `accepted_by`.
+
 `NEW_DIR` now holds:
 
 | path | what it is |
 |---|---|
 | everything from `BASE_DIR` | your 0.0.28 GameServer folder, copied |
-| `pub/`, `maps/`, `config/news.ini` | the source's world, in the original's layout |
+| `pub/`, `config/news.ini` | the source's world, in the original's layout |
+| `maps/` | the source's maps only. Every map from `BASE_DIR` gives way to the source's; the report names each base map the source has no counterpart for (`defaulted`), and each map the source's settings count but its folder lacks (`source_missing`) |
 | `quests/` | each source quest the original's engine can run, translated into its language |
 | `quests-source/` | the source quests that were not translated, and the approximate ones, as they were |
 | `import/world-map.json` | homes, quests and pub counts for the database import (step 7) |
 | `import/server.ini.proposed` | the `server.ini` keys the source's settings give: server name, welcome line, start and jail maps, `maxmaps`, `maxquests` |
 | `client-overlay/` | the world's client pubs and maps again, for the site (step 10) |
 
-`--write-config` writes the proposed keys into `NEW_DIR/config/server.ini`. Without it, copy the ones you want
-from `import/server.ini.proposed` by hand.
+`maxmaps` and `maxquests` are always written into `NEW_DIR/config/server.ini`, since the new world needs them.
+`--write-config` writes the other proposed keys too. Without it, copy the ones you want from
+`import/server.ini.proposed` by hand.
 
 `--quests skip` keeps your 0.0.28 folder's own quests instead, and copies every source quest to `quests-source/`.
 
@@ -283,11 +323,12 @@ the player.
 
 ## Step 9. Start the server and log in
 
-From inside `NEW_DIR`:
+```
+SERVER/verity-server --root NEW_DIR
+```
 
-```
-SERVER/verity-server
-```
+`--root` names the server folder, as in the server package's QUICKSTART.md; from inside `NEW_DIR`, plain
+`verity-server` does the same.
 
 It prints its settings and its pub check. A mixed 0.0.28 and 0.3 server checks the pub files' parts at start-up and
 names any file that is wrong instead of starting. See [docs/OPERATING.md](OPERATING.md), "Run", for the rest.
@@ -343,12 +384,17 @@ writes it to `FILE`, readable only by you: it names accounts and characters. It 
 salt or an e-mail address. Keep report files outside `NEW_DIR`: the world tool refuses a `--to` folder that has
 anything in it.
 
+"Readable only by you": on Linux and macOS the file is made with mode 0600. Windows has no such mode, so there a new
+file takes its folder's permissions. Keep `WORK_DIR` in a folder only you can open, such as one in your own user
+folder, or limit it with
+`icacls WORK_DIR /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`.
+
 The summary counts the issues by severity:
 
 | severity | meaning |
 |---|---|
 | `error` | the run stops. Fix what it names |
-| `loss` | something the original has no place for. The run stops with exit 3 unless you pass `--accept-loss` |
+| `loss` | something the original has no place for, or that the source lacks. The run stops with exit 3 unless you accept it (`--accept-loss`, `--accept-loss-file`) |
 | `warning` | carried, but look at it (for example `name_too_long_for_client`, `over_slot_limit`, `password_reset_required`) |
 | `info` | for the record (for example `defaulted`, `quest_approximate`, `vendor_id_assigned`, `ban_expired_skipped`) |
 
@@ -361,6 +407,8 @@ in plain words. The losses you are most likely to see:
 | `config_not_carried` | settings with no counterpart (rates, PK, weddings, admin levels per command, ...) | none: the original's behaviour is fixed |
 | `drop_odds_changed` | drop chances that the original's single roll cannot give exactly | accept, or change the drops in the source and run again |
 | `value_clamped` | a number larger than the original's field (a price, an amount); the entry gives both values | accept, or change the source and run again |
+| `field_dropped` | a source record or list the import leaves out, such as a drop, shop or learn list that is not whole (the source server skips it too), or a map past the original's map ids | fix the source and run again, or accept it |
+| `source_missing` | a file the source's own settings count but do not have, such as a map past the last one in its maps folder; that map is empty in the new world | add the file to the source and run again, or accept it |
 | `ban_timed_not_carried`, `ban_hdid_not_carried` | bans the original cannot hold | step 8 |
 | `character_orphaned` | a character whose account does not exist in the source | none: it has no account to log in to |
 | `text_truncated`, `blob_overflow` | text or lists longer than the original's columns | tell the player (step 11) |
@@ -375,6 +423,17 @@ Follow AGENTS.md, and these rules on top:
 - Never pass `--accept-loss` or `--replace` before you have run the dry run and shown the operator its losses, in
   your reply, from the report. The report is the only place to read losses: do not infer them from the summary's
   counts or from the source files.
+- Never write an `--accept-loss-file` yourself, and never add to one. If the operator gave you one, pass it with
+  `--accept-loss-file`; it stops the run at any loss it does not list. If the operator's instructions name exactly
+  which losses to accept, and every loss in the dry run's report is among them, you may pass `--accept-loss`, and
+  say so in your reply.
+- When a loss is not accepted, you cannot go on unattended. Stop after the dry run and report its losses, `verify`'s
+  result, and how the operator can accept them (`--accept-loss-file`). That is the expected end of such a run, not a
+  failure.
+- The dry run's scratch copy goes beside its report file (`--work-dir` to choose): keep both in `WORK_DIR`, inside
+  the folders you were given.
+- With a `verity-dbtool` that has no `import-eoserv`, only the world can move (see "Moving only the world" above):
+  do the world steps, say that accounts and characters are not moved, and why.
 - Never ban an account (step 8) on your own. List the `ban_hdid_not_carried` and `ban_timed_not_carried` entries
   for the operator.
 - Never print a password, a salt or a secret file's contents. Give database passwords through the environment

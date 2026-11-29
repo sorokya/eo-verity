@@ -46,7 +46,7 @@ WORLD_KEYS = {"EIF", "ENF", "ESF", "ECF", "AutoSplitPubFiles", "NewsFile", "Drop
               "FormulasFile", "HomeFile", "SkillsFile", "SpeechFile", "MapDir", "Maps", "QuestDir", "Quests",
               "ServerName", "Port", "MaxPlayers", "MaxConnections", "StartMap", "StartX", "StartY", "JailMap", "JailX",
               "JailY", "MaxShopBuy", "DropRateMode", "DropRate"}
-# The keys the database import reads (lane A: the database, the password salt): not this report's to list.
+# The keys the database import reads (verity-dbtool: the database, the password salt): not this report's to list.
 DATABASE_KEYS = {"DBType", "DBHost", "DBUser", "DBPass", "DBName", "DBPort", "PasswordSalt", "SeoseCompat",
                  "SeoseCompatKey", "PasswordVersion", "BcryptWorkload"}
 
@@ -131,6 +131,7 @@ class WorldImport:
     def finish(self) -> None:
         """world-map.json, the proposed server.ini and the source's fingerprint, once the world is converted."""
         r = self.report
+        self.report_base_maps()
         self.world_map = {
             "format": 1,
             "source": self.kind,
@@ -142,6 +143,18 @@ class WorldImport:
         self.files["import/world-map.json"] = (json.dumps(self.world_map, indent=2) + "\n").encode("utf-8")
         self.files["import/server.ini.proposed"] = self.proposed_text().encode("latin-1")
         r.source["fingerprint"] = "sha256:" + self.fingerprint()
+
+    def report_base_maps(self) -> None:
+        """The new folder's maps/ holds only the source's maps: each base map the source has no counterpart for is
+        removed, and named here, so no map of another world stays behind."""
+        folder = os.path.join(self.base, "maps")
+        names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".emf")) if os.path.isdir(folder) else []
+        source = {rel[len("maps/"):].lower() for _, rel in self.copies if rel.startswith("maps/")}
+        gone = [n for n in names if n.lower() not in source]
+        if gone:
+            shown = ", ".join(gone[:10]) + (f" and {len(gone) - 10} more" if len(gone) > 10 else "")
+            self.report.add("defaulted", f"{len(gone)} of the base folder's maps have no counterpart in the source "
+                            f"and are left out of the new folder: {shown}")
 
     def _path(self, key: str) -> str:
         return self.config.path(self.config.get(key, DEFAULTS.get(key, "")))
@@ -254,8 +267,9 @@ class WorldImport:
             trade = explode(",", config.get(f"{key_id}.trade", ""))
             craft = explode(",", config.get(f"{key_id}.craft", ""))
             if (len(trade) > 1 and len(trade) % 3) or (len(craft) > 1 and len(craft) % 9):
-                self.report.add("defaulted", "the trade or craft list is not whole; EOSERV skips this shop too",
-                                file=file, key=str(key_id))
+                self.report.add("field_dropped", "the trade or craft list is not whole, so EOSERV skips this shop's "
+                                "lists, and so does the import: the shop sells and crafts nothing", file=file,
+                                key=str(key_id))
                 trade, craft = [], []
             where = f"{key_id}.trade"
             for i in range(0, len(trade) if len(trade) > 1 else 0, 3):
@@ -300,8 +314,8 @@ class WorldImport:
                                                          f"{key_id}.name"))
             learn = explode(",", config.get(f"{key_id}.learn", ""))
             if len(learn) > 1 and len(learn) % 14:
-                self.report.add("defaulted", "the learn list is not whole; EOSERV skips this skill master too",
-                                file=file, key=str(key_id))
+                self.report.add("field_dropped", "the learn list is not whole, so EOSERV skips it, and so does the "
+                                "import: this skill master teaches nothing", file=file, key=str(key_id))
                 learn = []
             where = f"{key_id}.learn"
             for i in range(0, len(learn) if len(learn) > 1 else 0, 14):
@@ -332,8 +346,8 @@ class WorldImport:
             if len(parts) <= 1:
                 continue
             if len(parts) % 4:
-                self.report.add("defaulted", "the drop list is not whole; EOSERV skips it too", file=file,
-                                key=str(npc))
+                self.report.add("field_dropped", "the drop list is not whole, so EOSERV skips it, and so does the "
+                                "import: this NPC drops nothing", file=file, key=str(npc), lost=value)
                 self.report.count("drops", skipped=1)
                 continue
             where = str(npc)
@@ -544,6 +558,8 @@ class WorldImport:
             path = os.path.join(folder, name)
             self.report.count("maps", read=1)
             if not os.path.isfile(path):
+                self.report.add("source_missing", f"Maps = {count}, but the source has no map {map_id}: it is empty in "
+                                "the new world", file=self._rel(path), key=str(map_id))
                 self.report.count("maps", skipped=1)
                 continue
             self.used.add(path)
@@ -737,8 +753,9 @@ class WorldImport:
                              jaily=str(to_int(c.get("JailY", DEFAULTS["JailY"]))))
 
     def proposed_text(self) -> str:
-        lines = ["# server.ini keys the source server's settings give (verity-worldtool import). --write-config",
-                 "# writes them into config/server.ini; without it, copy the ones you want."]
+        lines = ["# server.ini keys the source server's settings give (verity-worldtool import). maxmaps and",
+                 "# maxquests are always written into config/server.ini, since the world needs them; --write-config",
+                 "# writes the rest too; without it, copy the ones you want."]
         lines += [f"{key}={value}" for key, value in self.proposed.items()]
         return "\r\n".join(lines) + "\r\n"
 
@@ -781,12 +798,15 @@ class WorldImport:
             path = os.path.join(to, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             shutil.copyfile(source, path)
-        if self.write_config:
-            write_server_ini(os.path.join(to, "config", "server.ini"), self.proposed)
+        values = self.proposed if self.write_config else {k: v for k, v in self.proposed.items() if k in ALWAYS}
+        if values:
+            write_server_ini(os.path.join(to, "config", "server.ini"), values)
         write_overlay(to)
 
 
 OVERLAY = "client-overlay"
+# The server.ini keys the converted world needs, written whatever --write-config says: the map and quest counts.
+ALWAYS = ("maxmaps", "maxquests")
 
 
 def overlay_files(server: str) -> dict:

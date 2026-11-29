@@ -5,7 +5,8 @@ quests) into a new 0.0.28 GameServer folder, and checks a server folder as the o
   python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
                                      --to NEW_DIR [--quests translate|skip] [--write-config]
                                      [--check | --dry-run]
-                                     [--report json] [--report-file FILE] [--accept-loss]
+                                     [--report json] [--report-file FILE] [--work-dir DIR]
+                                     [--accept-loss | --accept-loss-file FILE]
   python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 
 import reads the source server's folder (its config.ini and the files it names) and never writes into it. --to must
@@ -15,8 +16,14 @@ client-overlay/ (the client pubs and maps again, for the site: assets.py --overl
 --quests translate (the default) writes each source quest the original's engine can run into quests/ in its
 language, in place of the base's quests, and copies the rest (and every approximate one) to quests-source/;
 --quests skip keeps the base's quests/ and copies every source quest there.
---check reads and converts, and writes nothing. --dry-run also writes the result to a temporary folder, runs verify
-on it, and deletes it. Losses (what the original has no place for) stop the run with exit 3 unless --accept-loss.
+--check reads and converts, and writes nothing. --dry-run also writes the whole result to a scratch folder (in
+--work-dir, else beside --report-file, else beside --to; never the system's temporary folder), runs verify on it and
+deletes it, losses or not, so verify's result is known before any loss is accepted. Losses (what the original has no
+place for) stop a real run with exit 3, before anything is written, unless --accept-loss, or unless every one of them
+is in the operator's --accept-loss-file (the same format for verity-dbtool: {"format": 1, "accept":
+[{"code": "quest_not_carried"}, {"code": "value_clamped", "key": "MaxShopBuy"}]}, optionally with "tool":
+"verity-worldtool import"; an entry, of code and any of file, table, key and field, covers each loss whose fields
+equal all of its own).
 
 verify checks a server folder: the client pubs' parts as a mixed server's start-up does, and each server pub as the
 original's loader reads it, and each quest the import translated through the original's tokenizer. With --site it
@@ -41,7 +48,7 @@ from worldimport import pubs, quests, serverpubs  # noqa: E402
 from worldimport.eoserv import OVERLAY, SourceError, WorldImport, overlay_files  # noqa: E402
 from worldimport.reoserv import ReoservImport  # noqa: E402
 from worldimport.report import (EXIT_ARGUMENTS, EXIT_OK, EXIT_RUNTIME, EXIT_SOURCE, EXIT_TARGET,  # noqa: E402
-                                Report, dumps, write_private)
+                                Acceptance, AcceptanceError, Report, dumps, write_private)
 
 
 def tool_version() -> str:
@@ -83,7 +90,12 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dry-run", action="store_true")
     imp.add_argument("--report", choices=("json",))
     imp.add_argument("--report-file")
-    imp.add_argument("--accept-loss", action="store_true")
+    imp.add_argument("--accept-loss", action="store_true", help="go ahead with every loss the report lists")
+    imp.add_argument("--accept-loss-file", metavar="FILE",
+                     help="go ahead only with the losses FILE lists (written by the operator): any other stops the "
+                          "run with exit 3")
+    imp.add_argument("--work-dir", metavar="DIR",
+                     help="where --dry-run writes its scratch copy (default: beside --report-file, else beside --to)")
     ver = commands.add_parser("verify", help="check a server folder as the original reads it")
     ver.add_argument("--server", required=True, metavar="DIR")
     ver.add_argument("--site", metavar="ASSETS_DIR", help="the site's assets folder, compared with the server's")
@@ -92,6 +104,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 def is_empty_or_missing(path: str) -> bool:
     return not os.path.exists(path) or (os.path.isdir(path) and not os.listdir(path))
+
+
+def work_folder(args, to: str) -> str:
+    """Where a dry run writes its scratch copy: --work-dir, else beside --report-file, else beside --to. Never the
+    system's temporary folder, so the run writes only where its operator pointed it."""
+    if args.work_dir:
+        return os.path.abspath(args.work_dir)
+    if args.report_file:
+        return os.path.dirname(os.path.abspath(args.report_file))
+    return os.path.dirname(to)
+
+
+def inside(path: str, folder: str) -> bool:
+    path, folder = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 def run_import(args) -> int:
@@ -107,6 +134,25 @@ def run_import(args) -> int:
         print(f"verity-worldtool: --base {args.base} is not a 0.0.28 GameServer folder (config/server.ini, pub/)",
               file=sys.stderr)
         return EXIT_ARGUMENTS
+    if args.accept_loss and args.accept_loss_file:
+        print("verity-worldtool: give --accept-loss or --accept-loss-file, not both", file=sys.stderr)
+        return EXIT_ARGUMENTS
+    accept = bool(args.accept_loss)
+    if args.accept_loss_file:
+        try:
+            accept = Acceptance(args.accept_loss_file, report.tool)
+        except AcceptanceError as error:
+            print(f"verity-worldtool: --accept-loss-file {error}", file=sys.stderr)
+            return EXIT_ARGUMENTS
+    work = work_folder(args, to)
+    if mode == "dry-run":
+        if args.work_dir and not os.path.isdir(work):
+            print(f"verity-worldtool: --work-dir {args.work_dir} is not a folder", file=sys.stderr)
+            return EXIT_ARGUMENTS
+        if inside(work, to):
+            print("verity-worldtool: the dry run's scratch folder must not be inside --to (--work-dir)",
+                  file=sys.stderr)
+            return EXIT_ARGUMENTS
     if not is_empty_or_missing(to):
         print(f"verity-worldtool: --to {args.to} is not empty; the tool never writes into an existing folder",
               file=sys.stderr)
@@ -118,45 +164,56 @@ def run_import(args) -> int:
     except SourceError as error:
         print(f"verity-worldtool: {error}", file=sys.stderr)
         return EXIT_SOURCE
-    code = report.exit_code(args.accept_loss)
-    if code == EXIT_OK and mode != "check":
-        target = tempfile.mkdtemp(prefix="verity-worldtool-") if mode == "dry-run" else to
+    code = report.exit_code(accept)
+    errors = report.summary()["error"]
+    # A dry run writes and verifies the whole world whatever its losses: the operator sees verify's result before
+    # accepting anything. A real run writes nothing while a loss is not accepted.
+    if not errors and (mode == "dry-run" or (mode == "import" and code == EXIT_OK)):
         existed = os.path.isdir(to)
+        scratch = None
         try:
             if mode == "dry-run":
-                target = os.path.join(target, "out")
+                os.makedirs(work, exist_ok=True)
+                scratch = tempfile.mkdtemp(prefix="verity-worldtool-dry-run-", dir=work)
+                target = os.path.join(scratch, "out")
+            else:
+                target = to
             world.write(target)
             problems = verify_folder(target)
             for problem in problems:
                 print(f"verify: {problem}", file=sys.stderr)
             if problems:
                 code = EXIT_RUNTIME
-            elif mode == "import":
+            elif mode == "dry-run":
+                report.notes.append(f"dry run  written to a scratch folder in {work} and checked: verify found "
+                                    "0 problems; the folder is removed")
+            else:
                 world_map = os.path.join(args.to, "import", "world-map.json")
                 report.notes.append(f"written  {args.to}; world map {world_map}")
                 if not args.write_config:
-                    report.notes.append("config   the proposed server.ini keys are in import/server.ini.proposed "
-                                        "(--write-config writes them)")
+                    report.notes.append("config   maxmaps and maxquests are written into config/server.ini; the "
+                                        "other proposed keys are in import/server.ini.proposed (--write-config "
+                                        "writes them)")
                 report.notes.append(f"site     assets.py --overlay {os.path.join(args.to, OVERLAY)} puts the world's "
                                     "client pubs and maps on the site")
         except OSError as error:
             print(f"verity-worldtool: {error}", file=sys.stderr)
             code = EXIT_RUNTIME
         finally:
-            if mode == "dry-run":
-                shutil.rmtree(os.path.dirname(target), ignore_errors=True)
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
             elif code != EXIT_OK:  # never leave a half-written or unverified world: --to goes back to how it was
                 shutil.rmtree(to, ignore_errors=True)
                 if existed:
                     os.makedirs(to, exist_ok=True)
-    envelope = report.envelope(args.accept_loss, code)
+    envelope = report.envelope(accept, code)
     if args.report_file:
         write_private(args.report_file, dumps(envelope))
     if args.report == "json":
         sys.stdout.write(dumps(envelope))
-        print(report.human(args.accept_loss, code), file=sys.stderr)
+        print(report.human(accept, code), file=sys.stderr)
     else:
-        print(report.human(args.accept_loss, code))
+        print(report.human(accept, code))
     return code
 
 

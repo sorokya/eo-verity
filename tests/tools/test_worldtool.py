@@ -262,6 +262,88 @@ class ImportTest(Folder):
         self.assertEqual(code, 4)  # never into a folder that is not empty
         self.assertIn("not empty", err)
 
+    def test_a_dry_run_writes_and_verifies_whatever_its_losses(self):
+        self.source()
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        seen = []
+
+        def verify(folder, problems=()):
+            seen.append(folder)
+            self.assertTrue(os.path.isfile(os.path.join(folder, "import", "world-map.json")))  # written in full
+            return list(problems)
+
+        with mock.patch.object(verity_worldtool, "verify_folder", side_effect=verify):
+            code, report, err = self.run_import("--dry-run", "--work-dir", work)
+        self.assertEqual(code, 3)  # losses: a real run would need them accepted
+        self.assertIn("a real run needs --accept-loss", err)
+        self.assertIn("verify found 0 problems", err)
+        self.assertTrue(seen[0].startswith(work))  # the scratch copy is in --work-dir
+        self.assertEqual(os.listdir(work), [])  # and removed
+        self.assertFalse(os.path.exists(self.to))
+        with mock.patch.object(verity_worldtool, "verify_folder", side_effect=lambda f: verify(f, ["pub/x: broken"])):
+            code, report, err = self.run_import("--dry-run", "--work-dir", work)
+        self.assertEqual(code, 1)  # a world that fails verify: accepting the losses would not help
+        self.assertIn("verify: pub/x: broken", err)
+        # Without --work-dir: beside --report-file, else beside --to; never the system's temporary folder.
+        reports = os.path.join(self.tmp, "reports")
+        seen.clear()
+        with mock.patch.object(verity_worldtool, "verify_folder", side_effect=verify):
+            self.run_import("--dry-run", "--report-file", os.path.join(reports, "dry.json"))
+            self.run_import("--dry-run")
+        self.assertEqual([os.path.dirname(os.path.dirname(f)) for f in seen], [reports, self.tmp])
+        code, _, err = self.run_import("--dry-run", "--work-dir", os.path.join(self.tmp, "nowhere"))
+        self.assertEqual(code, 2)
+        os.makedirs(self.to)
+        code, _, err = self.run_import("--dry-run", "--work-dir", self.to)
+        self.assertEqual(code, 2)  # inside --to
+
+    def test_an_accept_loss_file(self):
+        self.source()
+        code, report, _ = self.run_import("--check")
+        losses = [i for i in report["issues"] if i["severity"] == "loss"]
+        accept = os.path.join(self.tmp, "accept.json")
+
+        def write(entries):
+            with open(accept, "w", encoding="utf-8") as handle:
+                json.dump({"format": 1, "accept": entries}, handle)
+
+        write([{"code": c} for c in sorted({i["code"] for i in losses})])
+        code, report, _ = self.run_import("--check", "--accept-loss-file", accept)
+        self.assertEqual(code, 0)
+        clamped = [i for i in losses if i["code"] == "value_clamped"]
+        others = sorted({i["code"] for i in losses} - {"value_clamped"})
+        write([{"code": c} for c in others] + [{"code": "value_clamped", "key": clamped[0]["key"]}])
+        code, report, err = self.run_import("--accept-loss-file", accept)
+        self.assertEqual(code, 3)  # the other clamped values are not listed: nothing is written
+        self.assertFalse(os.path.exists(self.to))
+        self.assertIn(f"not accepted: {len(clamped) - 1} loss(es) {accept} does not list:", err)
+        self.assertIn("  value_clamped", err)
+        self.assertEqual(report["accepted_by"], accept)
+        self.assertEqual([u["code"] for u in report["uncovered"]], ["value_clamped"] * (len(clamped) - 1))
+        self.assertNotIn(clamped[0]["key"], [u.get("key") for u in report["uncovered"]])
+        write([{"code": c} for c in sorted({i["code"] for i in losses})])
+        code, report, _ = self.run_import("--accept-loss-file", accept)
+        self.assertEqual((code, report["accepted_by"]), (0, accept))
+        self.assertEqual(len([i for i in report["issues"] if i["severity"] == "loss"]), len(losses))  # all kept
+        shutil.rmtree(self.to)
+        for bad in ([{"code": "defaulted"}], [{"code": "no_such_code"}], [{"code": "value_clamped", "key": [1]}],
+                    [{"code": "value_clamped", "detail": "x"}]):
+            write(bad)
+            self.assertEqual(self.run_import("--check", "--accept-loss-file", accept)[0], 2, bad)
+        for data in ({"accept": []}, {"format": 2, "accept": []}, {"format": 1, "accept": [], "note": "x"},
+                     {"format": 1, "tool": "verity-dbtool import-eoserv", "accept": []}):
+            with open(accept, "w", encoding="utf-8") as handle:
+                json.dump(data, handle)
+            self.assertEqual(self.run_import("--check", "--accept-loss-file", accept)[0], 2, data)
+        with open(accept, "w", encoding="utf-8") as handle:
+            json.dump({"format": 1, "tool": "verity-worldtool import", "accept": []}, handle)
+        self.assertEqual(self.run_import("--check", "--accept-loss-file", accept)[0], 3)  # its own tool: read
+        with open(accept, "w", encoding="utf-8") as handle:
+            handle.write("not json")
+        self.assertEqual(self.run_import("--check", "--accept-loss-file", accept)[0], 2)
+        self.assertEqual(self.run_import("--check", "--accept-loss", "--accept-loss-file", accept)[0], 2)
+
     def test_wrong_arguments_and_sources(self):
         self.source()
         code, _, _ = run_tool("import", "--source", "eoserv")
@@ -292,6 +374,17 @@ class ImportTest(Folder):
         self.assertTrue(os.path.isfile(os.path.join(self.to, "quests-source", "00003.eqf")))
         self.assertEqual(sorted(os.listdir(os.path.join(self.to, "maps"))), ["00001.emf", "00002.emf"])
         self.assertEqual(report["counts"]["maps"], {"read": 3, "written": 2, "skipped": 1})
+        # Maps = 3, but the source has no map 3: a loss that names it; the base's own map 3 does not stay.
+        missing = self.issues(report, "source_missing")
+        self.assertEqual([(i["severity"], i["file"], i["key"]) for i in missing],
+                         [("loss", "data/maps/00003.emf", "3")])
+        base_maps = [i["detail"] for i in self.issues(report, "defaulted") if "base folder's maps" in i["detail"]]
+        self.assertEqual(len(base_maps), 1)
+        self.assertIn("00003.emf", base_maps[0])
+        # The world's own counts go into server.ini even without --write-config; the rest only with it.
+        ini = self.read("config/server.ini").decode("latin-1")
+        self.assertIn("maxmaps=3\r\n", ini)
+        self.assertIn("servername=Base Server", ini)
         self.assertFalse(os.path.exists(os.path.join(self.to, "pub", "dat003.eif")))
         self.assertEqual(self.read("pub/ttd001.etf"), b"ETF")  # EOSERV has no npc talk
         self.assertEqual(report["quests"], {"exact": 2, "approximate": 1, "untranslatable": 5, "skipped": 0})
@@ -371,7 +464,19 @@ class ShopTest(Folder):
         self.write("data/shops.ini", "Version = 2\n3.name = Broken\n3.trade = 2,100\n")
         code, report, _ = self.run_import("--accept-loss")
         self.assertEqual(self.shops()[2].trades, [])
-        self.assertTrue(any("not whole" in i["detail"] for i in self.issues(report, "defaulted")))
+        dropped = [i for i in self.issues(report, "field_dropped") if i["file"] == "data/shops.ini"]
+        self.assertEqual([(i["severity"], i["key"]) for i in dropped], [("loss", "3")])
+        self.assertIn("sells and crafts nothing", dropped[0]["detail"])
+
+    def test_a_drop_list_that_is_not_whole_is_a_loss(self):
+        self.source()
+        self.write("data/drops.ini", "3 = 9,1,3\n")
+        code, report, _ = self.run_import()
+        self.assertEqual(code, 3)  # not accepted: a loss
+        dropped = [i for i in self.issues(report, "field_dropped") if i.get("key") == "3"]
+        self.assertEqual(len(dropped), 1)
+        self.assertEqual((dropped[0]["severity"], dropped[0]["lost"]), ("loss", "9,1,3"))
+        self.assertIn("drops nothing", dropped[0]["detail"])
 
 
 class DropTest(Folder):
@@ -673,7 +778,7 @@ class ReoservTest(Folder):
         code, report, _ = self.reo()
         drops = serverpubs.read_drops(self.read("pub/dtd001.edf"))
         self.assertEqual([(d.item, d.rate) for d in drops[8]], [(5, 6400)])  # REOSERV finds the first record
-        dropped = [i for i in self.issues(report, "defaulted") if i.get("key") == "8"]
+        dropped = [i for i in self.issues(report, "field_dropped") if i.get("key") == "8"]
         self.assertEqual(len(dropped), 1)
         self.assertIn("npc 8: a second drop record (2 drop(s): items 6, 7)", dropped[0]["detail"])
 
@@ -695,6 +800,7 @@ class ReoservTest(Folder):
     def test_maps_news_and_config(self):
         code, report, _ = self.reo()
         self.assertEqual(sorted(os.listdir(os.path.join(self.to, "maps"))), ["00001.emf", "00002.emf", "00005.emf"])
+        self.assertTrue(any("00003.emf" in i["detail"] for i in self.issues(report, "defaulted")))  # the base's map 3
         self.assertEqual(self.read("config/news.ini"), b"First news, caf\xe9\r\nSecond news\r\n")  # Windows-1252
         proposed = self.read("import/server.ini.proposed").decode("latin-1")
         for line in ("joinmessage=Welcome to Reo ?", "servername=Caf\xe9 Reo", "port=8077", "maxplayers=120",
@@ -983,7 +1089,7 @@ class QuestTest(Folder):
         self.assertEqual(len(os.listdir(os.path.join(self.to, "quests-source"))), 8)
         self.assertEqual(report["quests"], {"exact": 0, "approximate": 0, "untranslatable": 0, "skipped": 8})
         self.assertEqual(json.loads(self.read("import/world-map.json"))["quests"], {})
-        self.assertNotIn("maxquests", self.read("import/server.ini.proposed").decode("latin-1"))
+        self.assertNotIn("maxquests=", self.read("import/server.ini.proposed").decode("latin-1"))
 
     def test_file_names_eoserv_does_not_load(self):
         self.source()

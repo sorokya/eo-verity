@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -43,6 +44,19 @@ class GuideCommandsTest(unittest.TestCase):
             at = next(i for i, w in enumerate(command) if w.endswith("verity_worldtool.py"))
             with self.subTest(command=" ".join(command)):
                 parser.parse_args(command[at + 1:])  # raises on a flag the tool does not have
+
+    def test_the_guides_acceptance_file_is_one_the_tool_takes(self) -> None:
+        from worldimport.report import Acceptance  # noqa: PLC0415
+
+        examples = re.findall(r"^```json\n(.*?)^```", GUIDE, re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(examples), 1)
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "accept.json"
+            path.write_text(examples[0], encoding="utf-8")
+            accept_file = Acceptance(str(path), "verity-worldtool import")
+        self.assertTrue(accept_file.covers({"code": "quest_not_carried", "file": "data/quests/00003.eqf"}))
+        self.assertTrue(accept_file.covers({"code": "value_clamped", "key": "MaxShopBuy", "file": "config.ini"}))
+        self.assertFalse(accept_file.covers({"code": "value_clamped", "key": "3.trade"}))
 
     def test_the_names_become_the_sandboxs_paths(self) -> None:
         box = Path("/box")

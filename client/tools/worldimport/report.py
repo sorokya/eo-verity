@@ -23,7 +23,7 @@ for _code in ("blob_overflow", "text_truncated", "text_unmappable", "field_dropp
               "value_clamped", "quest_not_carried", "arenas_not_carried", "formulas_not_carried",
               "race_spawns_not_carried", "level_tiers_not_carried", "ban_timed_not_carried",
               "speech_frequency_not_carried", "config_not_carried", "table_not_carried", "character_orphaned",
-              "ban_hdid_not_carried"):
+              "ban_hdid_not_carried", "source_missing"):
     SEVERITY[_code] = "loss"
 for _code in ("over_slot_limit", "name_too_long_for_client", "home_unknown", "item_unknown", "password_reset_required",
               "part_too_large_to_send"):
@@ -66,15 +66,25 @@ class Report:
             totals[issue["severity"]] += 1
         return totals
 
-    def exit_code(self, accept_loss: bool) -> int:
+    def uncovered(self, accept) -> list:
+        """The losses `accept` does not cover: True covers every loss (--accept-loss), False none, an Acceptance
+        those its file lists."""
+        found = [i for i in self.issues if i["severity"] == "loss"]
+        if accept is True:
+            return []
+        if not accept:
+            return found
+        return [i for i in found if not accept.covers(i)]
+
+    def exit_code(self, accept) -> int:
         totals = self.summary()
         if totals["error"]:
             return EXIT_SOURCE if any(i["code"] == "schema_unknown" for i in self.issues) else EXIT_RUNTIME
-        if totals["loss"] and not accept_loss:
+        if self.uncovered(accept):
             return EXIT_LOSS
         return EXIT_OK
 
-    def result(self, accept_loss: bool) -> str:
+    def result(self, accept) -> str:
         totals = self.summary()
         if totals["error"]:
             return "error"
@@ -82,8 +92,8 @@ class Report:
             return "loss"
         return "ok"
 
-    def envelope(self, accept_loss: bool, exit_code: int = None) -> dict:
-        return {
+    def envelope(self, accept, exit_code: int = None) -> dict:
+        out = {
             "tool": self.tool,
             "version": self.version,
             "mode": self.mode,
@@ -93,11 +103,18 @@ class Report:
             "quests": self.quests,
             "issues": self.issues,
             "summary": self.summary(),
-            "result": self.result(accept_loss),
-            "exit_code": self.exit_code(accept_loss) if exit_code is None else exit_code,
+            "result": self.result(accept),
+            "exit_code": self.exit_code(accept) if exit_code is None else exit_code,
         }
+        if isinstance(accept, Acceptance):
+            out["accepted_by"] = accept.path  # every covered loss stays in issues, unchanged
+            left = self.uncovered(accept)
+            if left:  # what the file leaves out, so a reader of the JSON sees what is still to accept
+                out["uncovered"] = [{k: i[k] for k in ("code", "file", "table", "key", "field") if k in i}
+                                    for i in left]
+        return out
 
-    def human(self, accept_loss: bool, exit_code: int) -> str:
+    def human(self, accept, exit_code: int) -> str:
         lines = [f"source   {self.source.get('kind', '?')} ({self.source.get('schema', '?')}) "
                  f"from {self.source.get('path', '?')}"]
         if self.target:
@@ -116,9 +133,64 @@ class Report:
         if self.mode != "import":
             lines.append(f"nothing written ({self.mode})")
         if exit_code == EXIT_LOSS:
-            lines.append("losses found: read the report, then add --accept-loss to go ahead with them")
+            if isinstance(accept, Acceptance):
+                left = self.uncovered(accept)
+                lines.append(f"not accepted: {len(left)} loss(es) {accept.path} does not list:")
+                where = ("file", "table", "key", "field")
+                lines += [f"  {i['code']}" + "".join(f" {k}={i[k]}" for k in where if k in i) + f": {i['detail']}"
+                          for i in left]
+            elif self.mode == "dry-run":
+                lines.append("losses found: a real run needs --accept-loss, or an --accept-loss-file that lists "
+                             "every one; read the report first")
+            else:
+                lines.append("losses found: read the report, then add --accept-loss to go ahead with them")
         lines.append(f"exit {exit_code}")
         return "\n".join(lines)
+
+
+class AcceptanceError(Exception):
+    pass
+
+
+class Acceptance:
+    """The operator's --accept-loss-file, the same for both tools (EOSERV_IMPORT.md 8.5, "Accepting losses"):
+
+      {"format": 1, "tool": "verity-worldtool import", "accept": [{"code": "quest_not_carried"},
+                                                                  {"code": "value_clamped", "key": "MaxShopBuy"}]}
+
+    format is required and is 1; tool is optional, and when given must be the report's tool. Each entry names a loss
+    code and may name the issue's file, table, key and field: it covers every loss whose fields equal all of its own.
+    Any other member, at either level, is refused."""
+
+    TOP = {"format", "tool", "accept"}
+    FIELDS = {"code", "file", "table", "key", "field"}
+
+    def __init__(self, path: str, tool: str):
+        self.path = path
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError) as error:
+            raise AcceptanceError(f"{path}: {error}")
+        if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("accept"), list):
+            raise AcceptanceError(f'{path}: not an acceptance file ({{"format": 1, "accept": [...]}})')
+        extra = sorted(set(data) - self.TOP)
+        if extra:
+            raise AcceptanceError(f"{path}: unknown member(s) {', '.join(extra)}")
+        if "tool" in data and data["tool"] != tool:
+            raise AcceptanceError(f"{path}: written for {data['tool']!r}, not {tool!r}")
+        for entry in data["accept"]:
+            if not isinstance(entry, dict) or SEVERITY.get(entry.get("code")) != "loss":
+                raise AcceptanceError(f"{path}: {entry!r} does not name a loss code (EOSERV_IMPORT.md 8.5, 13)")
+            extra = sorted(set(entry) - self.FIELDS)
+            if extra:
+                raise AcceptanceError(f"{path}: {entry!r}: unknown member(s) {', '.join(extra)}")
+            if any(not isinstance(v, (str, int)) or isinstance(v, bool) for v in entry.values()):
+                raise AcceptanceError(f"{path}: {entry!r}: a field's value must be text or a number")
+        self.entries = data["accept"]
+
+    def covers(self, issue: dict) -> bool:
+        return any(all(k in issue and str(issue[k]) == str(v) for k, v in entry.items()) for entry in self.entries)
 
 
 def write_private(path: str, text: str) -> None:

@@ -34,10 +34,12 @@ NEW_NAME = "new-server"
 
 
 def guide_commands(text: str) -> dict[int, list[list[str]]]:
-    """Each step's fenced commands, by step number: continuation lines joined, the fence's indent removed."""
+    """Each step's fenced commands, by step number: continuation lines joined, the fence's indent removed. A fence
+    that names a language (```json) holds a file, not commands, and is left out."""
     steps: dict[int, list[list[str]]] = {}
     step = None
     fence: list[str] | None = None
+    commands = False
     for line in text.splitlines():
         heading = re.match(r"## Step (\d+)\.", line)
         if heading:
@@ -48,8 +50,9 @@ def guide_commands(text: str) -> dict[int, list[list[str]]]:
         if line.strip().startswith("```"):
             if fence is None:
                 fence = []
+                commands = line.strip() == "```"
             else:
-                if step is not None:
+                if step is not None and commands:
                     for command in _join(fence):
                         if command.strip():
                             steps.setdefault(step, []).append(shlex.split(command))
