@@ -1,8 +1,8 @@
 # EO Verity server: quick start
 
-This package holds the EO Verity game server, `verity-server`, and its database tool, `verity-dbtool`. It holds no
-game data: you need your own copy of the 0.0.28 GameServer folder (`config/server.ini`, `maps/`, `pub/`,
-`quests/` and the rest).
+This package holds the EO Verity game server, `verity-server`, its database tool, `verity-dbtool`, and the world
+tool, `verity-worldtool` (`verity-worldtool --help`; the migration guide below uses it). It holds no game data: you
+need your own copy of the 0.0.28 GameServer folder (`config/server.ini`, `maps/`, `pub/`, `quests/` and the rest).
 
 Moving a server from EOSERV, etheos or REOSERV? Follow `MIGRATING_FROM_EOSERV.md`, beside this file, step by step.
 

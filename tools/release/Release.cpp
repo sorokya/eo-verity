@@ -82,20 +82,20 @@ const Names kServerExtras = {"config/verity.example.ini", "sql/schema.sqlite.sql
 const Names kFontSource = Under("fonts/source", {"README.txt", "ms_sans_serif.sfd", "debian-fstype.patch", "genttf.ff",
                                                  "sfnt2fon.c", "sfnt2fon-Makefile.in", "Wine-LICENSE", "Wine-AUTHORS",
                                                  "verity-Fonts.cpp", "verity-FontGen.cpp"});
+// The asset step's data and the faces' licences and sources, in both tools packages.
 const Names kToolsFiles =
-    Joined({Names{"assets.py", "soundfont.py", "startup-assets.json", "LICENSE-GeneralUser-GS.txt", "fonts/README.txt",
-                  "fonts/LICENSE-Wine-fonts.txt", "fonts/LICENSE-Liberation.txt"},
+    Joined({Names{"startup-assets.json", "startup-assets-0.3.29k.json", "LICENSE-GeneralUser-GS.txt",
+                  "fonts/README.txt", "fonts/LICENSE-Wine-fonts.txt", "fonts/LICENSE-Liberation.txt", kGuide},
             kFontSource});
+// The programs each tools package holds, built for its OS (".exe" on Windows): the world tool
+// (docs/server/EOSERV_IMPORT.md), and the asset step with its music bank and its 0.3 graphics updates.
+const Names kToolPrograms = {"verity-worldtool", "verity-assets", "verity-soundfont", "verity-egfpatch"};
+// The program both server packages hold beside the server and the dbtool, from 1.3.0: an operator moving a server
+// starts from either package.
+constexpr const char* kWorldTool = "verity-worldtool";
 const Names kWebSite = {"site/index.html",         "site/verity_client.js", "site/verity_client.wasm",
                         "site/verity-loader.js",   "site/verity-build.js",  "site/verity-site.json",
                         "site/verity-version.json"};
-// 1.1.0 (docs/VERSIONS_PLAN.md): the 0.3 graphics updates' module, 0.3.29K's start-up list, and the presets.
-const Names kToolsSince1_1 = {"egfpatch.py", "startup-assets-0.3.29k.json"};
-// 1.3.0: the world tool (docs/server/EOSERV_IMPORT.md 8.1), its package of modules beside it.
-const Names kWorldModules = {"__init__.py", "eo.py",        "eoserv.py",       "eoserv_config.py",
-                             "eqf.py",      "owneronly.py", "pubs.py",         "quests.py",
-                             "report.py",   "reoserv.py",   "reoserv_json.py", "serverpubs.py"};
-const Names kToolsSince1_3 = Joined({Names{"verity_worldtool.py"}, Names(Under("worldimport", kWorldModules))});
 // 1.3.0: the migration guide (docs/MIGRATING_FROM_EOSERV.md), in the tools package and in both server packages: an
 // operator moving a server starts from either.
 const Names kGuideSince1_3 = {kGuide};
@@ -160,25 +160,39 @@ const Names kServerPresets = PresetPaths(false, kServerPresetNames);
 const Names kWebPresets1_2 = PresetPaths(true, kPresetSite);
 const Names kServerPresets1_2 = PresetPaths(true, kServerPresetNames);
 
+Names ToolPrograms(bool windows)
+{
+    Names out;
+    for (const std::string& program : kToolPrograms) {
+        out.push_back(windows ? program + ".exe" : program);
+    }
+    return out;
+}
+
 std::vector<Package> MakePackages()
 {
     const Names docker = DockerSince1_3();
     const Names serverAllowed = {"presets/*/verity.ini.fragment", "presets/*/README.txt", kGuide};
+    const std::string worldExe = std::string(kWorldTool) + ".exe";
     std::vector<Package> packages;
-    packages.push_back(
-        {"windows",
-         "server-windows-x64",
-         "zip",
-         Joined({kCommonAllowed, kServerExtras, Names{"verity-server.exe", "verity-dbtool.exe"}, serverAllowed}),
-         Joined({kCommonRequired, kServerExtras, Names{"verity-server.exe", "verity-dbtool.exe"}}),
-         {{"1.1.0", kServerPresets}, {"1.2.0", kServerPresets1_2}, {"1.3.0", kGuideSince1_3}}});
-    packages.push_back(
-        {"linux",
-         "server-linux-x64",
-         "tar.gz",
-         Joined({kCommonAllowed, kServerExtras, Names{"verity-server", "verity-dbtool"}, serverAllowed, docker}),
-         Joined({kCommonRequired, kServerExtras, Names{"verity-server", "verity-dbtool"}}),
-         {{"1.1.0", kServerPresets}, {"1.2.0", kServerPresets1_2}, {"1.3.0", Joined({kGuideSince1_3, docker})}}});
+    packages.push_back({"windows",
+                        "server-windows-x64",
+                        "zip",
+                        Joined({kCommonAllowed, kServerExtras,
+                                Names{"verity-server.exe", "verity-dbtool.exe", worldExe}, serverAllowed}),
+                        Joined({kCommonRequired, kServerExtras, Names{"verity-server.exe", "verity-dbtool.exe"}}),
+                        {{"1.1.0", kServerPresets},
+                         {"1.2.0", kServerPresets1_2},
+                         {"1.3.0", Joined({kGuideSince1_3, Names{worldExe}})}}});
+    packages.push_back({"linux",
+                        "server-linux-x64",
+                        "tar.gz",
+                        Joined({kCommonAllowed, kServerExtras, Names{"verity-server", "verity-dbtool", kWorldTool},
+                                serverAllowed, docker}),
+                        Joined({kCommonRequired, kServerExtras, Names{"verity-server", "verity-dbtool"}}),
+                        {{"1.1.0", kServerPresets},
+                         {"1.2.0", kServerPresets1_2},
+                         {"1.3.0", Joined({kGuideSince1_3, docker, Names{kWorldTool}})}}});
     const std::string site0329kScripts = std::string(kSite0329k) + "/verity-*.js";
     packages.push_back(
         {"web",
@@ -189,14 +203,18 @@ std::vector<Package> MakePackages()
                        "presets/*/verity-site.json", "presets/*/README.txt"}}),
          Joined({kCommonRequired, kWebSite, Names{"examples/setup.ini"}}),
          {{"1.1.0", Joined({kWebPresets, kWebSite0329k})}, {"1.2.0", kWebPresets1_2}, {"1.3.0", kWebIconsSince1_3}}});
-    packages.push_back(
-        {"tools",
-         "tools",
-         "zip",
-         Joined({kCommonAllowed, kToolsFiles, kToolsSince1_1, kToolsSince1_3, kGuideSince1_3,
-                 Names{"fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"}}),
-         Joined({kCommonRequired, kToolsFiles, Names{"fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"}}),
-         {{"1.1.0", kToolsSince1_1}, {"1.3.0", Joined({kToolsSince1_3, kGuideSince1_3})}}});
+    // The tools packages, one per OS.
+    const Names faces = {"fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"};
+    const Names requiredFaces = {"fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"};
+    for (const bool windows : {true, false}) {
+        const Names programs = ToolPrograms(windows);
+        packages.push_back({windows ? "tools-windows" : "tools-linux",
+                            windows ? "tools-windows-x64" : "tools-linux-x64",
+                            windows ? "zip" : "tar.gz",
+                            Joined({kCommonAllowed, kToolsFiles, programs, faces}),
+                            Joined({kCommonRequired, kToolsFiles, programs, requiredFaces}),
+                            {}});
+    }
     return packages;
 }
 
@@ -319,6 +337,15 @@ std::string PythonFor(const tools::Environment& env)
     return PathText(*python);
 }
 
+std::string JoinedNames(const Names& names)
+{
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ", ") + name;
+    }
+    return out;
+}
+
 void BuildWindows(const Layout& layout, const std::function<void(const std::string&)>& say)
 {
     tools::Environment env;
@@ -328,8 +355,26 @@ void BuildWindows(const Layout& layout, const std::function<void(const std::stri
         throw ReleaseError(e.what());
     }
     Run(layout, {"cmake", "--preset", "windows-clang-release"}, env, say);
-    Run(layout, {"cmake", "--build", "--preset", "windows-clang-release", "--target", "verity-server", "verity-dbtool"},
-        env, say);
+    // Every program the packages hold must have its target: a missing one stops the release before any build.
+    tools::RunOptions options;
+    options.folder = layout.repo;
+    options.environment = &env;
+    const tools::ProcessOutput help =
+        tools::CaptureProcess({"cmake", "--build", "--preset", "windows-clang-release", "--target", "help"}, options);
+    Names missing;
+    for (const std::string& target : kToolPrograms) {
+        if (help.output.find("\n" + target + ": ") == std::string::npos) { // Ninja's "NAME: phony" lines
+            missing.push_back(target);
+        }
+    }
+    if (help.code != 0 || !missing.empty()) {
+        throw ReleaseError("no CMake target " + JoinedNames(missing) +
+                           ": the tools packages (and the server packages, verity-worldtool) need them");
+    }
+    std::vector<std::string> build = {"cmake",    "--build",       "--preset",     "windows-clang-release",
+                                      "--target", "verity-server", "verity-dbtool"};
+    build.insert(build.end(), kToolPrograms.begin(), kToolPrograms.end());
+    Run(layout, build, env, say);
 }
 
 void BuildWeb(const Layout& layout, const std::function<void(const std::string&)>& say)
@@ -414,39 +459,6 @@ Files DrawFonts(const Layout& layout, const std::function<void(const std::string
     return files;
 }
 
-// A pin of client/tools/soundfont.py: the string a line `NAME = "..."` (or f"...", whose {OTHER} is another pin)
-// gives it.
-std::string PinOf(const std::string& source, const std::string& name, int depth = 0)
-{
-    for (const std::string& line : tools::SplitLines(source)) {
-        if (line.rfind(name + " = ", 0) != 0) {
-            continue;
-        }
-        std::string value = line.substr(name.size() + 3);
-        const bool formatted = !value.empty() && value[0] == 'f';
-        if (formatted) {
-            value.erase(0, 1);
-        }
-        if (value.size() < 2 || value.front() != '"' || value.back() != '"') {
-            break;
-        }
-        value = value.substr(1, value.size() - 2);
-        if (formatted && depth < 4) {
-            for (std::size_t open = value.find('{'); open != std::string::npos; open = value.find('{', open)) {
-                const std::size_t close = value.find('}', open);
-                if (close == std::string::npos) {
-                    break;
-                }
-                const std::string other = PinOf(source, value.substr(open + 1, close - open - 1), depth + 1);
-                value.replace(open, close - open + 1, other);
-                open += other.size();
-            }
-        }
-        return value;
-    }
-    throw ReleaseError("client/tools/soundfont.py: no " + name + " pin");
-}
-
 } // namespace
 
 std::vector<std::string> Package::RequiredFor(const std::optional<std::string>& version) const
@@ -508,17 +520,9 @@ const std::vector<std::string>& ToolsFiles()
 {
     return kToolsFiles;
 }
-const std::vector<std::string>& ToolsSince1_1()
+std::vector<std::string> ToolProgramFiles(bool windows)
 {
-    return kToolsSince1_1;
-}
-const std::vector<std::string>& ToolsSince1_3()
-{
-    return kToolsSince1_3;
-}
-const std::vector<std::string>& WorldModules()
-{
-    return kWorldModules;
+    return ToolPrograms(windows);
 }
 const std::vector<std::string>& PresetVersions()
 {
@@ -530,8 +534,8 @@ const std::vector<std::pair<std::string, std::string>>& DockerLayout()
 }
 
 Layout::Layout(fs::path root)
-    : repo(std::move(root)), windowsBuild(repo / "build" / "windows-clang-release" / "server"),
-      webBuild(repo / "build" / "client-web-release-operator"),
+    : repo(std::move(root)), windowsRoot(repo / "build" / "windows-clang-release"),
+      windowsBuild(windowsRoot / "server"), webBuild(repo / "build" / "client-web-release-operator"),
       webBuild0329k(repo / "build" / "client-web-release-operator-0.3.29k"),
       linuxBuild(repo / "out" / "release-linux-bin"),
       fontgen(repo / "build" / "client-native-release" / "verity_fontgen.exe"),
@@ -803,7 +807,8 @@ std::int64_t SourceDate(const Layout& layout, const tools::Environment& env)
 
 bool IsExecutable(const std::string& path)
 {
-    return path == "verity-server" || path == "verity-dbtool";
+    return path == "verity-server" || path == "verity-dbtool" ||
+           std::find(kToolPrograms.begin(), kToolPrograms.end(), path) != kToolPrograms.end();
 }
 
 void WriteArchive(const fs::path& target, const std::string& stem, const std::string& kind, const Files& files,
@@ -1000,33 +1005,88 @@ Files WebFiles(const Layout& layout, const std::string& version)
     return files;
 }
 
-Files ToolsPackageFiles(const Layout& layout, const std::string& version, const Files& fonts,
-                        const std::string& licence)
+Files ToolsPackageFiles(const Layout& layout, const std::string& version,
+                        const std::map<std::string, fs::path>& programs, const Files& fonts, const std::string& licence)
 {
     Files files = CommonFiles(layout, version, layout.repo / "tools" / "release" / "tools" / "QUICKSTART.md");
-    const fs::path tools = layout.repo / "client" / "tools";
-    for (const char* name :
-         {"assets.py", "egfpatch.py", "soundfont.py", "startup-assets.json", "startup-assets-0.3.29k.json"}) {
-        files[name] = Read(tools / name);
-    }
-    for (const std::string& name : kToolsSince1_3) {
-        files[name] = Read(tools / name);
+    for (const char* name : {"startup-assets.json", "startup-assets-0.3.29k.json"}) {
+        files[name] = Read(layout.repo / "client" / "tools" / name);
     }
     files[kGuide] = Read(layout.repo / "docs" / kGuide);
     files["LICENSE-GeneralUser-GS.txt"] = licence;
+    for (const auto& [name, built] : programs) {
+        files[name] = Read(built);
+    }
     for (const auto& [path, data] : fonts) {
         files[path] = data;
     }
     return files;
 }
 
+std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows, const std::vector<std::string>& names)
+{
+    std::map<std::string, fs::path> found;
+    Names missing;
+    for (const std::string& name : names) {
+        std::vector<fs::path> matches;
+        std::error_code error;
+        if (!windows) {
+            if (fs::is_regular_file(layout.linuxBuild / name, error)) {
+                matches.push_back(layout.linuxBuild / name);
+            }
+        } else if (fs::is_directory(layout.windowsRoot, error)) {
+            for (auto entry = fs::recursive_directory_iterator(layout.windowsRoot, error);
+                 entry != fs::recursive_directory_iterator(); entry.increment(error)) {
+                if (entry->path().filename() == "CMakeFiles" || entry->path().filename() == "vcpkg_installed") {
+                    entry.disable_recursion_pending();
+                } else if (entry->is_regular_file(error) && entry->path().filename() == fs::path(name)) {
+                    matches.push_back(entry->path());
+                }
+            }
+        }
+        if (matches.size() > 1) {
+            throw ReleaseError(name + ": built more than once under " + PathText(layout.windowsRoot) + " (" +
+                               PathText(matches[0]) + ", " + PathText(matches[1]) + ")");
+        }
+        if (matches.empty()) {
+            missing.push_back(name);
+        } else {
+            found[name] = matches[0];
+        }
+    }
+    if (!missing.empty()) {
+        throw ReleaseError("not built: " + JoinedNames(missing) + " (in " +
+                           PathText(windows ? layout.windowsRoot : layout.linuxBuild) + "; run without --no-build)");
+    }
+    return found;
+}
+
+MusicPins LicencePins(const Layout& layout)
+{
+    const fs::path file = layout.repo / "client" / "tools" / "soundfont-pins.json";
+    tools::JsonValue pins;
+    try {
+        pins = tools::ParseJson(ReadFile(file));
+    } catch (const std::exception& e) {
+        throw ReleaseError(PathText(file) + ": " + e.what());
+    }
+    const tools::JsonValue* licence = pins.find("licence");
+    MusicPins out;
+    for (const auto& [key, value] : std::vector<std::pair<const char*, std::string*>>{
+             {"name", &out.name}, {"url", &out.url}, {"sha256", &out.sha256}}) {
+        const tools::JsonValue* field = licence != nullptr ? licence->find(key) : nullptr;
+        if (field == nullptr || field->kind != tools::JsonValue::Kind::String || field->text.empty()) {
+            throw ReleaseError(PathText(file) + ": no licence." + key);
+        }
+        *value = field->text;
+    }
+    return out;
+}
+
 std::string MusicLicence(const Layout& layout)
 {
-    const std::string soundfont = ReadFile(layout.repo / "client" / "tools" / "soundfont.py");
-    const std::string name = PinOf(soundfont, "LICENSE_NAME");
-    const std::string url = PinOf(soundfont, "LICENSE_URL");
-    const std::string sha256 = PinOf(soundfont, "LICENSE_SHA256");
-    const fonts::Source source{url.c_str(), name.c_str(), sha256.c_str()};
+    const MusicPins pins = LicencePins(layout);
+    const fonts::Source source{pins.url.c_str(), pins.name.c_str(), pins.sha256.c_str()};
     try {
         return fonts::Fetch(source, layout.cache);
     } catch (const std::runtime_error& e) {
@@ -1147,6 +1207,11 @@ int Release(const Options& options, const Layout& layout, const std::function<vo
     if (!options.noLinux) {
         CheckLinuxVersion(layout, version);
     }
+    // the tools' programs, found (or every missing one named) before anything is packed
+    const auto windowsPrograms = BuiltPrograms(layout, true, ToolPrograms(true));
+    const auto linuxPrograms =
+        options.noLinux ? std::map<std::string, fs::path>{} : BuiltPrograms(layout, false, ToolPrograms(false));
+    const std::string worldExe = std::string(kWorldTool) + ".exe";
     const std::int64_t when = SourceDate(layout, tools::CurrentEnvironment());
     const fs::path out = options.out.empty() ? layout.repo / "out" / "release" : options.out;
     fs::create_directories(out);
@@ -1157,20 +1222,27 @@ int Release(const Options& options, const Layout& layout, const std::function<vo
     targets.push_back(Pack(out, version, "windows",
                            ServerFiles(layout, version,
                                        {{"verity-server.exe", layout.windowsBuild / "verity-server.exe"},
-                                        {"verity-dbtool.exe", layout.windowsBuild / "verity-dbtool.exe"}}),
+                                        {"verity-dbtool.exe", layout.windowsBuild / "verity-dbtool.exe"},
+                                        {worldExe, windowsPrograms.at(worldExe)}}),
                            when, {}, say));
     if (!options.noLinux) {
         targets.push_back(Pack(out, version, "linux",
                                ServerFiles(layout, version,
                                            {{"verity-server", layout.linuxBuild / "verity-server"},
-                                            {"verity-dbtool", layout.linuxBuild / "verity-dbtool"}},
+                                            {"verity-dbtool", layout.linuxBuild / "verity-dbtool"},
+                                            {kWorldTool, linuxPrograms.at(kWorldTool)}},
                                            true),
                                when, {}, say));
     }
     targets.push_back(Pack(out, version, "web", WebFiles(layout, version), when, {}, say));
     const Files drawn = DrawFonts(layout, say);
-    targets.push_back(
-        Pack(out, version, "tools", ToolsPackageFiles(layout, version, drawn, MusicLicence(layout)), when, drawn, say));
+    const std::string licence = MusicLicence(layout);
+    targets.push_back(Pack(out, version, "tools-windows",
+                           ToolsPackageFiles(layout, version, windowsPrograms, drawn, licence), when, drawn, say));
+    if (!options.noLinux) {
+        targets.push_back(Pack(out, version, "tools-linux",
+                               ToolsPackageFiles(layout, version, linuxPrograms, drawn, licence), when, drawn, say));
+    }
     WriteSums(out, targets);
     Say(say,
         "release: " + version + " in " + PathText(out) + (options.noLinux ? " (no Linux package: --no-linux)" : ""));

@@ -1,14 +1,20 @@
 // verity-release: the release packages, what an operator downloads, made by one command from a clean tree
 // (docs/OPERATING.md, "Releases"). It builds, then packs, into out/release/:
-//   eo-verity-VERSION-server-windows-x64.zip   verity-server.exe, verity-dbtool.exe (preset windows-clang-release)
-//   eo-verity-VERSION-server-linux-x64.tar.gz  verity-server, verity-dbtool (server/docker/Dockerfile, release-bin)
+//   eo-verity-VERSION-server-windows-x64.zip   verity-server.exe, verity-dbtool.exe, verity-worldtool.exe (preset
+//                                              windows-clang-release)
+//   eo-verity-VERSION-server-linux-x64.tar.gz  verity-server, verity-dbtool, verity-worldtool
+//   (server/docker/Dockerfile,
+//                                              stage release-bin)
 //   eo-verity-VERSION-web.zip                  the operator release of the page (client/tools/build.py web
 //                                              --operator): site/ the 0.0.28 client's, site-0.3.29k/ the 0.3.29K
 //                                              client's, each a whole page
-//   eo-verity-VERSION-tools.zip                the asset step (client/tools/assets.py, egfpatch.py, soundfont.py and
-//                                              the start-up lists) with the client's faces drawn from freely licensed
-//                                              fonts (Fonts.h), and the world tool
+//   eo-verity-VERSION-tools-windows-x64.zip    the world tool and the asset step (verity-worldtool, verity-assets,
+//   eo-verity-VERSION-tools-linux-x64.tar.gz   verity-soundfont, verity-egfpatch), each built for its OS from the
+//                                              same builds as the server packages, with the start-up lists, the
+//                                              client's faces drawn from freely licensed fonts (Fonts.h) and the
+//                                              migration guide
 //   SHA256SUMS                                 the packages' SHA-256
+// A program that is not built (or has no CMake target yet) stops the release, named; nothing stands in for it.
 // Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
 // LICENSE*, NOTICE*, THIRD_PARTY_NOTICES* and COPYING* file at the repository's root. The presets/ folder's files go
 // where what they configure is (docs/VERSIONS_PLAN.md, 3.4): setup.ini and verity-site.json in the web package,
@@ -82,10 +88,9 @@ const std::vector<std::string>& WebPresets1_2();
 const std::vector<std::string>& WebSite();
 const std::vector<std::string>& WebSite0329k();
 const std::vector<std::string>& PageIcons();
-const std::vector<std::string>& ToolsFiles();
-const std::vector<std::string>& ToolsSince1_1();
-const std::vector<std::string>& ToolsSince1_3();
-const std::vector<std::string>& WorldModules();
+const std::vector<std::string>& ToolsFiles(); // the tools packages' files but the programs and the faces
+// The programs of the tools package for Windows (with ".exe") or Linux.
+std::vector<std::string> ToolProgramFiles(bool windows);
 const std::vector<std::string>& PresetVersions();
 // The Linux tarball's Compose stack from 1.3.0, {path in the package: file in server/docker/}, in package order.
 const std::vector<std::pair<std::string, std::string>>& DockerLayout();
@@ -94,6 +99,7 @@ const std::vector<std::pair<std::string, std::string>>& DockerLayout();
 struct Layout {
     explicit Layout(fs::path root);
     fs::path repo;
+    fs::path windowsRoot;   // build/windows-clang-release, where the tools' programs are looked for
     fs::path windowsBuild;  // build/windows-clang-release/server
     fs::path webBuild;      // build/client-web-release-operator
     fs::path webBuild0329k; // build/client-web-release-operator-0.3.29k
@@ -165,11 +171,26 @@ Files WebFiles(const Layout& layout, const std::string& version);
 // without test hooks.
 Files SiteFiles(const std::string& version, const std::string& folder, const fs::path& build,
                 const std::string& program, const std::string& client);
-// `licence`: the music bank's licence (MusicLicence); `fonts`: the faces this run drew.
-Files ToolsPackageFiles(const Layout& layout, const std::string& version, const Files& fonts,
+// `programs`: {name in the package: built file}; `licence`: the music bank's licence (MusicLicence); `fonts`: the
+// faces this run drew.
+Files ToolsPackageFiles(const Layout& layout, const std::string& version,
+                        const std::map<std::string, fs::path>& programs, const Files& fonts,
                         const std::string& licence);
 
-// The music bank's licence text at client/tools/soundfont.py's pinned commit, kept in out/release-cache.
+// Where each program is built, {file name: path}: in out/release-linux-bin for Linux, and for Windows the one file of
+// that name under build/windows-clang-release. Throws ReleaseError naming every program that is not built.
+std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows,
+                                              const std::vector<std::string>& names);
+
+// The music bank's pins (client/tools/soundfont-pins.json, which the asset step reads too).
+struct MusicPins {
+    std::string name;
+    std::string url;
+    std::string sha256;
+};
+MusicPins LicencePins(const Layout& layout);
+
+// The music bank's licence text at the pinned commit, kept in out/release-cache.
 std::string MusicLicence(const Layout& layout);
 
 // Packs `files` as package `key` into `out` after checking them (`drawn`: the faces this run drew), then verifies

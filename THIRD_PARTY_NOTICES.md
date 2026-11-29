@@ -40,7 +40,7 @@ The Linux server links gcc's `libquadmath` dynamically (Boost's charconv, used b
 later, taken from the system (`libquadmath0` on Debian and Ubuntu), never shipped. The Docker image
 (`server/docker/Dockerfile`) is Ubuntu with that package added; the operator builds it, the project ships no image.
 
-## Shipped in the tools package (`eo-verity-VERSION-tools.zip`)
+## Shipped in the tools packages (`eo-verity-VERSION-tools-windows-x64.zip`, `-tools-linux-x64.tar.gz`)
 
 The tools package runs the asset step without Windows, so it carries the client's two faces ready drawn, in its
 `fonts/` folder: 56 `.eofont` files, made by `tools/release/Fonts.cpp` and `client/tools/fontgen` (both in this
