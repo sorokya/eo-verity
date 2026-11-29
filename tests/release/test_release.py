@@ -43,6 +43,7 @@ def server(binaries: tuple[str, str]) -> dict[str, bytes]:
         files[name] = b"\x7fELF binary " + name.encode()
     for path in release.SERVER_PRESETS + release.SERVER_PRESETS_1_2:
         files[path] = f"; {path}\n".encode()
+    files[release.GUIDE] = b"# guide\n"
     return files
 
 
@@ -58,7 +59,7 @@ def web() -> dict[str, bytes]:
 
 def tools() -> dict[str, bytes]:
     files = common()
-    for path in release.TOOLS_FILES + release.TOOLS_SINCE_1_1 + release.TOOLS_SINCE_1_3:
+    for path in release.TOOLS_FILES + release.TOOLS_SINCE_1_1 + release.TOOLS_SINCE_1_3 + release.GUIDE_SINCE_1_3:
         files[path] = f"# {path}\n".encode()
     files.update(drawn_fonts())
     return files
@@ -336,6 +337,23 @@ class PresetsTest(unittest.TestCase):
             packed = release.tools_files("1.3.0", drawn_fonts())
         for path in release.TOOLS_SINCE_1_3:
             self.assertEqual(packed[path], (REPO / "client" / "tools" / path).read_bytes())
+
+    def test_the_tools_and_server_packages_ship_the_migration_guide_from_1_3_0(self) -> None:
+        guide = (REPO / "docs" / release.GUIDE).read_bytes()
+        with mock.patch.object(release, "music_licence", return_value=b"licence"):
+            packed = {"tools": release.tools_files("1.3.0", drawn_fonts()), "windows": release.server_files("1.3.0", {}),
+                      "linux": release.server_files("1.3.0", {})}
+        for key in ("tools", "windows", "linux"):
+            with self.subTest(package=key):
+                self.assertEqual(packed[key][release.GUIDE], guide)
+                package = release.PACKAGES[key]
+                files = STAND_INS[key]()
+                self.assertEqual(checked(package, files, "1.3.0"), [])
+                without = {path: data for path, data in files.items() if path != release.GUIDE}
+                self.assertEqual(checked(package, without, "1.2.0"), [])
+                self.assertEqual(checked(package, without, "1.3.0"), [f"{release.GUIDE}: required and missing"])
+        self.assertIn(f"{release.GUIDE}: not on the web allow-list",
+                      checked(release.PACKAGES["web"], {**web(), release.GUIDE: guide}, "1.3.0"))
 
     def test_the_web_package_holds_0329ks_page_from_1_1_0(self) -> None:
         web_package = release.PACKAGES["web"]

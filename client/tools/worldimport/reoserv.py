@@ -1,4 +1,4 @@
-"""The import of a REOSERV world (EOSERV_IMPORT.md 5 and 7.2; step B2).
+"""The import of a REOSERV world (EOSERV_IMPORT.md 5 and 7.2; step W2).
 
 REOSERV keeps its settings in config/Config.toml and its world under data/: the client pubs as single files
 (data/pub/dat001.eif, dtn001.enf, dsl001.esf, dat001.ecf), the maps as data/maps/NNNNN.emf, news.txt, quests/, and

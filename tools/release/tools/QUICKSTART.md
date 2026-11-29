@@ -17,6 +17,8 @@ package's page. They run on Windows, Linux and macOS and need only Python 3.10 o
   `verify --site` checks the site matches the server.
   `--source reoserv` needs Python 3.11 or later (REOSERV's Config.toml is read with Python's own TOML reader);
   everything else here runs on 3.10. `python3 verity_worldtool.py --help` lists the options.
+- `MIGRATING_FROM_EOSERV.md`: moving a whole server from EOSERV, etheos or REOSERV, step by step: the world tool,
+  the database import (`verity-dbtool`, in the server package) and the site.
 - `fonts/`: the client's two faces, MS Sans Serif and Arial, drawn from freely licensed fonts (Wine's MS Sans Serif
   replacement, LGPL 2.1 or later, and Liberation Sans, SIL Open Font License 1.1; `fonts/README.txt`, which says what
   was changed, and the licence files beside it; `fonts/source/` holds the MS Sans Serif face's source and the

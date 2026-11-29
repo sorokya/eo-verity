@@ -925,7 +925,7 @@ BEGIN = 'state begin { action AddNpcText(1, "Hi") rule TalkedToNpc(1) goto two }
 
 class QuestTest(Folder):
     """EOSERV's quests in the original's language (EOSERV_IMPORT.md 6): every fixture quest in its class, the golden
-    translations the database import's quest test loads (A3), and each rule of the translation."""
+    translations the database import's quest test loads (D3), and each rule of the translation."""
 
     def test_every_fixture_quest_lands_in_its_class(self):
         self.source()
@@ -955,7 +955,7 @@ class QuestTest(Folder):
         self.assertIn("maxquests=250\r\n", proposed)
 
     def test_the_golden_translations_read_as_the_original_reads_them(self):
-        # What A3's import_quest_test loads in the original's engine: here, through its tokenizer and ParseToken.
+        # What D3's import_quest_test loads in the original's engine: here, through its tokenizer and ParseToken.
         for source, entry in expected_quests().items():
             if "file" not in entry:
                 continue

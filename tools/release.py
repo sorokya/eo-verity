@@ -17,7 +17,8 @@ Builds, then packs, into out/release/ (or --out):
 Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
 LICENSE*, NOTICE* and THIRD_PARTY_NOTICES* file at the repository's root at packing time. The presets/ folder's
 per-version files (docs/VERSIONS_PLAN.md, 3.4) go where what they configure is: a preset's setup.ini and
-verity-site.json in the web package, its verity.ini.fragment in the server packages.
+verity-site.json in the web package, its verity.ini.fragment in the server packages. From 1.3.0 the server packages
+and the tools package also hold the migration guide, docs/MIGRATING_FROM_EOSERV.md.
 
 VERSION (the repository's VERSION file) is the one source of the version: the CMake projects read it, the server and
 the dbtool print it, the page's verity-version.json carries it. Packing checks each build says the same.
@@ -133,6 +134,10 @@ TOOLS_SINCE_1_1 = ("egfpatch.py", "startup-assets-0.3.29k.json")
 WORLD_MODULES = ("__init__.py", "eo.py", "eoserv.py", "eoserv_config.py", "eqf.py", "pubs.py", "quests.py",
                  "report.py", "reoserv.py", "reoserv_json.py", "serverpubs.py")
 TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for name in WORLD_MODULES)
+# 1.3.0: the migration guide (docs/MIGRATING_FROM_EOSERV.md), in the tools package and in both server packages: an
+# operator moving a server starts from either.
+GUIDE = "MIGRATING_FROM_EOSERV.md"
+GUIDE_SINCE_1_3 = (GUIDE,)
 # 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
 # one client (3.3), and each page's verity-version.json is its own build's.
 SITE_0329K = "site-0.3.29k"
@@ -158,14 +163,16 @@ SERVER_PRESETS_1_2 = tuple(f"presets/{v}/{name}" for v in PRESETS_SINCE_1_2
 PACKAGES = {
     "windows": Package("server-windows-x64", "zip",
                        COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe",
-                                                         "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                                                         "presets/*/verity.ini.fragment", "presets/*/README.txt",
+                                                         GUIDE),
                        COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server.exe", "verity-dbtool.exe"),
-                       (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
+                       (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2), ("1.3.0", GUIDE_SINCE_1_3))),
     "linux": Package("server-linux-x64", "tar.gz",
                      COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool",
-                                                       "presets/*/verity.ini.fragment", "presets/*/README.txt"),
+                                                       "presets/*/verity.ini.fragment", "presets/*/README.txt",
+                                                       GUIDE),
                      COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
-                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2))),
+                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2), ("1.3.0", GUIDE_SINCE_1_3))),
     "web": Package("web", "zip",
                    COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
                    + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
@@ -173,10 +180,10 @@ PACKAGES = {
                    COMMON_REQUIRED + WEB_SITE + ("examples/setup.ini",),
                    (("1.1.0", WEB_PRESETS + WEB_SITE_0329K), ("1.2.0", WEB_PRESETS_1_2))),
     "tools": Package("tools", "zip",
-                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1 + TOOLS_SINCE_1_3
+                     COMMON_ALLOWED + TOOLS_FILES + TOOLS_SINCE_1_1 + TOOLS_SINCE_1_3 + GUIDE_SINCE_1_3
                      + ("fonts/MS_Sans_Serif-*.eofont", "fonts/Arial-*.eofont"),
                      COMMON_REQUIRED + TOOLS_FILES + ("fonts/MS_Sans_Serif-8.eofont", "fonts/Arial-7.eofont"),
-                     (("1.1.0", TOOLS_SINCE_1_1), ("1.3.0", TOOLS_SINCE_1_3))),
+                     (("1.1.0", TOOLS_SINCE_1_1), ("1.3.0", TOOLS_SINCE_1_3 + GUIDE_SINCE_1_3))),
 }
 
 
@@ -429,6 +436,7 @@ def tools_files(ver: str, fonts: dict[str, bytes]) -> dict[str, bytes]:
         files[name] = read(REPO / "client" / "tools" / name)
     for name in TOOLS_SINCE_1_3:
         files[name] = read(REPO / "client" / "tools" / name)
+    files[GUIDE] = read(REPO / "docs" / GUIDE)
     files["LICENSE-GeneralUser-GS.txt"] = music_licence()
     files.update(fonts)
     return files
@@ -486,6 +494,7 @@ def preset_files(names: tuple[str, ...]) -> dict[str, bytes]:
 def server_files(ver: str, binaries: dict[str, Path]) -> dict[str, bytes]:
     files = common_files(ver, REPO / "tools" / "release" / "server" / "QUICKSTART.md")
     files.update(preset_files(PRESET_SERVER + (PRESET_README,)))
+    files[GUIDE] = read(REPO / "docs" / GUIDE)
     files["config/verity.example.ini"] = read(REPO / "server" / "config" / "verity.example.ini")
     for schema in ("schema.sqlite.sql", "schema.mysql.sql"):
         files[f"sql/{schema}"] = read(REPO / "server" / "sql" / schema)

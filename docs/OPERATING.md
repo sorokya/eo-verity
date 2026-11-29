@@ -301,7 +301,8 @@ builds and packs what an operator downloads:
 - `SHA256SUMS`.
 
 Each holds a `QUICKSTART.md` (from `tools/release/`), the changelog, the example configs, and the licence and notice
-files at the repository's root. A package holds only the files on its allow-list and nothing on the deny-list (game
+files at the repository's root; from 1.3.0 the server and tools packages also hold the migration guide,
+`MIGRATING_FROM_EOSERV.md`. A package holds only the files on its allow-list and nothing on the deny-list (game
 data, fonts, sound banks, the TDx library, databases, keys, debug files, and any font face but the ones the run drew
 from the free fonts); either stops the packing. Each carries `MANIFEST.txt` (every file's SHA-256), and the archives
 are reproducible. `--verify PACKAGE...` checks finished packages; `tests/release/` (in the client gate's tools stage)

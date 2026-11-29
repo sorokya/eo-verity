@@ -150,7 +150,8 @@ from `import/server.ini.proposed` by hand.
 
 From inside `NEW_DIR`:
 
-1. Make the folders the server needs: `data/` and `logs/`.
+1. Make the folders the server needs: `data/` and `logs/`, and `cache/` if your GameServer folder lacks it (the
+   original's has one; without it the server cannot save its caches and logs an error every few seconds).
 2. If `NEW_DIR/config/verity.ini` does not exist, copy the server package's example config there
    (`verity.example.ini`). It sets `[security] password_hash = argon2id`, which the import needs.
 3. Make the database.
@@ -251,6 +252,9 @@ one. Each such entry in the report names the hardware id, who set the ban, and t
 hardware id is that one.
 
 For each account listed that you want banned, ban the account itself. With the server stopped:
+
+> Placeholder: `verity-dbtool ban-account` takes the place of the two commands below before 1.3.0 ships, so that no
+> SQL is typed by hand.
 
 SQLite (with the `sqlite3` program):
 

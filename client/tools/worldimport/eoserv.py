@@ -1,4 +1,4 @@
-"""The import of an EOSERV or etheos world (EOSERV_IMPORT.md sections 4, 5 and 8.3; step B1).
+"""The import of an EOSERV or etheos world (EOSERV_IMPORT.md sections 4, 5 and 8.3; step W1).
 
 The source's own settings name its files (config.ini and what it includes, as EOSERV reads them, with EOSERV's
 defaults). Everything is converted in memory first (`convert`), with every issue recorded in the report; only then is

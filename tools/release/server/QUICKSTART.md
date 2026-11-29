@@ -4,6 +4,8 @@ This package holds the EO Verity game server, `verity-server`, and its database 
 game data: you need your own copy of the 0.0.28 GameServer folder (`config/server.ini`, `maps/`, `pub/`,
 `quests/` and the rest).
 
+Moving a server from EOSERV, etheos or REOSERV? Follow `MIGRATING_FROM_EOSERV.md`, beside this file, step by step.
+
 ## Requirements
 
 - **Windows:** Windows 10 or later, x64, with the Microsoft Visual C++ Redistributable for Visual Studio 2015-2022

@@ -1,4 +1,4 @@
-"""EOSERV, etheos and REOSERV quests (.eqf) as the original's quests/NNNNN.txt (EOSERV_IMPORT.md 6; step B3).
+"""EOSERV, etheos and REOSERV quests (.eqf) as the original's quests/NNNNN.txt (EOSERV_IMPORT.md 6; step W3).
 
 Two engines, side by side ([E] = EOSERV's src/quest.cpp, eoplus/context.cpp, handlers/Quest.cpp; [code] = the
 original's Questengine.cpp and Packets.cpp Player_EvaluateQuestRules / Player_ApplyQuestActions):

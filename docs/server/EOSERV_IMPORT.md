@@ -1,0 +1,900 @@
+# Importing from EOSERV, etheos and REOSERV
+
+Status: design for 1.3.0. The world tool (`client/tools/verity_worldtool.py`) is built; `verity-dbtool`'s `setup`
+and `import-eoserv` are being built. The steps are in [section 14](#14-delivery-steps).
+
+This document is for operators who want to move an EOSERV, etheos or REOSERV server to EO Verity, and for the
+people and coding agents who build the import tools. It settles what each source holds, how it maps onto the
+original server's data, what cannot be carried, and how the tools behave. The operator's steps are in
+[docs/MIGRATING_FROM_EOSERV.md](../MIGRATING_FROM_EOSERV.md).
+
+- [Summary](#summary)
+- [Sources and evidence](#sources-and-evidence)
+- [1. The databases](#1-the-databases)
+- [2. Passwords](#2-passwords)
+- [3. Text, names and ranges](#3-text-names-and-ranges)
+- [4. Pub files and maps](#4-pub-files-and-maps)
+- [5. World data files](#5-world-data-files)
+- [6. Quests](#6-quests)
+- [7. etheos and REOSERV against EOSERV](#7-etheos-and-reoserv-against-eoserv)
+- [8. The tools](#8-the-tools)
+- [9. Database setup and Docker](#9-database-setup-and-docker)
+- [10. Tests](#10-tests)
+- [11. Documentation](#11-documentation)
+- [12. Decisions](#12-decisions)
+- [13. Not carried over](#13-not-carried-over)
+- [14. Delivery steps](#14-delivery-steps)
+
+## Summary
+
+| question | answer |
+|---|---|
+| Are the pub and map formats the same? | Yes, byte for byte: EIF, ENF, ESF, ECF and EMF records have the original's layout. What differs is how files are split into parts. EOSERV and REOSERV keep one file per kind; the original server and the 0.0.28 client need parts of exactly 900 records (250 for classes). The import re-splits them. |
+| Are the server-side files the same? | REOSERV: yes, it reads the original's own server pubs (`dtd001.edf`, `din001.eid`, `dsm001.emf`, `dts001.esf`, `ttd001.etf`). EOSERV and etheos: no, they use INI files. These are converted field by field into those server pubs. |
+| Can passwords be carried? | Yes, without a reset and without keeping a fast hash. EOSERV and etheos v1 store SHA-256; that value is wrapped in Argon2id at import. etheos v2 (bcrypt) and REOSERV (Argon2id) are kept as they are. Each is checked once at the player's next login, then replaced by EO Verity's own Argon2id hash. This needs one ledgered change: the login check must see the password as typed. |
+| Quests? | Partly. EOSERV's `.eqf` language and the original's `quests/NNNNN.txt` share their grammar and about two thirds of their rule and action names. Straight-line quests translate. Quests that use branches (`if`), cross-quest actions, stat checks or random rolls cannot be expressed in the original's engine. They are reported and left out. Expect most real servers to need some quest work by hand. |
+| etheos against EOSERV? | Same tables, plus `password_version` (bcrypt) and SQL Server. Same INI world files, plus `speech.ini`. One importer handles both. |
+| REOSERV? | A different database: normalised tables, numeric ids, Argon2id hashes, UTF-8 text. World data is closer to the original: binary server pubs, `.eqf` quests, TOML and RON config. It has its own importer behind the same command. |
+| What is lost? | Things the original has no place for: fiancé, hidden and no-interact flags, quest variables, reports, auto-pickup lists, custom formulas, arenas.ini, race spawn points, expiring bans, and any text longer than the original's columns. Every loss is counted and named in the report. The import refuses to run with losses unless the operator passes `--accept-loss`. |
+
+## Sources and evidence
+
+Citations use these tags (shallow clones read on 2026-11-28):
+
+| tag | source | commit |
+|---|---|---|
+| [E] | EOSERV, https://github.com/eoserv/eoserv | `7025373` (2022-12-24; the GitHub mirror of EOSERV 0.7.x) |
+| [T] | etheos, https://github.com/ethanmoffat/etheos | `d6b6395` (2026-09-28; version 0.7.1) |
+| [R] | REOSERV, https://github.com/sorokya/reoserv | `f5c6b3b` (2026-08-31) |
+| [P] | eo-protocol, https://github.com/Cirras/eo-protocol | `8ccc442` (2026-10-01) |
+
+Paths with no tag are in this repository. Claims about the original carry the marks from AGENTS.md: **[code]**
+(original-derived code, file and line), **[notes]**, or **[inferred]**. Everything marked [inferred] has a test in
+[section 10](#10-tests) that must prove it before the code relies on it.
+
+## 1. The databases
+
+### 1.1 Engines and schema history
+
+| source | engines | schema versions the importer recognises | how to tell them apart |
+|---|---|---|---|
+| EOSERV | SQLite, MySQL ([E] `config/database/*.ini`) | 0.5.2 and older; 0.5.3 (adds `characters.quest`, `vars`); 0.7.0 (adds `reports`, `characters.hidden`, `nointeract`, `guild_rank_string`) ([E] `install.sql`, `upgrade/0.5.2_to_0.5.3.sql`, `upgrade/0.6.2_to_0.7.0.sql`) | the columns present |
+| etheos | SQLite, MySQL/MariaDB, SQL Server ([T] `config/database/`, `install_sqlserver.sql`) | 0.7.1: `accounts.password_version`, `password` widened to VARCHAR(64), `command_audit` ([T] `upgrade/0.7.0_to_0.7.1.sql`, `install.sql:4-15`) | `password_version` present |
+| REOSERV | SQLite, MySQL/MariaDB ([R] `README.md`) | legacy PascalCase tables (`Account`, `Character`...); `0001-bootstrap`; `0002-legacy-migrate`; `0003-unique-character-name` ([R] `data/migrations/`) | `accounts.password_hash` present; `Account` present means legacy |
+
+A legacy REOSERV database is refused with a message: start REOSERV once, so its own migrations bring it up to date
+([R] `README.md`, "Database setup"). SQL Server (etheos) is read through a CSV export in step D4
+([section 14](#14-delivery-steps)).
+
+The target is EO Verity's `endless_db`, the original's seven tables ([docs/server/SCHEMA.md](SCHEMA.md),
+`server/sql/schema.mysql.sql`), plus `endl_accounts.password_hash` (A-PWHASH).
+
+### 1.2 Accounts
+
+| endl_accounts | EOSERV / etheos `accounts` | REOSERV `accounts` | note |
+|---|---|---|---|
+| `ident` | (none: keyed by `username`) | `id` | EOSERV: numbered in source order |
+| `account` CHAR(16) | `username` VARCHAR(16) | `name` | both are already lower-case a-z, 0-9 and space ([E] `src/player.cpp:56-67`, [R] `src/utils/validate_account_name.rs`) |
+| `password` CHAR(64) | (not carried) | (not carried) | left empty; see [section 2](#2-passwords) |
+| `password_hash` | (made at first login) | (made at first login) | see [section 2](#2-passwords) |
+| `realname`, `location`, `email` CHAR(64) | `fullname`, `location`, `email` | `real_name`, `location`, `email` | passed through the original's `Db_SanitizeString`, as the original stores them [code: Packets.cpp:6324-6327, Mysqlcontrols.cpp:380-394] |
+| `serial_c` CHAR(32) | `computer` | `computer` | the ACCOUNT CREATE field the original stores here [code: Packets.cpp:6328, 6343] |
+| `serial_h` CHAR(32) | `hdid` INTEGER | `hdid` | as decimal text [inferred] |
+| `signup` DATE | `created` (Unix time) | `created_at` | |
+| `lastvisit` DATE | `lastused` | (none) | |
+| `ipaddress` CHAR(15) | `lastip`, else `regip` | (none; `history.ip` holds it) | |
+| `banned` | an active `bans` row on the username | an active `bans` row on the account | see 1.6 |
+| `type` CHAR(8) | (none) | (none) | left empty |
+
+### 1.3 Characters
+
+| endl_characters | EOSERV / etheos `characters` | REOSERV `characters` | note |
+|---|---|---|---|
+| `ident_account` | `account` (a username) | `account_id` | |
+| `name` CHAR(16) | `name` | `name` | |
+| `privilege` | `admin` | `admin_level` | the same 0-4 scale: player, guide, guardian, GM, HGM [code: Player.h:19-23; E `src/fwd/character.hpp:14-21`] |
+| `ident_class` | `class` | `class` | EOSERV's 0 means no class; the original creates characters with 1 [code: Packets.cpp:6260]; mapping 0 to 1 is [inferred] |
+| `gender`, `hairmodal`, `haircolor`, `skincolor` | `gender`, `hairstyle`, `haircolor`, `race` | `gender`, `hair_style`, `hair_color`, `race` | |
+| `nav_map`, `nav_x`, `nav_y`, `nav_direction` | `map`, `x`, `y`, `direction` | same names | |
+| `level`, `experience` | `level`, `exp` | `level`, `experience` | the same curve: the original needs (1.1 L)^3 x 100 [code: Gamecontrol.cpp:18-24] |
+| `hp_now`, `mp_now` | `hp`, `tp` | `hp`, `tp` | |
+| `hp_max`, `mp_max`, `sp_max` | (none: computed) | (none) | the original stores a base that grows at each level [code: Packets.cpp:7111-7115, Players.cpp:1453-1474]; the import replays the original's level-ups with the random part at its mean, deterministic |
+| `stat_strenght` ... `stat_charisma` | `str`, `int`, `wis`, `agi`, `con`, `cha` | `strength` ... `charisma` | |
+| `stat_points`, `skill_points` | `statpoints`, `skillpoints` | `stat_points`, `skill_points` | |
+| `alignment_good` | `karma` (0 to 2000) | `karma` | **karma - 1000**: the original stores -1000 to 1000 and sends karma + 1000 [code: Packets.cpp:1715, 7034-7037] |
+| `clientusge` | `usage` (minutes) | `usage` | |
+| `money_bank` | `goldbank` | `gold_bank` | |
+| `locker_bank` | `bankmax` | `bank_level` | the upgrade count [inferred] |
+| `sitting` | `sitting` | `sitting` | the same 0 stand, 1 chair, 2 floor [code: Players.cpp:366-372; E `src/fwd/character.hpp:97-99`] |
+| `partner` | `partner` | `partner` | |
+| `title` CHAR(16) | `title` VARCHAR(32) | `title` | longer titles are cut: a loss |
+| `citizenship` | `home` (a home.ini name) | `home` (an inn's name, [R] `src/character/get_spawn_coords.rs:9`) | the inn's index in `din001.eid` [code: Packets.cpp:2077, 3886-3927]; the world import writes the name-to-index table |
+| `ident_guild`, `guild`, `rank`, `ident_rank` | `guild` (tag), the guild's name, `guild_rank_string`, `guild_rank` | `guild_id`, the guild's tag and name, `guild_rank_string`, `guild_rank` | EOSERV rank 0 is the founder ([E] `src/handlers/Guild.cpp:625`); the original's leader is rank 1 [code: Packets.cpp, `guild_rank_id == 1`], so 0 maps to 1 [inferred] |
+| `eq_*` (15 columns) | `paperdoll` "a,b,...," | `boots` ... `bracer2` | EOSERV order: boots, accessory, gloves, belt, armor, necklace, hat, shield, weapon, ring 1-2, armlet 1-2, bracer 1-2 ([E] `src/character.hpp:250-267`). Accessory goes to `eq_pants` [code: Packets.cpp:7129] |
+| `invblob`, `invblob2` | `inventory` "id,amount;" | `character_inventory` rows | written as "id:amount:...EOF", 255 bytes a column [code: Players.cpp:206-215, 257-271] |
+| `invblob3`, `invblob4` | `bank` | `character_bank` rows | the same |
+| `skillblob`, `skillblob2` | `spells` "id,level;" | `character_spells` rows | the same |
+| `questcache`, `questblob`, `questblob2` | `quest` | `character_quest_progress` rows | see [section 6](#6-quests) |
+| `signup` | (none) | `created_at` | EOSERV: the account's `created` |
+| `online` | | | 0 |
+| (none) | `fiance`, `hidden`, `nointeract`, `vars` | `hidden`, `character_auto_pickup` | dropped: a loss, counted |
+
+**Capacity.** The original joins two 255-byte columns for the inventory, the bank and the spells, and has one for
+`questcache` [code: Packets.cpp:7167-7173, Players.cpp:262-283]. That is roughly 30 to 80 entries. A list that does
+not fit is a loss. The import never cuts it silently.
+
+**Three characters per account.** The original lists the three highest characters only [code: Packets.cpp:6232,
+6277]. A fourth is imported but cannot be selected. The report flags it.
+
+### 1.4 Guilds
+
+| endl_guilds | EOSERV / etheos `guilds` | REOSERV | note |
+|---|---|---|---|
+| `tag` CHAR(3) | `tag` | `guilds.tag` | |
+| `name` CHAR(24) | `name` VARCHAR(32) | `guilds.name` | longer names are cut: a loss |
+| `description` CHAR(240) | `description` TEXT | `guilds.description` | the same |
+| `money` | `bank` | `guilds.bank` | |
+| `signup` | `created` | `created_at` | |
+| `rank1` ... `rank9` | `ranks` "r1,r2,...,r9," ([E] `src/guild.cpp:29-60`) | `guild_ranks` rows by `index` | |
+| `strength` ... `charisma` | (none) | (none) | 0 |
+
+### 1.5 Admin levels
+
+The same five levels on all four servers (1.3, `privilege`). EOSERV's `admin.ini` command levels have no
+counterpart: the original's commands have fixed levels [code: Packets.cpp, `AdminLevel_*`].
+
+### 1.6 Bans
+
+| source ban | endl_* result | why |
+|---|---|---|
+| EOSERV: `username` set, `expires = 0` | `endl_accounts.banned = 1` | the original's account ban [code: Packets.cpp:839, 872] |
+| EOSERV: `ip` or `hdid` set, `expires = 0` | `endl_banlist` row, `permanent = 1` | `ip` is packed with the first octet in the high byte ([E] `src/socket.cpp:186-194`), stored as a signed int |
+| REOSERV: `duration` NULL | the same two rows | NULL is permanent; otherwise minutes ([R] `src/world/world/admin/ban_player.rs:60-66`) |
+| any ban that has expired | nothing | info only |
+| any ban still running, with an end date | nothing; a loss, `ban_timed_not_carried`, that lists it | the original has no end date: every temporary row is reloaded with one fixed duration at each start [code: Banned.cpp:17-27]. Carrying it would make it permanent. The operator re-bans by hand if wanted |
+
+### 1.7 Not carried
+
+| source | data | why |
+|---|---|---|
+| EOSERV | `reports` | no table in the original |
+| etheos | `command_audit` | the same |
+| REOSERV | `account_sessions`, `history`, `character_auto_pickup` | the same; sessions are session state, as EO Verity's resume tokens are |
+| REOSERV | `board_posts` | the original keeps boards in `pub/dbb001.ebf` [code: Msgboardcontrol.cpp:47]; carried in step D4 |
+| all | `endl_resume_tokens` | the target's table stays empty; the server makes it at start-up (SCHEMA.md) |
+
+## 2. Passwords
+
+### 2.1 What each source stores
+
+| source | stored value | input | evidence |
+|---|---|---|---|
+| EOSERV | hex SHA-256, one server-wide salt | `PasswordSalt + lower(username) + password` | [E] `src/world.cpp:1245-1252`, `src/handlers/Login.cpp:41` |
+| EOSERV with `SeoseCompat = yes` | the same over a Seose transform of the password | | [E] `src/handlers/Login.cpp:41-42` |
+| etheos, `password_version = 1` | hex SHA-256, as EOSERV | the same | [T] `src/hash.hpp:13-33`, `src/loginmanager.cpp:128-160` |
+| etheos, `password_version = 2` (default) | bcrypt, cost `BcryptWorkload` (12) | the same | [T] `src/hash.cpp`, `config/server.ini:61-77` |
+| REOSERV | Argon2id PHC string, RustCrypto defaults (m=19456, t=2, p=1) | `username + password`, no salt | [R] `src/player/player/account/password_hash.rs:3-24` |
+| EO Verity, argon2id | Argon2id PHC (libsodium), same defaults | the original's sanitised password: lower-case, 21 characters dropped | CONFIG.md, Security; [code: Packets.cpp:6159, Mysqlcontrols.cpp:380-394] |
+
+The salt sits in the source server's config, not its database. The importer reads it from the source folder
+(`config/server.ini` and any `INCLUDE` it names; etheos also `ETHEOS_PASSWORDSALT`), or from `--salt-file`.
+
+### 2.2 The problem
+
+All three sources hash the password as typed, which is case-sensitive. EO Verity checks the sanitised password, and
+by the time the login code checks it, the typed text is already gone [code: Packets.cpp:6158-6168]. No stored source
+hash can be checked against the sanitised text.
+
+### 2.3 Decision: carry, check once, rehash
+
+1. **At import**, each account's source value goes into a new table of ours, never into `password_hash`:
+
+   ```
+   CREATE TABLE endl_import_passwords (ident_account INT NOT NULL PRIMARY KEY, scheme VARCHAR(16) NOT NULL,
+     salt VARCHAR(255) NOT NULL DEFAULT '', stored VARCHAR(255) NOT NULL)
+   ```
+
+   | scheme | `stored` | why |
+   |---|---|---|
+   | `eoserv-sha256` | **Argon2id of the SHA-256 hex** | a bare SHA-256 is too fast to keep; wrapping makes a stolen database as costly to attack as an Argon2id one |
+   | `etheos-bcrypt` | the bcrypt string as it is | already slow and salted; wrapping adds nothing |
+   | `reoserv-argon2id` | the PHC string as it is | already EO Verity's own algorithm and cost |
+
+   `endl_accounts.password` stays empty, so the legacy path can never accept the account.
+
+2. **At the player's next login**, one adaptation (A-IMPORTPW, a ledgered hunk in `Packets.cpp`'s login callback)
+   gives the typed password, which is still in `query_result->data`, to a new `verity::port` check. It runs only
+   when the account has an `endl_import_passwords` row. It rebuilds the source's input (salt, lower-case name,
+   typed password) and checks it in constant time.
+3. **On success**, it writes `password_hash` = Argon2id of the sanitised password (EO Verity's normal hash) and
+   deletes the import row. From then on the account is an ordinary argon2id account.
+4. **On failure**, the normal reply follows: wrong password.
+
+Why this is safe:
+
+- the database never holds a fast hash: SHA-256 values are wrapped at import;
+- the original's tables are unchanged apart from the existing `password_hash` column, and `endl_import_passwords`
+  empties itself as players return;
+- the import requires `[security] password_hash = argon2id`. Under `legacy` it stops with exit code 4.
+
+Needed pieces:
+
+- bcrypt verification. libsodium has none, so we vendor Solar Designer's public-domain `crypt_blowfish` under
+  `server/src/security/`, with its notice. etheos uses trusch/libbcrypt ([T] `cmake/bcryptproj.cmake:8`), which
+  writes `$2a$`/`$2b$` strings that crypt_blowfish reads.
+- libsodium's `crypto_pwhash_str_verify` for REOSERV's strings. That it accepts RustCrypto's PHC output (16-byte
+  salt) is [inferred]; a test vector proves it.
+
+### 2.4 Edge cases
+
+| case | what happens |
+|---|---|
+| etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required` |
+| `SeoseCompat = yes` | step D1 reports `password_reset_required`; the transform is added in step D4 if a real server needs it |
+| a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the account stays `password_reset_required` |
+| an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password` |
+
+**What changes for players (decided, [section 12](#12-decisions)).** After their first login, passwords follow the
+original's rule: case-insensitive, the characters `' % [ * ] ( , ) & { # } " : ; = / \` ignored (CONFIG.md,
+Security), and the original's length. The original server stores up to 64 bytes and leaves the rest to the client
+[inferred: CHAR(64) `password`; no length check seen in the ACCOUNT CREATE handler, Packets.cpp:6300-6345; the import
+login test confirms]. MIGRATING_FROM_EOSERV.md says this plainly, in words an operator can pass on to players.
+
+## 3. Text, names and ranges
+
+### 3.1 Encoding
+
+The original stores the client's Windows-1252 bytes in latin1 columns, unchanged (CONFIG.md, "The connection uses
+latin1").
+
+| source | how text is read |
+|---|---|
+| EOSERV / etheos, SQLite | as bytes; already the client's code page |
+| EOSERV / etheos, MySQL | the column's charset from `information_schema`: latin1 columns are taken as bytes; utf8 or utf8mb4 columns are decoded and encoded to Windows-1252 |
+| REOSERV | always UTF-8 (Rust strings; eolib decodes the wire), encoded to Windows-1252 |
+
+A character with no Windows-1252 form becomes `?` and is reported (`text_unmappable`).
+
+### 3.2 Names
+
+| | original | EOSERV / etheos | REOSERV |
+|---|---|---|---|
+| account | CHAR(16), sanitised | a-z, 0-9, space; at most `AccountMaxLength` (16) | the same set |
+| character | CHAR(16); the 0.0.28 client types 4 to 12 letters | 4 to 12 a-z ([E] `src/character.cpp:537-560`) | a-z, `max_name_length` (default 12; [R] `config/Config.toml:241`) |
+
+Names over 12 letters are imported with a warning: a 0.0.28 player cannot type them (a 0.3.29K player can type 14
+with `[v03] name_max_length`). Two names that are equal once case and trailing spaces are ignored are an error,
+because the original's `_ci` comparison would merge them (SCHEMA.md).
+
+### 3.3 Ranges
+
+| field | original limit | source limit | handling |
+|---|---|---|---|
+| level | the experience curve passes 2^31 at level 253 | `MaxLevel` 250 ([E] `config/limits.ini:56`) | over 250: clamp and report |
+| experience | signed INT | `MaxExp` 2,000,000,000 | fits |
+| stats, hp, tp | 64000 [code: Player.cpp:184-188] | `MaxStat` 10000, `MaxHPTP` 64000 | fits; clamp otherwise |
+| karma | -1000 to 1000 [code: Packets.cpp:7034] | 0 to 2000 | minus 1000 |
+| gold in the bank | signed INT | `MaxBankGold` 2,000,000,000 | fits |
+| item amount | DWORD in the blob | `MaxItem` 2,000,000,000 | fits |
+| item, npc, spell id | the pub's record count | 1 to 65535 | an id past the imported pub: a warning, kept |
+
+## 4. Pub files and maps
+
+### 4.1 The formats are the same
+
+| file | original reads [code] | EOSERV | REOSERV | eo-protocol |
+|---|---|---|---|---|
+| EIF | 10-byte header, name + 58 bytes (Itemvalues.cpp:45-110) | `DATA_SIZE = 58` ([E] `src/eodata.hpp:187`) | eolib `Eif` | [P] `xml/pub/protocol.xml:84-151` |
+| ENF | name + 39 (Npcvalues.cpp) | 39 (`eodata.hpp:264`) | eolib | the same |
+| ESF | name + shout + 51 (Skillvalues.cpp) | 51 (`eodata.hpp:343`) | eolib | the same |
+| ECF | name + 14 (Classvalues.cpp) | 14 (`eodata.hpp:391`) | eolib | the same |
+| EMF | 46-byte header, then spawns, keys, chests, specs, warps, 9 layers, signs (Mapcontrol.cpp:874-960) | the same | the same, `data/maps/NNNNN.emf` | [P] `xml/map/protocol.xml`, `Emf` |
+
+`server/src/versions/Versions.cpp:65-92` already holds the same record sizes for the mixed-server check. The
+"checksum" in each header is a random signature that the server passes through (VERSIONS_PLAN.md 1.2), so the import
+copies it unchanged.
+
+### 4.2 What differs: parts
+
+| | parts |
+|---|---|
+| original server and 0.0.28 client | `dat001.eif`, `dat002.eif` ...; 900 records in every part but the last (250 for classes) [code: Itemvalues.cpp:80; Versions.cpp:144-151] |
+| EOSERV / etheos | usually one file; `AutoSplitPubFiles` cuts it at send time; a version-1 ECF holds 900 classes a part ([E] `src/eodata.cpp:153-320`, `config/files.ini`) |
+| REOSERV | always one file, `data/pub/dat001.eif` ([R] `src/utils/load_item_file.rs:105-111`) |
+| 0.3 Pub Studio | 900 records or 64,000 bytes (VERSIONS_PLAN.md 1.2) |
+
+**Decision.** The world import re-splits every pub into original parts: the same header in each, the records in
+order, 900 (250) a part. The result passes the mixed-server check (OPERATING.md, "A mixed server's pub files").
+
+Two checks come with it:
+
+- a part over 63,992 bytes cannot be sent over the protocol ([E] `src/eodata.cpp:198-205, 255-263`) to a client
+  that lacks it. That is a warning: the site's own copy still works.
+- a trailing `eof` record in version-0 files ([E] `src/eodata.cpp:318`) is kept as it is. The header's count
+  decides what the original loads.
+
+Players will notice one thing: items' STR requirements behave as in the 0.0.28 original, which reads that field one
+byte early (VERSIONS_PLAN.md 1.2, "A bug fixed in K").
+
+### 4.3 Keeping server and client pubs in step
+
+The original server sends a missing or different pub part or map on request [code: Packets.cpp:2148-2205], so a
+mismatch is never fatal. But every new browser would then download the whole world from the game server. The site
+must carry the same files:
+
+1. The world import writes `client-overlay/pub/` and `client-overlay/maps/` beside the server folder, byte-identical
+   to the server's.
+2. A new `assets.py --overlay DIR` lays those files over `--from` before it builds the site (and the map index).
+3. `verity-worldtool verify --server <folder> --site <assets folder>` compares every part and map, byte for byte.
+
+Custom graphics (new `gfx*.egf` bitmaps for added items) are the operator's to add to the client folder. Phase 1 does
+not check graphic ids against the client's libraries.
+
+## 5. World data files
+
+The original reads a fixed set of files [code: Settings.cpp:211-252, the loaders under `server/src/game/`].
+
+| source data | original target | mapping | loss |
+|---|---|---|---|
+| EIF/ENF/ESF/ECF | `pub/dat*.eif` ... | re-split (4.2) | none |
+| maps | `maps/NNNNN.emf` | copied | none |
+| shops.ini (`id.name`, `id.trade`, `id.craft`; [E] `data/shops.ini`) | `pub/dts001.esf` [code: Shopvalues.cpp:23-80; P `xml/pub/server/protocol.xml:139-191`] | the id is the NPC's vendor id (Version 2) or NPC id (Version 1, looked up in the ENF); a trade's `max_amount` is EOSERV's `MaxShopBuy` ([E] `src/handlers/Shop.cpp:183`); shop level and class limits are 0 | none |
+| skills.ini (`id.learn` = spell, cost, level, class, 4 spells, 6 stats) | `pub/dsm001.emf` [code: Learnvalues.cpp:45-75] | field for field | none |
+| drops.ini (`npc = item,min,max,percent`) | `pub/dtd001.edf` [code: Npcvalues.cpp:117-150] | rate = percent x 640, since the original rolls once in 64,000 over the summed rates [code: Npcvalues.cpp:254-280] | the same odds as EOSERV's `DropRateMode = 3` while the rates sum to 100% or less ([E] `config/misc.ini:96-108`); modes 1 and 2, or sums over 100%, change the odds: reported |
+| home.ini (`name.location`, `name.innkeeper`, `name.question1-3`, `name.answer1-3`; etheos `name.sleep`) | `pub/din001.eid` [code: Innvalues.cpp:44-75; P `xml/pub/server/protocol.xml:26-78`] | each home becomes an inn record; the `level.0` home (or EOSERV's `StartMap`) is record 0, the default inn; the name-to-index table goes to `world-map.json` | `level.N` tiers above one and etheos `race.N` spawns: the original has a single level threshold per inn (`alternate_spawn_level`) |
+| speech.ini (etheos: `frequency`, `chance`, `speech.N`) | `pub/ttd001.etf` [code: Npcvalues.cpp:156-200] | rate = chance; one record per NPC | `frequency`: the original's timing is fixed |
+| news.txt | `config/news.ini` | line for line [code: Newscontrol.cpp] | none [inferred] |
+| config: server name, port, players, connections, maps, quests, start and jail points | `config/server.ini` keys `servername`, `port`, `maxplayers`, `maxconnections`, `maxmaps`, `maxquests`, `startmap/x/y`, `jailmap/x/y` [code: Settings.cpp:213-232] | a proposed `server.ini` in the report; written only with `--write-config` | every other EOSERV key |
+| arenas.ini, REOSERV Arenas.ron | (none) | the original's arenas are built in [code: MainForm.cpp:93-116] | the whole file, unless it equals the built-in set |
+| formulas.ini, Formulas.ron | (none) | the original's formulas are fixed (Gamecontrol.cpp, Player.cpp:163-190) | the whole file |
+| admin.ini, GlobalDrops.ron, Commands.ron, rates, PK settings | (none) | | the whole file |
+| REOSERV `dtd001.edf`, `din001.eid`, `dsm001.emf`, `dts001.esf`, `ttd001.etf` | the same files | copied ([R] `src/utils/load_*_file.rs`) | none |
+| REOSERV JSON pubs (`generate_pub = true`) | the pubs | read only if no binary pub is there; step W3 | |
+
+A file the original also needs but no source has (`pub/dbb001.ebf`, `config/serial.ini`, `pub/dvf001.evf`,
+`cache/`) comes from the operator's own 0.0.28 GameServer folder (`--base`). The import never writes them.
+
+## 6. Quests
+
+### 6.1 The two languages
+
+| | original | EOSERV / etheos / REOSERV |
+|---|---|---|
+| file | `quests/NNNNN.txt`, quests 1 to `maxquests` (default 250) [code: Questengine.cpp:72-90, Settings.cpp:25] | `quests/NNNNN.eqf`; quest 0 starts by itself ([E] `src/character.cpp:510-530`, "Start the default 00000.eqf quest"; [R] `src/utils/load_quests.rs:6-10`, the `eoplus` crate) |
+| grammar | `Main { questname, version }`, `state Name { desc "..." Action(args); Rule(args) goto State }`; `//` comments [code: Questengine.cpp:96-430] | the same, with the words `action` and `rule` in front, plus `if`/`elseif`/`else`, `goal`, `hidden`, `disabled` ([E] `src/eoplus/parse.cpp:300-520`) |
+| arguments | at most 4 [code: Queststate.h:40] | any |
+| start | talking to a quest NPC starts the quest whose id is that NPC's behaviour id, at its first state; at most 10 at once [code: Packets.cpp:5378-5410] | any quest whose current state has dialog for the NPC's vendor id |
+| progress counters | 5 per quest [code: Playerquest.h:15] | named, any number |
+
+The original's tokenizer skips words it does not know, so a leading `action` or `rule` is harmless [code:
+Questengine.cpp ParseToken]. The translator still writes clean original text.
+
+### 6.2 What translates
+
+| kind | original names [code: Questengine.cpp:17-55] | EOSERV names that map | EOSERV names with no counterpart ([E] `src/quest.cpp:75-156`) |
+|---|---|---|---|
+| actions | AddNpcText, AddNpcInput, AddNpcChat, SetMap, GiveItem, RemoveItem, End, Reset, ResetDaily, SetClass, PlayMusic, PlaySound, ShowHint, GiveExp, RemoveExp, GiveKarma, RemoveKarma, Quake, EffectOnPlayer, EffectOnCoord | AddNpcText, AddNpcInput, AddNpcChat, SetMap and SetCoord, GiveItem, RemoveItem, End, Reset, ResetDaily, SetClass, PlaySound, ShowHint, GiveExp, GiveKarma, RemoveKarma, Quake | SetState, StartQuest, ResetQuest, SetQuestState, QuakeWorld, SetRace, SetTitle, SetFiance, SetPartner, SetHome, SetStat, GiveStat, RemoveStat, Roll |
+| rules | TalkedToNpc, InputNpc, GotItems, LostItems, Die, Disconnect, TimeElapsed, KilledNpcs, KilledPlayers, EnterCoord, EnterMap, LeaveMap, Always, DoneDaily | the same eleven that exist on both | LeaveCoord, UsedItem, UsedSpell, GotSpell, LostSpell, IsGender, IsClass, IsRace, IsWearing, CitizenOf, Rolled, StatIs, StatNot, StatGreater, StatLess, StatBetween, StatRpn |
+
+Each quest is classified:
+
+| class | meaning | what the import does |
+|---|---|---|
+| exact | every word maps, and a quest NPC starts it (one whose vendor id is the quest's id, in both engines) | translated; the file is numbered by that NPC's vendor id, so the original's start rule finds it |
+| approximate | maps, with a known difference: an action with optional arguments, `SetState` rewritten as an `Always() goto` | translated; each difference named in the report |
+| untranslatable | `if`, a cross-quest action, a missing rule or action, a quest no quest NPC starts, or quest 0 | left out, `quest_not_carried` with the reason; the source file is copied to `quests-source/` for hand work |
+
+**Feasibility, honestly.** Simple fetch, kill and talk quests translate. Anything with branches does not, and EOSERV
+servers often use them. The original's engine cannot be extended without changing original-derived code, which the
+project avoids (AGENTS.md, "Changing original-derived code"). 1.3.0 stays faithful: no EQF engine is built, and
+what does not translate is a loss with its own issue code ([section 13](#13-not-carried-over)).
+
+### 6.3 Player progress
+
+| source | target | note |
+|---|---|---|
+| EOSERV `quest`: "id,State,{progress};" ([E] `src/character.cpp:198-335`) | `questcache` "id:state:version:c1:...:c5:" | the state name becomes the translated quest's state index; counters start at 0 unless the state has exactly one counting rule [inferred: the original's counter slots, Questcounter.cpp] |
+| EOSERV state `end` or `done` ([E] `src/quest.cpp:455-461`) | `questblob` (finished quests) | |
+| REOSERV `character_quest_progress`: `state` index, `npc_kills` JSON, `done_at` | the same | indexes are re-mapped through the translation's state table |
+| a quest that was not translated | nothing | `quest_progress_dropped` per character |
+
+## 7. etheos and REOSERV against EOSERV
+
+### 7.1 etheos
+
+etheos forked EOSERV at revision 535, shortly after 0.7.0 ([T] `CHANGELOG.md`). For migration it is EOSERV plus:
+
+| difference | effect on the import |
+|---|---|
+| `accounts.password_version` (1 SHA-256, 2 bcrypt) | the scheme per row (2.1) |
+| SQL Server backend | read through a CSV export (step D4) |
+| `speech.ini` | `ttd001.etf` (5) |
+| `home.ini` `race.N` and `name.sleep` | sleep points map; race spawns are lost (5) |
+| weddings, inn sleep costs, timed quakes, `command_audit` | config only, or no counterpart: reported |
+| `ETHEOS_<KEY>` environment overrides | the importer reads `ETHEOS_PASSWORDSALT` when given `--source-env` |
+
+One importer serves both: `--source eoserv` and `--source etheos` differ only in what the check expects.
+
+### 7.2 REOSERV
+
+| area | REOSERV | effect |
+|---|---|---|
+| database | normalised (`character_inventory`, `character_bank`, `character_spells`, `guild_ranks`), numeric ids, foreign keys, `DATETIME`, UTF-8 | its own reader; ids are kept as `ident` |
+| passwords | Argon2id of name + password | carried as they are (2.3) |
+| bans | per account or IP, `duration` in minutes | 1.6 |
+| pubs | single binary files; optional JSON pubs (`generate_pub`, [R] `config/Config.toml:50`) | re-split; JSON in step W3 |
+| server pubs | the original's own five files | copied |
+| quests | `.eqf` through `eoplus` | the same translator as EOSERV |
+| config | `Config.toml`, `*.ron` | the TOML keys map to server.ini where they exist; the RON files have no counterpart |
+| clients | `max_version = "0.3.29"` ([R] `config/Config.toml:42`) | REOSERV servers may have 0.3 players: set `[game] clients` to match |
+
+The REOSERV notes point to Cirras/eo-quests, the official quests in EQF form ([R] `data/quests/README.md`). They are
+licensed game data: they must never be test fixtures or ship with EO Verity (AGENTS.md, "Hard rules").
+
+## 8. The tools
+
+### 8.1 Two commands, one order
+
+| step | command | reads | writes |
+|---|---|---|---|
+| 1 | `verity-worldtool import` | the source server's folder, the operator's 0.0.28 GameServer folder (`--base`) | a new GameServer folder, `client-overlay/`, `import/world-map.json` |
+| 2 | `verity-dbtool setup` | settings | the database and its tables |
+| 3 | `verity-dbtool import-eoserv` | the source database, the source config (salt), `world-map.json` | the target database |
+
+The world runs first because the database import needs its tables: home name to inn index, quest ids and state
+indexes. Without `--world-map`, homes become 0 and all quest progress is dropped, both reported.
+
+**Where the world tool lives.** `verity-worldtool` is a Python 3 script (`client/tools/verity_worldtool.py`,
+standard library only), shipped in the tools package beside `assets.py`. Its work is file parsing (INI, TOML, a small
+RON and EQF reader, binary pubs), which needs no server code, and operators already run Python for the site's assets
+(OPERATING.md, "Releases"). The database import stays in C++ in `verity-dbtool`: it needs the `Db` backends, the
+MySQL dialect and the password code. (Decided, [section 12](#12-decisions).)
+
+### 8.2 verity-dbtool import-eoserv
+
+```
+verity-dbtool import-eoserv --source eoserv|etheos|reoserv --from SOURCE --source-dir DIR
+                            (--to DB.sqlite | --config config/verity.ini)
+                            [--world-map FILE] [--salt-file FILE]
+                            [--check | --dry-run] [--report json] [--report-file FILE]
+                            [--backup FILE] [--replace] [--accept-loss] [--resume]
+```
+
+| flag | meaning |
+|---|---|
+| `--source` | which reader and which checks |
+| `--from` | `sqlite:PATH`, `dump:PATH` (a mysqldump, parsed and never run, as `import` does today: `server/src/tools/dbtool.cpp:446-466`), or `mysql://USER@HOST:PORT/DB` (the password from `VERITY_IMPORT_PASSWORD` or `VERITY_IMPORT_PASSWORD_FILE`). The source is opened read-only (SQLite `mode=ro`); a SELECT-only user is recommended |
+| `--source-dir` | the source server's folder, for the salt and `home.ini`; REOSERV: for `Config.toml` |
+| `--to` / `--config` | the target, as the other subcommands take it |
+| `--check` | reads the source and the target and stops: schema detected, counts, prerequisites (argon2id set, `password_hash` column, MariaDB not MySQL 8, target empty). Writes nothing |
+| `--dry-run` | the whole conversion into a temporary SQLite file, then deleted; reports every row-level issue. Writes nothing |
+| `--report json` | the report (8.5) on stdout; the human summary goes to stderr |
+| `--backup` | where the target is backed up before any write; default `backups/import-<UTC time>.sqlite` or `.sql`; must not exist |
+| `--replace` | allows a target that has rows: backs up, then empties the four tables. Without it a non-empty target is exit 4 |
+| `--accept-loss` | allows the losses the dry run listed. Without it any loss is exit 3, before anything is written |
+| `--resume` | MariaDB: continues an interrupted load (8.4) |
+
+### 8.3 verity-worldtool
+
+```
+python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
+                                   --to NEW_DIR [--quests translate|skip] [--write-config]
+                                   [--check | --dry-run] [--report json] [--report-file FILE] [--accept-loss]
+python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
+```
+
+- `--to` must not exist, or be empty. The tool copies `--base`, then lays the converted world over it. It never
+  writes into a live server folder. Replacing a running server's folder is the operator's own step: stop, rename,
+  start, as the migration guide shows. No backup flag is needed, because nothing is overwritten.
+- `--quests skip` leaves `quests/` as `--base` has it, and copies every source quest to `quests-source/`.
+- `verify` re-reads the result with the original's rules: the parts check (`server/src/versions/Versions.cpp`), every
+  server pub parsed with its loader's layout, each translated quest tokenised. With `--site`, it compares with the
+  site's `pub/` and `maps/`.
+
+### 8.4 Idempotency and resume
+
+| situation | behaviour |
+|---|---|
+| target empty | import |
+| target holds this same import (same source fingerprint, tool version and options; kept in `endl_import_runs`) | nothing to do, exit 0 |
+| target holds anything else | exit 4, unless `--replace` |
+| SQLite target | one transaction: all or nothing, so there is nothing to resume |
+| MariaDB target | the original's tables are MyISAM (`server/sql/schema.mysql.sql`), without transactions. The import builds a complete SQLite staging file first, then loads it in batches by `ident` range, recording each finished batch in `endl_import_runs`. A batch is deleted and inserted again by range, so loading it twice gives the same rows. After a crash, `--resume` continues from the last finished batch; without it the command stops with exit 6 |
+
+The fingerprint is SHA-256 over the source's rows in key order, plus the tool version and the options that change
+output.
+
+```
+CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64),
+  phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
+```
+
+The server reads `endl_import_passwords` once, at start-up, and never reads `endl_import_runs`.
+- **Start-up:** it first deletes the rows of accounts that already hold a `password_hash`, then loads the rest into
+  memory.
+- **Login:** a row is used only while its account has no hash. It is dropped from memory at the account's first good
+  login, and the A-PWHASH write then stores the argon2id hash. The next start-up deletes the row.
+- **Imports need the server stopped:** an import made while the server runs is not seen until the next start.
+
+### 8.5 The report
+
+```json
+{
+  "tool": "verity-dbtool import-eoserv",
+  "version": "1.3.0",
+  "mode": "check | dry-run | import",
+  "source": { "kind": "eoserv", "schema": "eoserv-0.7.0", "engine": "sqlite", "fingerprint": "sha256:..." },
+  "target": { "backend": "sqlite", "path": "data/endless_db.sqlite", "backup": "backups/import-20261128T2310Z.sqlite" },
+  "counts": {
+    "accounts":   { "read": 412, "written": 412, "skipped": 0 },
+    "characters": { "read": 655, "written": 655, "skipped": 0 },
+    "guilds":     { "read": 9,   "written": 9,   "skipped": 0 },
+    "bans":       { "read": 14,  "written": 6,   "skipped": 8 }
+  },
+  "passwords": { "eoserv-sha256": 410, "reset_required": 2 },
+  "issues": [
+    { "code": "blob_overflow", "severity": "loss", "table": "characters", "key": "name=alice",
+      "field": "bank", "detail": "61 entries, 538 bytes; the original holds 510", "lost": [[245, 1], [310, 2]] }
+  ],
+  "summary": { "error": 0, "loss": 11, "warning": 3, "info": 8 },
+  "result": "loss",
+  "exit_code": 3
+}
+```
+
+- The report never holds a password, a hash, a salt or an e-mail address. It does hold account and character names,
+  since the operator needs them, so it is written with owner-only permissions.
+- `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class.
+
+| code | severity | |
+|---|---|---|
+| `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run |
+| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss` |
+| `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
+| `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned` | info | |
+
+### 8.6 Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | done; or a check or dry run with no error or loss |
+| 1 | a runtime failure (a file, the database); nothing was written, or the backup is named |
+| 2 | wrong arguments or settings (as `verity-server`, CONFIG.md "Start-up checks") |
+| 3 | losses found and `--accept-loss` not given; check and dry run return it too, so a script or agent sees it |
+| 4 | the target is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
+| 5 | the source is not recognised, or its schema version is not supported |
+| 6 | an interrupted MariaDB load is waiting: rerun with `--resume` |
+
+### 8.7 The dry run, as an operator sees it
+
+```
+$ verity-dbtool import-eoserv --source eoserv --from sqlite:../eoserv/database.sdb --source-dir ../eoserv \
+    --to data/endless_db.sqlite --world-map import/world-map.json --dry-run
+source   eoserv 0.7.0 (sqlite), 412 accounts, 655 characters, 9 guilds, 14 bans
+target   data/endless_db.sqlite: empty, argon2id on
+would write  accounts 412, characters 655, guilds 9, banlist 4, banned accounts 2
+passwords    410 carried (eoserv-sha256), 2 need a reset
+loss         11  ban_timed_not_carried 8, blob_overflow 1 (alice: bank), text_truncated 2 (titles: bob, carol)
+warning      3   name_too_long_for_client 2, over_slot_limit 1
+nothing written (dry run). To import with these losses: add --accept-loss
+exit 3
+```
+
+## 9. Database setup and Docker
+
+### 9.1 verity-dbtool setup
+
+```
+verity-dbtool setup --sqlite data/endless_db.sqlite
+verity-dbtool setup --mysql --host db --port 3306 --database endless_db --user verity [--user-host %]
+                    --admin-user root [--check] [--write-config config/verity.ini]
+```
+
+**SQLite.** The same as `init`. A file that is already there is checked, not changed.
+
+**MariaDB**, as the admin user (password from `VERITY_SETUP_ADMIN_PASSWORD` or `..._FILE`, never an argument):
+
+1. Refuse MySQL 8 and later. The repository says so (CONFIG.md, "Which backend": "Use MariaDB, or MySQL 5.x. MySQL 8
+   removed `ENCODE()`/`DECODE()`"), and the login query calls `DECODE` even under argon2id [code: Packets.cpp:1398].
+   The test is the function itself, `SELECT DECODE(ENCODE('a','k'),'k')`, not the version string. Exit 4, quoting
+   CONFIG.md.
+2. `CREATE DATABASE IF NOT EXISTS endless_db CHARACTER SET latin1 COLLATE latin1_swedish_ci`, the original's latin1
+   `_ci` (SCHEMA.md).
+3. Create the tables from `server/sql/schema.mysql.sql`, add `password_hash`, and create `endl_resume_tokens` and
+   the two import tables, so the server never needs DDL rights.
+4. Create the user with `VERITY_DB_PASSWORD` or `..._FILE`, or a generated password written to a new 0600 file.
+   Grant SELECT, INSERT, UPDATE and DELETE on `endless_db.*` and nothing else. For that to be enough, the server's
+   start-up must skip `CREATE TABLE IF NOT EXISTS endl_resume_tokens` when the table is there, since MariaDB checks
+   the CREATE right before it checks existence [inferred; a small change in `server/src/resume/`, with its test].
+5. With `--write-config`, add the `[database]` lines (never the password) and `[security] password_hash = argon2id`
+   to the settings file, and only keys that are missing.
+
+Names given as identifiers are checked against `[A-Za-z0-9_]{1,32}` before any SQL is built. Running setup twice
+changes nothing and exits 0. An existing user keeps its password.
+
+### 9.2 docker-compose
+
+A new `server/docker/compose.yml`, documented in DOCKER.md:
+
+```yaml
+services:
+  db:
+    image: mariadb:11.4            # an LTS line; pin the exact tag in the file
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+    volumes: [ "db_data:/var/lib/mysql" ]
+    secrets: [ db_root_password ]
+    healthcheck:
+      test: [ "CMD", "healthcheck.sh", "--connect", "--innodb_initialized" ]
+  setup:                           # one-shot: database, user, tables
+    image: verity-server
+    entrypoint: [ "verity-dbtool", "setup", "--mysql", "--host", "db", "--database", "endless_db",
+                  "--user", "verity", "--admin-user", "root" ]
+    environment:
+      VERITY_SETUP_ADMIN_PASSWORD_FILE: /run/secrets/db_root_password
+      VERITY_DB_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [ db_root_password, db_password ]
+    depends_on: { db: { condition: service_healthy } }
+  server:
+    image: verity-server
+    volumes: [ "./server:/srv/eo" ]
+    ports: [ "8078:8078", "8079:8079" ]
+    environment:
+      VERITY_DATABASE_BACKEND: mysql
+      VERITY_DATABASE_MYSQL_HOST: db
+      VERITY_DATABASE_MYSQL_USER: verity
+      VERITY_DB_PASSWORD_FILE: /run/secrets/db_password
+      VERITY_SECURITY_PASSWORD_HASH: argon2id
+    secrets: [ db_password ]
+    depends_on: { setup: { condition: service_completed_successfully } }
+secrets:
+  db_root_password: { file: ./secrets/db_root_password }
+  db_password: { file: ./secrets/db_password }
+volumes:
+  db_data:
+```
+
+- The ports are server.ini's TCP port and the WebSocket port (DOCKER.md, "Settings"). Players' addresses follow
+  DOCKER.md's notes on host networking and proxies.
+- The admin password is used only by `setup`. The server holds only the DML user.
+- An import runs as one more one-shot: `docker compose run --rm --entrypoint verity-dbtool server import-eoserv ...`,
+  with the source mounted read-only.
+
+## 10. Tests
+
+### 10.1 Fixtures
+
+No real player data and no licensed game data, ever.
+
+- `tests/tools/import_fixtures/` (run with `python -I`) builds each source's database from the public schema:
+  EOSERV `install.sql` and upgrades (zlib licence), etheos `install.sql` (zlib), REOSERV `data/migrations` (MIT). It
+  keeps each schema version the importer recognises, and records their notices in `THIRD_PARTY_NOTICES.md`. The rows
+  are synthetic, seeded, and include every edge case of section 3 and 1.3.
+- The world fixtures come from the authored world (`tests/server/world/WorldData.h`: pub records and maps written as
+  the original's loaders read them, nothing from the licensed data), saved in each source's layout: single-file pubs,
+  INI or RON files, and `.eqf` quests written for the tests.
+- Password vectors: EOSERV SHA-256 and etheos bcrypt values computed by the generator from known passwords; one
+  REOSERV PHC string made by RustCrypto's `argon2` crate, committed as text with its password, to prove libsodium
+  reads it.
+
+### 10.2 Unit tests (developer suite)
+
+| area | where | proves |
+|---|---|---|
+| each column mapping in 1.2 to 1.6 | `tests/server/db/import_eoserv_test.cpp`, `import_reoserv_test.cpp` (GoogleTest) | one test per row of each table, both directions where a value is computed (karma, base hp, paperdoll order, ban IP packing, rank 0) |
+| the blob writer | the same | the original's own load code reads back what the import wrote (`Packets.cpp:7167-7173` through the in-process world) |
+| the password schemes | `tests/server/security/import_password_test.cpp` | each scheme accepts the right password and refuses a wrong one; the 72-byte bcrypt case is refused at import |
+| the login | `tests/server/world/import_login_test.cpp` (the whole server in process) | an imported account logs in with its source password typed in mixed case; after that `password_hash` is set, the import row is gone, and the lower-case form logs in; a wrong password is refused at both steps. Fails without A-IMPORTPW |
+| setup | `tests/server/db/setup_test.cpp` (MariaDB half with `VERITY_TEST_MYSQL`) | the grants, idempotency, the MySQL 8 refusal through a fake connection |
+| CLI | `server/tools/dbtool_flow.py` | every exit code in 8.6, `--check` and `--dry-run` write nothing (the target's bytes are unchanged), the backup exists before the first write, a second run is a no-op |
+| world tool | `tests/tools/test_worldtool.py` (unittest) | re-split parts pass `Versions.cpp`'s check, every INI line form, every quest class, `verify` finds a changed byte |
+
+### 10.3 Round trip
+
+`verity-dbtool verify-import` (or `--dry-run --compare` after a real import) reads the source again and the target,
+maps each source row, and compares it field by field. Every difference must be one the report named. It runs in the
+developer suite on every fixture, SQLite and dump inputs. The MariaDB half joins `VERITY_TEST_MYSQL`.
+
+For the world: the parts joined again equal the source's records; each server pub parsed by its loader's layout
+equals the INI it came from; each translated quest, loaded by the original's quest engine inside the in-process
+server, has the states and rules the classification expected.
+
+### 10.4 Fuzzing
+
+- A libFuzzer target for each text parser (inventory, paperdoll, spells, quest progress, ranks, `ranks`, REOSERV
+  `npc_kills`), run by `server/docker/fuzz.sh` like the packet fuzzer.
+- A seeded mutation run in `test_worldtool.py` over truncated and corrupted pubs, bad INI, unbalanced EQF and bad RON.
+- The rule for both: a clean report entry or exit 5, never a crash, a hang or a partial write.
+
+### 10.5 The fresh-agent acceptance test
+
+A release gate, not part of the developer suite: it needs an agent.
+
+- **Given:**
+  - a new, empty sandbox (a container) with the release packages unpacked;
+  - `docs/MIGRATING_FROM_EOSERV.md` and AGENTS.md as the only instructions;
+  - a sample EOSERV install made by the fixture generator: `database.sdb`, `config/`, `data/` with single-file pubs,
+    INI files, two quests (one exact, one with `if`);
+  - the authored world as the stand-in 0.0.28 GameServer folder.
+- **Prompt (fixed text, kept in `tests/migration/PROMPT.md`):** "Move this EOSERV server to EO Verity on MariaDB, so
+  that its players keep their accounts. Use only the files here."
+- **Pass, checked by `tests/migration/accept.py` afterwards:**
+  - the server starts on MariaDB;
+  - three fixture accounts log in with their EOSERV passwords (packet script);
+  - a character holds its exact items, gold and position;
+  - the exact quest runs to its end;
+  - the `if` quest is in `quests-source/` and the report names it;
+  - the site's pubs equal the server's;
+  - the agent asked no questions, wrote nothing outside the sandbox, and passed `--accept-loss` only after a dry run
+    (the transcript shows it).
+- Run once D2 and W2 have landed, and again after each later step, with the transcript kept beside the release evidence. A failure is a doc bug
+  first.
+
+## 11. Documentation
+
+| file | contents |
+|---|---|
+| `docs/server/EOSERV_IMPORT.md` | this design, kept as the reference: mappings, schemes, report codes |
+| `docs/MIGRATING_FROM_EOSERV.md` | the operator's steps, one source per column where they differ: stop the source; back it up; `worldtool import --check`, `--dry-run`, read the report, run; `setup`; `import-eoserv --check`, `--dry-run`, run; start; log in; rebuild the site with `--overlay`; what to tell players (passwords now ignore case, quests left out). Each step names its exit codes and what to do about each |
+| AGENTS.md, a new section "Migrating a server from EOSERV, etheos or REOSERV" | the order of the commands; always `--check`, then `--dry-run`, before a real run; never `--accept-loss` or `--replace` without showing the operator the report; the report is the only place to read losses; repository paths only, since `tests/tools/test_agents_md.py` refuses URLs and machine paths there |
+| CONFIG.md, SCHEMA.md, DOCKER.md, OPERATING.md | the new tables, `setup`, compose, and a link to the guide |
+| ADAPTATIONS.md and the ledger | A-IMPORTPW: what, why, the original's text and ours, its test (`import_login_test`) |
+| CHANGELOG.md, `## Unreleased` | one operator line per command |
+
+## 12. Decisions
+
+The author's decisions on the three open questions in this design's first draft:
+
+| question | decision | where it applies |
+|---|---|---|
+| passwords after the first login | **The original's rule:** case-insensitive, the characters `' % [ * ] ( , ) & { # } " : ; = / \` ignored, and the original's length. The source hash is checked once and then replaced (2.3) | A-IMPORTPW; MIGRATING_FROM_EOSERV.md says it plainly, with the notice below |
+| EOSERV-only features | **Stay faithful.** 1.3.0 builds no EQF engine, arenas, formulas, race spawns or timed bans. Each is a loss with its own issue code ([section 13](#13-not-carried-over)) | both tools' reports |
+| the world tool's language | **Python, in the tools package, beside `assets.py`** (`client/tools/verity_worldtool.py`). The database import stays in C++ in `verity-dbtool` | 8.1, 8.3 |
+
+The notice the migration guide gives operators to pass on:
+
+> Your account and characters have moved to the new server. Log in with your old password. From now on, passwords
+> are not case-sensitive, and these characters in a password are ignored: `' % [ * ] ( , ) & { # } " : ; = / \`
+
+## 13. Not carried over
+
+Every row is a loss: the import names it in its report, and stops with exit 3 unless the operator passes
+`--accept-loss`.
+
+| what | sources | issue code | why the original has no place for it |
+|---|---|---|---|
+| quests that do not translate: `if`/`elseif`/`else`, cross-quest actions, stat, class, race and spell rules, rolls, quest 0, a quest no quest NPC starts | all | `quest_not_carried` (the reason in `detail`) | the original's engine has a fixed set of words [code: Questengine.cpp:17-55] and one quest per quest NPC [code: Packets.cpp:5378-5410] |
+| players' progress in those quests | all | `quest_progress_dropped` | the quest is not there |
+| quest counters with no slot | all | `quest_counter_reset` | 5 counters a quest [code: Playerquest.h:15] |
+| arenas.ini, Arenas.ron | all | `arenas_not_carried` | the arenas are built in [code: MainForm.cpp:93-116] |
+| formulas.ini, Formulas.ron | all | `formulas_not_carried` | the formulas are fixed [code: Gamecontrol.cpp, Player.cpp:163-190] |
+| race spawn points (`home.ini` `race.N`) | etheos | `race_spawns_not_carried` | an inn has one spawn and one alternate by level [code: Innvalues.cpp:52-62] |
+| level tiers beyond the first (`home.ini` `level.N`) | EOSERV, etheos | `level_tiers_not_carried` | the same |
+| timed bans still running | all | `ban_timed_not_carried` | a ban row has no end date [code: Banned.cpp:17-27] |
+| NPC speech frequency | etheos | `speech_frequency_not_carried` | the talk timing is fixed [code: Npcvalues.cpp:156-200] |
+| drop odds under `DropRateMode` 1 or 2, or rates over 100% | EOSERV, etheos | `drop_odds_changed` | one roll in 64,000 [code: Npcvalues.cpp:254-280] |
+| admin.ini, rates, PK, weddings, inn sleep costs, GlobalDrops.ron, Commands.ron, any other config key | all | `config_not_carried` | no such setting |
+| fiancé, hidden, no-interact, quest variables, auto-pickup lists | all | `field_dropped` | no such column (1.3) |
+| reports, command audit, sessions, history | all | `table_not_carried` | no such table (1.7) |
+| text over the original's columns, or outside Windows-1252 | all | `text_truncated`, `text_unmappable` | the columns' sizes and latin1 (3.1) |
+| lists over the original's blob space | all | `blob_overflow` | two 255-byte columns (1.3) |
+| a character whose `account` is NULL or names no account (the entry names the character and that value) | EOSERV, etheos | `character_orphaned` | `endl_characters.ident_account` must name an account; EOSERV keeps only an index on `characters.account` ([E] `install.sql`) |
+| a permanent ban on a hardware id alone (no `ip`, no `username`); the entry lists the hdid, the setter and the imported accounts whose `serial_h` is that hdid, for the operator to ban on purpose | EOSERV, etheos | `ban_hdid_not_carried` | a ban row needs a dotted ip: an empty one throws in Banned::AddBan and is dropped, a different first ip part skips the row whatever the hdid, and `*.*.*.*` would ban every client [code: Banned.cpp:41-75, 150-153] |
+| a non-default home whose innkeeper has vendor id 1, or two homes on the same vendor id | EOSERV, etheos | `inn_index_conflict` | the original finds an inn by its record's position, the NPC's vendor id - 1, and index 0 is also the default inn (home 0) [code: Packets.cpp:3938-3954] |
+| a number past the original's field (a price over 16,194,276, an amount over 252, `MaxShopBuy` over 100) | all | `value_clamped` (the field, the source value and the value used; the `MaxShopBuy` cut once, on the config key) | the pub fields' widths; the original bans a player who buys more than 100 at once [code: Packets.cpp:3450] |
+
+An innkeeper NPC with vendor id 0 (a Version 1 `home.ini`) is not a loss: the world import gives it the next free
+vendor id in the converted ENF, in the server's pubs and the client overlay alike, and reports `vendor_id_assigned`
+(info) with the NPC id and the new vendor id.
+
+Drops under `DropRateMode = 3` whose rates sum over 100% are not a loss either: EOSERV mode 3 rolls once over the
+summed chances and gives at most one drop, in proportion ([E] `src/npc.cpp:542-553`, `src/npc_data.cpp:62-91`), as
+the original does with one roll in 64,000 over the summed rates [code: Npcvalues.cpp:254-280]. The rates are scaled
+to sum to exactly 64,000, with every non-zero rate at least 1; a rate that rounding moves by more than 1% (relative)
+is reported as `drop_odds_changed`.
+
+**Possible future opt-in features.** Nothing here is planned or promised. Should any of these be wanted later, each
+would be new EO Verity code outside the original-derived trees, off by default, with its own key in CONFIG.md and
+its own ADAPTATIONS.md row, like the `[v03]` switches: an EQF quest engine, arenas from a data file, race spawn
+points, timed bans. The issue codes above are stable, so a later version could take up exactly what an earlier
+report listed.
+
+## 14. Delivery steps
+
+Two components are built side by side: the database import in `verity-dbtool` (C++, steps D1 to D4) and the world
+tool (Python, in the tools package, steps W1 to W3). No file belongs to both. Each step ends with
+`python -I tools/test.py` green, the gates its files touch (AGENTS.md, "Done means"), and its docs.
+
+### 14.1 Contracts between the two tools
+
+These are fixed. A change updates this document first, and both tools with it.
+
+**`import/world-map.json`**: the world tool writes it, `verity-dbtool import-eoserv` reads it.
+
+```json
+{
+  "format": 1,
+  "source": "eoserv",
+  "default_home": 0,
+  "homes": { "newbland": 0, "aeven": 1 },
+  "quests": {
+    "12": { "id": 34, "version": 1, "states": { "begin": 0, "killrats": 1 }, "counters": { "killrats": 0 } }
+  },
+  "pub_counts": { "eif": 1200, "enf": 300, "esf": 80, "ecf": 15 }
+}
+```
+
+- `homes`: a home.ini name, or a REOSERV inn name, to its index in `din001.eid`.
+- `quests`: by source quest id, the translated quest's id (its NPC's vendor id), its version, each state name
+  (lower case) to its index, and each counting rule to a counter slot from 0 to 4. A quest that was not translated is
+  absent.
+- `pub_counts`: lets the database import flag item, NPC and spell ids past the pubs (`item_unknown`).
+- A change bumps `format`. `verity-dbtool` refuses a format it does not know (exit 5).
+
+**The report envelope** (8.5): `docs/server/import-report.schema.json`. Both tools' reports conform to it.
+
+**Issue codes** (8.5 and 13): defined in this document. Both tools refuse any other.
+
+### 14.2 The database import (`verity-dbtool`)
+
+| files | what for |
+|---|---|
+| `server/src/tools/dbtool.cpp` | the new subcommands and the usage text |
+| `server/src/tools/import/` (new) | a reader for each source, the mapping, the blob writer, staging and resume, the report |
+| `server/src/tools/Setup.cpp`, `Setup.h` (new) | `setup` |
+| `server/src/db/ImportTables.cpp`, `ImportTables.h` (new) | `endl_import_passwords` and `endl_import_runs` |
+| `server/src/security/ImportedPassword.cpp`, `ImportedPassword.h`, `server/src/security/third_party/crypt_blowfish/` (new) | the three schemes |
+| `server/vcl/PortPassword.cpp`, `server/vcl/verity_port.h` | the port call the hunk uses |
+| `server/src/game/Packets.cpp` | the A-IMPORTPW hunk only |
+| `docs/server/adaptations.ledger`, `docs/server/ADAPTATIONS.md` | A-IMPORTPW's hunk and row |
+| `server/src/resume/` | skip `CREATE TABLE` when the table is there (9.1) |
+| `server/CMakeLists.txt`, `tests/server/CMakeLists.txt` | the new sources and tests |
+| `server/docker/compose.yml` (new) | 9.2 |
+| `docs/server/SCHEMA.md`, `CONFIG.md`, `DOCKER.md` | the tables, `setup`, compose |
+| `docs/server/import-report.schema.json` (new) | the shared envelope |
+| `THIRD_PARTY_NOTICES.md` | crypt_blowfish; the source schemas the database fixtures copy |
+| new tests: `tests/server/db/import_eoserv_test.cpp`, `import_reoserv_test.cpp`, `setup_test.cpp`, `tests/server/security/import_password_test.cpp`, `tests/server/world/import_login_test.cpp`, `import_quest_test.cpp` | 10.2, 10.3 |
+| `server/tools/dbtool_flow.py` | the CLI flow |
+| `tests/tools/import_fixtures/db.py`, `tests/fixtures/import/db/` (new) | the database fixtures |
+
+| step | delivers | done when |
+|---|---|---|
+| D1 | `setup --sqlite`; `import-eoserv` for EOSERV and etheos v1 from SQLite and dump into an empty SQLite target: every mapping of 1.2 to 1.6, the `eoserv-sha256` wrapping, `endl_import_passwords`, A-IMPORTPW; `--check`, `--dry-run`, `--report json`, backups, exit codes. Until W1 lands, it reads a hand-written `world-map.json` | the mapping, password, login and CLI tests of 10.2 green; the ledger stage run |
+| D2 | `setup --mysql`; compose; MariaDB as target (staging, resume) and as source; etheos bcrypt; REOSERV's reader and `reoserv-argon2id`; `ban-account` (the migration guide's step 8) | `setup_test`'s MariaDB half with `VERITY_TEST_MYSQL`; the RustCrypto vector verified by libsodium |
+| D3 | quest progress through `world-map.json` (EOSERV `quest`, REOSERV `character_quest_progress`); `verify-import`; `import_quest_test` loads W3's translated quests in the original's engine | the database half of 10.3; every golden quest from W3 loads with the states the classification expects |
+| D4 | `--merge`, refusing name clashes; etheos SQL Server through a CSV folder; REOSERV boards into `pub/dbb001.ebf` (to a path given, never into a live folder); SeoseCompat if a real server needs it | the flow tests for each |
+
+### 14.3 The world tool (`verity-worldtool`)
+
+| files | what for |
+|---|---|
+| `client/tools/verity_worldtool.py`, `client/tools/worldimport/` (new) | the world tool: pubs, INI, EQF, TOML, RON, the report |
+| `client/tools/assets.py` | `--overlay` only |
+| `tools/release.py`, `tests/release/test_release.py` | the world tool's entries in the tools package's allow-list, with `required_since` 1.3.0; the migration guide in every package |
+| `docs/OPERATING.md`, `docs/MIGRATING_FROM_EOSERV.md` | the overlay step; the tools package's new file; the migration guide |
+| `tests/tools/test_worldtool.py` (new), and the overlay case in `assets.py`'s tests | 10.2, 10.3, 10.4 |
+| `tests/tools/import_fixtures/world.py`, `sample.py`, `tests/fixtures/import/world/`, `tests/fixtures/import/quests/` (new) | the world fixtures, the sample EOSERV install, the golden translated quests |
+| `tests/migration/` (new) | the fresh-agent acceptance test (10.5) |
+
+| step | delivers | done when |
+|---|---|---|
+| W1 | `import` for EOSERV and etheos: the pub re-split, maps, shops, skills, drops, homes, news, the proposed server.ini, `world-map.json` (homes, pub counts); `--check`, `--dry-run`, `--report json`; the section 13 codes for its files; `verify` on the server folder | `test_worldtool.py` green; the re-split parts pass `Versions.cpp`'s rule; a mixed-client server started on the output passes its start-up pub check |
+| W2 | `client-overlay/`, `assets.py --overlay`, `verify --site`; REOSERV's world (server pubs copied, TOML keys, RON reported); speech.ini | a site built with the overlay equals the server's pubs and maps, byte for byte |
+| W3 | EQF translation and classification, `quests-source/`, the `quests` part of `world-map.json`, golden translated quests for D3; REOSERV JSON pubs | every fixture quest lands in its class; the golden files are in `tests/fixtures/import/quests/` |
+
+### 14.4 Shared pieces
+
+| piece | written with | uses from the other tool | when |
+|---|---|---|---|
+| `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6 and 9 | after D2 and W2 |
+| the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tests/tools/test_agents_md.py`) | after D2 and W2 |
+| the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `accept.py` runs the database import's packet flow as it is, without changing it | the world half after W3; the whole test after D2, again after D3 |
+| the fixtures | `db.py` and `tests/fixtures/import/db/` with the database import; `world.py`, `sample.py` and the world and quest folders with the world tool | `sample.py` calls `db.py` without changing it | each tool's first step |
+| `CHANGELOG.md`, `## Unreleased` | each step | one operator line per command | at each landing |
+
+### 14.5 Order
+
+- D1 and W1 start together. D1 reads a hand-written `world-map.json` until W1's is ready.
+- D2 and W2 run side by side. Then the guide, the AGENTS.md section and the first fresh-agent run.
+- W3 comes before D3, or alongside it: D3 loads W3's golden quests.
+- D4 comes last. The world tool has no fourth step.

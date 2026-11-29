@@ -1,4 +1,4 @@
-"""REOSERV's JSON pubs (Config.toml server.generate_pub = true; step B3), read as REOSERV reads them at start-up.
+"""REOSERV's JSON pubs (Config.toml server.generate_pub = true; step W3), read as REOSERV reads them at start-up.
 
 With generate_pub, REOSERV builds every pub from data/pub/<kind>/*.json each time it starts and writes the binary
 files from them ([R] src/utils/load_*_file.rs, load_json): one record a file, the files in name order (glob), a
