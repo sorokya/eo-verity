@@ -64,9 +64,9 @@ Where the three sources differ:
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
 | Python | 3.10 | 3.10 | 3.11 |
 
-Every command prints a summary. The world tool's `import` and `verify`, and the `verity-dbtool` commands this guide
-uses (`init`, `setup`, `import-eoserv`, `ban-account`, `unban-account`, `set-password`), end with the line
-`exit N`. The exit codes:
+Every command of both tools prints a summary and ends with the line `exit N`, whether it succeeds, fails or stops on
+its arguments. Two cases differ: with `import-eoserv --report json`, standard output is the JSON report alone and
+the `exit N` line ends standard error, after the summary; `--version` prints only the version. The exit codes:
 
 | code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
 |---|---|---|
@@ -496,5 +496,5 @@ Follow AGENTS.md, and these rules on top:
 - Use only the folders the operator named. If one is missing, say which and stop: never search the machine for it,
   download it, or make a stand-in for it.
 - Never write into `SOURCE_DIR` or `BASE_DIR`, and never run either tool against a server that is running.
-- Report the last line (`exit N`) of every world-tool and `verity-dbtool` command you ran, the exit status of any
-  other (`assets.py`), and the report files you wrote.
+- Report the `exit N` line of every world-tool and `verity-dbtool` command you ran, the exit status of any other
+  (`assets.py`), and the report files you wrote.

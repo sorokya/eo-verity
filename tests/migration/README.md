@@ -10,15 +10,30 @@ Both use the same sandbox, and both are judged by the same checks.
 
 | file | what it does |
 |---|---|
-| `sandbox.py` | makes the sandbox: the tools and server packages (or the same files from a checkout), a sample EOSERV install, a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic (`tests/tools/import_fixtures/`) |
+| `sandbox.py` | makes the sandbox: the tools and server packages (or the same files from a checkout), a sample EOSERV install with its world and its SQLite database (`eoserv/database.sdb`), a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic (`tests/tools/import_fixtures/`) |
 | `PROMPT.md` | the fixed prompts, word for word |
 | `scripted.py` | runs the guide's own commands, taken from its text, in the guide's order, then `accept.py` |
 | `accept.py` | the checks, on a sandbox after the move, whoever made it |
-| `expected-world.json` | what the checks expect of the sample: the losses by code, and where each quest lands |
+| `expected-world.json` | what the checks expect of the sample's world: the losses by code, and where each quest lands |
+| `expected-database.json` | what the checks expect of the sample's database: its losses by code and place |
 
-The world half is in place: the world tool's steps (3 and 4), a SQLite database (step 5) and the server's start
-(step 9). The database half (the database import, logins with the old passwords, the bans) joins when `verity-dbtool`
-has `setup` and `import-eoserv`.
+Both halves are in place:
+
+- **The world half:** the world tool's steps (3 and 4), a SQLite database (step 5) and the server's start (step 9).
+- **The database half:** the database import (steps 6 and 7). Step 7 is run with an `--accept-loss-file` that lists
+  each loss of the dry run's report by its code and place, as an operator writes it. The checks then cover:
+  - the report: each loss is marked `accepted`, with its `accepted_entry`, and the result is `accepted`;
+  - no report holds the salt, an e-mail address or a password hash;
+  - a login over packets on 127.0.0.1: the carried password as typed is let in, the original's lowered form is
+    refused, and the reply lists the account's characters;
+  - each character keeps its name and level;
+  - quest progress: EOSERV's is not carried in 1.3.0, so each character with progress must be named in a
+    `quest_progress_dropped` loss and start with none.
+- **Every step:** every world-tool and `verity-dbtool` command must end with its `exit N` line, in the scripted run
+  and in an agent's transcript.
+
+The database half needs `tests/tools/import_fixtures/db.py`, the database import's own fixture builder. Without it
+the sandbox holds the world only, and the output says so.
 
 ## The scripted run
 
@@ -27,7 +42,8 @@ python -I tests/migration/sandbox.py --out SANDBOX --server-bin build/windows-cl
 python -I tests/migration/scripted.py --sandbox SANDBOX
 ```
 
-`SANDBOX` must not exist, or be empty. Without `--server-bin` (or `--server-package`) the server checks are skipped,
+`SANDBOX` must not exist, or be empty. With a server and a database the run is the whole move; `--half world` runs
+the world half alone. Without `--server-bin` (or `--server-package`) the server and database checks are skipped,
 and the output says so. `tests/tools/test_migration.py` runs it that way in the developer suite, and also makes each
 check fail on purpose.
 

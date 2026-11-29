@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO / "tests" / "migration"))
 sys.path.insert(0, str(REPO / "client" / "tools"))
 
 import accept  # noqa: E402
+import subprocess  # noqa: E402
 import sandbox  # noqa: E402
 import scripted  # noqa: E402
 import verity_worldtool  # noqa: E402
@@ -110,6 +111,81 @@ class TranscriptTest(unittest.TestCase):
         self.assertEqual(len(accept.transcript_problems(other, box, transcript)), 2)
 
 
+class DatabaseHalfPartsTest(unittest.TestCase):
+    """The database half's parts that need no server: the operator's acceptance file, step 7's command with it, the
+    exit N lines, and the marks a real import's report must carry."""
+
+    REPORT = {"tool": "verity-dbtool import-eoserv", "issues": [
+        {"code": "blob_overflow", "severity": "loss", "table": "characters", "key": "name=sidekick", "field": "bank",
+         "detail": "61 entries"},
+        {"code": "blob_overflow", "severity": "loss", "table": "characters", "key": "name=sidekick", "field": "bank",
+         "detail": "the same place again"},
+        {"code": "level_clamped", "severity": "loss", "table": "characters", "key": "name=veteran", "field": "level",
+         "detail": "300"},
+        {"code": "home_unknown", "severity": "warning", "table": "characters", "key": "name=wanderer",
+         "detail": "Nowhere"}]}
+
+    def test_the_operators_file_lists_each_loss_once_by_its_place(self) -> None:
+        made = scripted.accept_file(self.REPORT)
+        self.assertEqual(made["format"], 1)
+        self.assertEqual(made["tool"], "verity-dbtool import-eoserv")
+        self.assertEqual(made["accept"], [
+            {"code": "blob_overflow", "table": "characters", "key": "name=sidekick", "field": "bank"},
+            {"code": "level_clamped", "table": "characters", "key": "name=veteran", "field": "level"}])
+        from worldimport.report import Acceptance  # noqa: PLC0415  the format both tools take
+
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "accept.json"
+            path.write_text(json.dumps(made), encoding="utf-8")
+            Acceptance(str(path), "verity-dbtool import-eoserv")
+
+    def test_step_7_takes_the_file_in_place_of_accept_loss(self) -> None:
+        command = scripted.guide_commands(GUIDE)[7][0]
+        self.assertIn("--accept-loss", command)
+        changed = scripted.with_accept_file(command)
+        self.assertNotIn("--accept-loss", changed)
+        at = changed.index("--accept-loss-file")
+        self.assertEqual(changed[at + 1], f"WORK_DIR/{scripted.ACCEPT_FILE}")
+        self.assertEqual(len(changed), len(command) + 1)
+
+    def test_a_command_must_end_with_its_exit_line(self) -> None:
+        def done(code: int, out: str, err: str) -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess([], code, out, err)
+
+        self.assertTrue(accept.ends_with_exit(done(0, "made data/x.sqlite\nexit 0\n", "")))
+        self.assertTrue(accept.ends_with_exit(done(3, '{"result": "loss"}\n', "loss 4\nexit 3\n")))  # --report json
+        self.assertFalse(accept.ends_with_exit(done(3, "exit 0\n", "")))  # another code
+        self.assertFalse(accept.ends_with_exit(done(0, "exit 0\ndone\n", "")))  # not the last line
+
+    def test_a_transcript_shows_each_tool_commands_exit_line(self) -> None:
+        text = ("$ SERVER/verity-dbtool setup --sqlite data/endless_db.sqlite\nmade it\nexit 0\n"
+                "$ ls work\ndb.json\n"
+                "$ SERVER/verity-dbtool.exe import-eoserv --check | head -3\nsource eoserv\n"
+                "$ python3 -I tools/verity_worldtool.py verify --server new\nverify: 0 problem(s)\nexit 0\n"
+                "$ SERVER/verity-dbtool --version\n1.3.0\n")  # the one command without the line
+        problems = accept.exit_line_problems(text)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 6: no exit N line after SERVER/verity-dbtool.exe import-eoserv", problems[0])
+
+    def test_a_real_imports_report_marks_every_loss(self) -> None:
+        def failed(data: dict) -> list[str]:
+            results = accept.Results()
+            with redirect_stdout(io.StringIO()):
+                accept.check_accepted("db.json", data, results)
+            return results.failed
+
+        losses = [i for i in self.REPORT["issues"] if i["severity"] == "loss"]
+        marked = [dict(i, accepted=True, accepted_entry=0) for i in losses]
+        self.assertEqual(failed({"result": "accepted", "accepted_by": "a.json", "issues": marked}), [])
+        self.assertEqual(failed({"result": "accepted", "issues": [dict(i, accepted=True) for i in losses]}), [])
+        self.assertEqual(failed({"result": "loss", "accepted_by": "a.json", "issues": marked}),
+                         ["losses: db.json marks each accepted"])  # the result says otherwise
+        unmarked = [dict(i, accepted=True) for i in losses]  # a file was given, but no entry is named
+        self.assertEqual(failed({"result": "accepted", "accepted_by": "a.json", "issues": unmarked}),
+                         ["losses: db.json marks each accepted"])
+        self.assertEqual(failed({"result": "ok", "issues": []}), [])
+
+
 class ScriptedWorldHalfTest(unittest.TestCase):
     """One sandbox (tools from this checkout, no server), the guide's world steps, then each check made to fail."""
 
@@ -120,7 +196,7 @@ class ScriptedWorldHalfTest(unittest.TestCase):
         sandbox.make(cls.box)
         out = io.StringIO()
         with redirect_stdout(out):
-            cls.code = scripted.scripted(cls.box, server=False)
+            cls.code = scripted.scripted(cls.box, server=False, half="world")
         cls.output = out.getvalue()
 
     @classmethod
@@ -133,7 +209,7 @@ class ScriptedWorldHalfTest(unittest.TestCase):
 
     def test_the_scripted_world_half_passes(self) -> None:
         self.assertEqual(self.code, 0, self.output)
-        self.assertIn("scripted: OK (skipped: server, site, transcript)", self.output)
+        self.assertIn("scripted: OK (skipped: database, server, site, transcript)", self.output)
         manifest = json.loads((self.box / "sandbox.json").read_text(encoding="utf-8"))
         self.assertNotEqual(manifest["port"], 8078)
         self.assertIn("ws_bind = 127.0.0.1", (self.box / "gameserver" / "config" / "verity.ini").read_text())

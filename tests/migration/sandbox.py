@@ -5,8 +5,9 @@ it comes from the licensed game data: the world is the world tool's test fixture
     python -I tests/migration/sandbox.py --out DIR [--tools-package ZIP] [--server-package ZIP | --server-bin DIR]
 
   DIR/AGENTS.md, DIR/docs/          the only instructions: the migration guide and the documents it links to
-  DIR/eoserv/                       the sample EOSERV install (its world; its database joins with verity-dbtool's
-                                    import-eoserv)
+  DIR/eoserv/                       the sample EOSERV install: its world, and database.sdb, its SQLite database
+                                    (tests/tools/import_fixtures/db.py's synthetic rows, its passwords made with the
+                                    install's own PasswordSalt); without db.py the sandbox has the world only
   DIR/gameserver/                   the stand-in 0.0.28 GameServer folder, with a config/verity.ini whose WebSocket
                                     listener is on 127.0.0.1 and a port proved free when the sandbox was made, and no
                                     TCP listener: a server started in the sandbox never listens beyond this machine
@@ -26,7 +27,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
+import sqlite3
 import sys
 import zipfile
 from pathlib import Path
@@ -38,11 +41,18 @@ sys.path.insert(0, str(REPO / "server" / "tools"))
 import world  # noqa: E402
 from smoke_listeners import free_port  # noqa: E402
 
+try:  # the database import's source fixtures (lane A's): the sandbox's database joins with them
+    import db as source_db  # noqa: E402
+except ImportError:
+    source_db = None
+
 FORMAT = 1
 # The documents an agent may read: the guide, what it links to, and AGENTS.md.
 DOCS = ("docs/MIGRATING_FROM_EOSERV.md", "docs/OPERATING.md", "docs/server/EOSERV_IMPORT.md", "docs/server/CONFIG.md")
 TOOLS_FROM_CHECKOUT = ("assets.py", "soundfont.py", "startup-assets.json", "verity_worldtool.py")
 SOURCES = ("eoserv", "gameserver")
+DATABASE = "eoserv/database.sdb"  # where EOSERV's sqlite driver keeps it by default, as the guide's step 6 names it
+SCHEMA = "eoserv-0.7.0"
 
 
 def fingerprint(folder: Path) -> str:
@@ -90,6 +100,26 @@ def server_from_build(binaries: Path, into: Path) -> None:
     shutil.copyfile(REPO / "docs" / "MIGRATING_FROM_EOSERV.md", into / "MIGRATING_FROM_EOSERV.md")
 
 
+def make_database(eoserv: Path) -> Path | None:
+    """The sample install's database: db.py's rows, each password as EOSERV stores it under this install's own
+    PasswordSalt (its config/server.ini), so the import reads the salt where an operator's server keeps it."""
+    if source_db is None:
+        return None
+    found = (re.search(r"^PasswordSalt\s*=\s*(.*?)\s*$", ini.read_text(encoding="utf-8"), re.MULTILINE)
+             for ini in sorted(eoserv.rglob("*.ini")))
+    salt = next(m.group(1) for m in found if m)
+    path = source_db.build(eoserv / "database.sdb", SCHEMA)
+    con = sqlite3.connect(str(path))
+    try:
+        for name, password in source_db.PASSWORDS.items():
+            con.execute("UPDATE accounts SET password = ? WHERE username = ?",
+                        (source_db.eoserv_value(name, password, salt), name))
+        con.commit()
+    finally:
+        con.close()
+    return path
+
+
 def sandbox_ini(port: int) -> str:
     """The stand-in GameServer folder's settings: loopback only, the port proved free, argon2id as the import needs."""
     return ("; The sandbox's settings (tests/migration/sandbox.py): the game listens on this machine only.\n"
@@ -110,7 +140,8 @@ def make(out: Path, tools_package: Path | None = None, server_package: Path | No
         shutil.copyfile(REPO / rel, out / rel)
     world.make_eoserv(str(out / "eoserv"))
     world.make_base(str(out / "gameserver"))
-    port = free_port({8078})
+    database = make_database(out / "eoserv")
+    port = free_port({8078, 43401})  # never the author's ports
     (out / "gameserver" / "config" / "verity.ini").write_text(sandbox_ini(port), encoding="utf-8", newline="\n")
     (out / "tools").mkdir()
     if tools_package:
@@ -130,6 +161,7 @@ def make(out: Path, tools_package: Path | None = None, server_package: Path | No
         "tools": "package" if tools_package else "checkout",
         "server": "package" if server_package else "build" if server_bin else None,
         "port": port,
+        "database": DATABASE if database else None,
         "fingerprints": {name: fingerprint(out / name) for name in SOURCES},
     }
     (out / "sandbox.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -150,6 +182,7 @@ def main(argv: list[str]) -> int:
             return 2
     manifest = make(args.out, args.tools_package, args.server_package, args.server_bin)
     print(f"sandbox: {args.out} (tools from the {manifest['tools']}, server: {manifest['server'] or 'none'}, "
+          f"database: {manifest['database'] or 'none (no tests/tools/import_fixtures/db.py)'}, "
           f"WebSocket port {manifest['port']})")
     return 0
 
