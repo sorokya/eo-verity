@@ -13,12 +13,15 @@ Checks, one line each (PASS, FAIL or SKIPPED and why):
                  report
   database       when the sandbox has a database: the database import's losses are the expected ones
                  (expected-database.json) in every report it left; the real import's report says "accepted", marks
-                 every loss accepted (with its entry, under an --accept-loss-file), and holds no salt, hash or e-mail
+                 every loss accepted (with its entry, under an --accept-loss-file), and holds no salt, hash or
+                 e-mail; verify-import (the guide's step 8), run again, finds the target as the import maps the
+                 source, with exit 0 and its exit N line
   server         verity-server starts on a copy of the new folder (WebSocket on 127.0.0.1, a port proved free, never
                  8078), listens, and stops cleanly when told to, with nothing in its error log. With an imported
                  database: alice logs in over packets with her old password as she typed it, and not in the original's
-                 form; the login lists her characters; after it, her characters hold their source levels, and the
-                 quest progress the import could not carry yet is named in the report, with nothing in questcache
+                 form; the login lists her characters; after it, her characters hold their source levels, and
+                 their quest columns are what world-map.json makes of their source progress; only what it cannot
+                 place is named in the report
   site           only when the sandbox has site/assets: verify --site finds no difference
   transcript     with --transcript (a plain-text log of the commands run): every --accept-loss came after a dry run
                  of the same tool, and no command named a path outside the sandbox; each world-tool and verity-dbtool
@@ -190,6 +193,22 @@ def check_accepted(rel: str, data: dict, results: Results) -> None:
     want = "accepted" if found else "ok"
     results.check(f"losses: {rel} marks each accepted", data.get("result") == want and not unmarked,
                   f"result {data.get('result')}, {len(unmarked)} loss(es) not marked")
+
+
+def check_verify_import(box: Path, new: Path, results: Results) -> None:
+    """The guide's step 8, run again on what the move left: the source mapped again must equal the target, with
+    exit 0 and its exit N line. The target is the new folder's SQLite database, or else its settings' database."""
+    database = new / "data" / "endless_db.sqlite"
+    target = ["--to", str(database)] if database.is_file() else ["--config", str(new / "config" / "verity.ini")]
+    source = box / sandbox_module.DATABASE
+    done = run([str(box / "server" / f"verity-dbtool{EXE}"), "verify-import", "--source", "eoserv", "--from",
+                f"sqlite:{source}", "--source-dir", str(source.parent), *target, "--world-map",
+                str(new / "import" / "world-map.json")], cwd=new)
+    last = (done.stdout.strip().splitlines() or [""])[-1]
+    differs = [line for line in done.stdout.splitlines() if line.startswith("differs")]
+    results.check("database: verify-import finds the target as the import maps the source",
+                  done.returncode == 0 and ends_with_exit(done),
+                  f"exit {done.returncode}, last line {last!r}" + (f"; {differs[0]}" if differs else ""))
 
 
 def check_database(box: Path, results: Results) -> dict | None:
@@ -394,7 +413,7 @@ def check_server(box: Path, new: Path, results: Results, imported: dict | None =
 def check_site(box: Path, new: Path, results: Results) -> None:
     site = box / "site" / "assets"
     if not site.is_dir():
-        results.add("site", "SKIPPED", "the sandbox has no site/assets (step 10 needs a 0.0.28 client folder)")
+        results.add("site", "SKIPPED", "the sandbox has no site/assets (step 11 needs a 0.0.28 client folder)")
         return
     done = run(worldtool(box) + ["verify", "--server", str(new), "--site", str(site)])
     last = ([line for line in done.stdout.splitlines() if line.startswith("verify:")] or [""])[-1]
@@ -497,6 +516,8 @@ def accept(box: Path, transcript: Path | None = None, server: bool = True, datab
         results.add("database", "SKIPPED", "the world half alone (--half world)")
     else:
         imported = check_database(box, results)
+        if imported:
+            check_verify_import(box, new, results)
     if server:
         check_server(box, new, results, imported)
     else:

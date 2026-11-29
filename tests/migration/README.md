@@ -19,9 +19,11 @@ Both use the same sandbox, and both are judged by the same checks.
 
 Both halves are in place:
 
-- **The world half:** the world tool's steps (3 and 4), a SQLite database (step 5) and the server's start (step 9).
-- **The database half:** the database import (steps 6 and 7). Step 7 is run with an `--accept-loss-file` that lists
-  each loss of the dry run's report by its code and place, as an operator writes it. The checks then cover:
+- **The world half:** the world tool's steps (3 and 4), a SQLite database (step 5) and the server's start (step 10).
+- **The database half:** the database import and its verify (steps 6 to 8). Step 7 is run with an
+  `--accept-loss-file` that lists each loss of the dry run's report by its code and place, as an operator writes it.
+  The checks then cover:
+  - `verify-import`, run again: the target is what the import makes of the source, with exit 0;
   - the report: each loss is marked `accepted`, with its `accepted_entry`, and the result is `accepted`;
   - no report holds the salt, an e-mail address or a password hash;
   - a login over packets on 127.0.0.1: the carried password as typed is let in, the original's lowered form is
