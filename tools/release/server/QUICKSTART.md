@@ -42,6 +42,14 @@ Moving a server from EOSERV, etheos or REOSERV? Follow `MIGRATING_FROM_EOSERV.md
 
 `verity-server --version` and `verity-dbtool --version` print the version; the server also logs it at start-up.
 
+## Docker
+
+The Linux package also holds `docker/`: a Compose stack (`compose.yml`, `compose.release.yml`) and
+`Dockerfile.release`, which build the server's image from this package's own `verity-server` and `verity-dbtool`,
+with nothing compiled, and run it on MariaDB. The `.dockerignore` beside this file keeps `docker/secrets/` out of
+that build. How to start it, the secrets it needs and the ports it opens are in `docs/server/DOCKER.md` of the
+EO Verity source, "From a release".
+
 ## Players in the browser
 
 Players reach the server through the web package (`eo-verity-<version>-web.zip`), served by your site. For https,

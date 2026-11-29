@@ -138,6 +138,19 @@ TOOLS_SINCE_1_3 = ("verity_worldtool.py",) + tuple(f"worldimport/{name}" for nam
 # operator moving a server starts from either.
 GUIDE = "MIGRATING_FROM_EOSERV.md"
 GUIDE_SINCE_1_3 = (GUIDE,)
+# 1.3.0: the Compose stack that runs a release's Linux programs (docs/server/DOCKER.md, "From a release"), copied
+# unchanged from server/docker/ into the Linux tarball, as {path in the package: file in server/docker/}. The one
+# list to change. compose.release.yml builds with the package folder as its context, so the folder's .dockerignore
+# keeps docker/secrets/ out of the build.
+DOCKER_SOURCE = REPO / "server" / "docker"
+DOCKER_LAYOUT = {
+    ".dockerignore": "release-root.dockerignore",
+    "docker/compose.yml": "compose.yml",
+    "docker/compose.release.yml": "compose.release.yml",
+    "docker/Dockerfile.release": "Dockerfile.release",
+    "docker/Dockerfile.release.dockerignore": "Dockerfile.release.dockerignore",
+}
+DOCKER_SINCE_1_3 = tuple(DOCKER_LAYOUT)
 # 1.1.0: the 0.3.29K client's page beside the 0.0.28 one (VERSIONS_PLAN 4.3), a whole page of its own: one page serves
 # one client (3.3), and each page's verity-version.json is its own build's.
 SITE_0329K = "site-0.3.29k"
@@ -170,9 +183,10 @@ PACKAGES = {
     "linux": Package("server-linux-x64", "tar.gz",
                      COMMON_ALLOWED + SERVER_EXTRAS + ("verity-server", "verity-dbtool",
                                                        "presets/*/verity.ini.fragment", "presets/*/README.txt",
-                                                       GUIDE),
+                                                       GUIDE) + DOCKER_SINCE_1_3,
                      COMMON_REQUIRED + SERVER_EXTRAS + ("verity-server", "verity-dbtool"),
-                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2), ("1.3.0", GUIDE_SINCE_1_3))),
+                     (("1.1.0", SERVER_PRESETS), ("1.2.0", SERVER_PRESETS_1_2),
+                      ("1.3.0", GUIDE_SINCE_1_3 + DOCKER_SINCE_1_3))),
     "web": Package("web", "zip",
                    COMMON_ALLOWED + WEB_SITE + WEB_SITE_0329K
                    + ("site/verity-*.js", f"{SITE_0329K}/verity-*.js", "examples/setup.ini", "presets/*/setup.ini",
@@ -491,8 +505,15 @@ def preset_files(names: tuple[str, ...]) -> dict[str, bytes]:
     return files
 
 
-def server_files(ver: str, binaries: dict[str, Path]) -> dict[str, bytes]:
+def server_files(ver: str, binaries: dict[str, Path], docker: bool = False) -> dict[str, bytes]:
+    """`docker`: the Linux tarball, which from 1.3.0 also holds the Compose stack for its programs (DOCKER_LAYOUT)."""
     files = common_files(ver, REPO / "tools" / "release" / "server" / "QUICKSTART.md")
+    if docker and version_key(ver) >= version_key("1.3.0"):
+        for packed, name in DOCKER_LAYOUT.items():
+            path = DOCKER_SOURCE / name
+            if not path.is_file():
+                raise ReleaseError(f"{path}: missing (the Linux tarball's Docker files come from server/docker/)")
+            files[packed] = path.read_bytes()
     files.update(preset_files(PRESET_SERVER + (PRESET_README,)))
     files[GUIDE] = read(REPO / "docs" / GUIDE)
     files["config/verity.example.ini"] = read(REPO / "server" / "config" / "verity.example.ini")
@@ -610,7 +631,8 @@ def main(argv: list[str]) -> int:
             "verity-dbtool.exe": WINDOWS_BUILD / "verity-dbtool.exe"}), when)]
         if not args.no_linux:
             targets.append(pack(args.out, ver, "linux", server_files(ver, {
-                "verity-server": LINUX_BUILD / "verity-server", "verity-dbtool": LINUX_BUILD / "verity-dbtool"}), when))
+                "verity-server": LINUX_BUILD / "verity-server", "verity-dbtool": LINUX_BUILD / "verity-dbtool"},
+                docker=True), when))
         targets.append(pack(args.out, ver, "web", web_files(ver), when))
         fonts = draw_fonts()
         targets.append(pack(args.out, ver, "tools", tools_files(ver, fonts), when, fonts))

@@ -35,7 +35,7 @@ def common() -> dict[str, bytes]:
             "LICENSE": b"licence text\n", "THIRD_PARTY_NOTICES.md": b"# notices\n"}
 
 
-def server(binaries: tuple[str, str]) -> dict[str, bytes]:
+def server(binaries: tuple[str, str], docker: bool = False) -> dict[str, bytes]:
     files = common()
     files.update({"config/verity.example.ini": b"[server]\n", "sql/schema.sqlite.sql": b"CREATE TABLE a(b);\n",
                   "sql/schema.mysql.sql": b"CREATE TABLE a(b INT);\n"})
@@ -44,6 +44,9 @@ def server(binaries: tuple[str, str]) -> dict[str, bytes]:
     for path in release.SERVER_PRESETS + release.SERVER_PRESETS_1_2:
         files[path] = f"; {path}\n".encode()
     files[release.GUIDE] = b"# guide\n"
+    if docker:
+        for path in release.DOCKER_SINCE_1_3:
+            files[path] = f"# {path}\n".encode()
     return files
 
 
@@ -72,7 +75,7 @@ def drawn_fonts() -> dict[str, bytes]:
 
 STAND_INS = {
     "windows": lambda: server(("verity-server.exe", "verity-dbtool.exe")),
-    "linux": lambda: server(("verity-server", "verity-dbtool")),
+    "linux": lambda: server(("verity-server", "verity-dbtool"), docker=True),
     "web": web,
     "tools": tools,
 }
@@ -354,6 +357,50 @@ class PresetsTest(unittest.TestCase):
                 self.assertEqual(checked(package, without, "1.3.0"), [f"{release.GUIDE}: required and missing"])
         self.assertIn(f"{release.GUIDE}: not on the web allow-list",
                       checked(release.PACKAGES["web"], {**web(), release.GUIDE: guide}, "1.3.0"))
+
+    def test_the_linux_tarball_ships_the_docker_files_and_the_windows_zip_does_not(self) -> None:
+        docker = (".dockerignore", "docker/compose.yml", "docker/compose.release.yml", "docker/Dockerfile.release",
+                  "docker/Dockerfile.release.dockerignore")
+        self.assertEqual(release.DOCKER_SINCE_1_3, docker)
+        with tempfile.TemporaryDirectory(prefix="verity-release-docker-") as scratch:
+            source = Path(scratch) / "server-docker"
+            source.mkdir()
+            for name in release.DOCKER_LAYOUT.values():
+                (source / name).write_bytes(f"# {name}\n".encode())
+            with mock.patch.object(release, "DOCKER_SOURCE", source):
+                linux = release.server_files("1.3.0", {}, docker=True)
+                windows = release.server_files("1.3.0", {})
+                older = release.server_files("1.2.0", {}, docker=True)
+            for packed, name in release.DOCKER_LAYOUT.items():
+                self.assertEqual(linux[packed], (source / name).read_bytes())  # copied unchanged
+            self.assertEqual(linux[".dockerignore"], b"# release-root.dockerignore\n")
+            self.assertFalse(set(docker) & set(windows))
+            self.assertFalse(set(docker) & set(older))
+            (source / "compose.yml").unlink()
+            with mock.patch.object(release, "DOCKER_SOURCE", source), self.assertRaises(release.ReleaseError):
+                release.server_files("1.3.0", {}, docker=True)
+            out = Path(scratch) / "out"
+            out.mkdir()
+            at_1_3 = {"VERSION": b"1.3.0\n"}
+            tarball = release.pack(out, "1.3.0", "linux", {**STAND_INS["linux"](), **at_1_3}, WHEN)
+            zipped = release.pack(out, "1.3.0", "windows", {**STAND_INS["windows"](), **at_1_3}, WHEN)
+            stem = release.package_stem("1.3.0", release.PACKAGES["linux"])
+            with tarfile.open(tarball, "r:gz") as archive:
+                names = {member.name for member in archive.getmembers() if member.isfile()}
+            self.assertTrue({f"{stem}/{path}" for path in docker} <= names, names)
+            windows_stem = release.package_stem("1.3.0", release.PACKAGES["windows"])
+            with zipfile.ZipFile(zipped) as archive:
+                inside = {name.split("/", 1)[1] for name in archive.namelist() if name.startswith(windows_stem + "/")}
+            self.assertFalse(set(docker) & inside)
+        linux_package, windows_package = release.PACKAGES["linux"], release.PACKAGES["windows"]
+        docker_files = {path: b"# x\n" for path in docker}
+        without = {k: v for k, v in STAND_INS["linux"]().items() if k not in docker_files}
+        self.assertEqual(checked(linux_package, without, "1.3.0"),
+                         [f"{path}: required and missing" for path in docker])
+        self.assertEqual(checked(linux_package, without, "1.2.0"), [])
+        refused = checked(windows_package, {**STAND_INS["windows"](), **docker_files}, "1.3.0")
+        for path in docker:
+            self.assertIn(f"{path}: not on the server-windows-x64 allow-list", refused)
 
     def test_the_web_package_holds_0329ks_page_from_1_1_0(self) -> None:
         web_package = release.PACKAGES["web"]
