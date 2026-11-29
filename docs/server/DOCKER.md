@@ -127,9 +127,26 @@ VERITY_SERVER_DIR=/path/to/server docker compose up -d     # builds verity-serve
     import-eoserv --from sqlite:/src/database.sdb --source-dir /src --config config/verity.ini --dry-run
   ```
 
-  `config/verity.ini` in the server folder needs only `[database] backend = mysql` and the keys `setup
-  --write-config` adds; the environment above supplies the rest. A load that stops part-way is finished with the
-  same command and `--resume` (CONFIG.md, "Moving data").
+  The server service's environment names the database, its user and its password file, so `config/verity.ini`
+  needs none of those keys, and may be missing. A load that stops part-way is finished with the same command and
+  `--resume` (CONFIG.md, "Moving data").
+
+### From a release
+
+The release's `eo-verity-VERSION-server-linux-x64.tar.gz` holds the same `verity-server` and `verity-dbtool` a source
+build makes (tools/release.py builds them with `Dockerfile`'s stage `release-bin`). `server/docker/Dockerfile.release`
+puts them into the same runtime image, with nothing compiled, which takes a minute instead of a full build.
+`compose.release.yml` points the stack at it:
+
+```
+tar xzf eo-verity-VERSION-server-linux-x64.tar.gz
+cd server/docker                                            # from a checkout, for compose.yml and these two files
+VERITY_RELEASE_DIR=/path/to/eo-verity-VERSION-server-linux-x64 VERITY_SERVER_DIR=/path/to/server \
+  docker compose -f compose.yml -f compose.release.yml up -d
+```
+
+Without Compose: `docker build -f Dockerfile.release --build-context release=/path/to/eo-verity-VERSION-server-linux-x64
+-t verity-server:release .` from `server/docker`. The image needs a release of 1.3.0 or later for `setup --mysql`.
 
 ## Stopping
 

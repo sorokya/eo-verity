@@ -1,0 +1,15 @@
+# compose.yml with the image made from a release's Linux programs instead of built from source (Dockerfile.release,
+# docs/server/DOCKER.md "From a release"). From this folder:
+#
+#   VERITY_RELEASE_DIR=/path/to/eo-verity-VERSION-server-linux-x64 VERITY_SERVER_DIR=/path/to/server \
+#     docker compose -f compose.yml -f compose.release.yml up -d
+services:
+  setup:
+    image: verity-server:release
+    build:
+      context: .
+      dockerfile: Dockerfile.release
+      additional_contexts:
+        release: "${VERITY_RELEASE_DIR:?set VERITY_RELEASE_DIR to the unpacked server-linux-x64 release folder}"
+  server:
+    image: verity-server:release

@@ -348,6 +348,28 @@ TEST_F(SetupMysql, TheAdminsPasswordComesOnlyFromTheEnvironment)
     EXPECT_EQ(configs_.front().database, ""); // the database may not be there yet
 }
 
+TEST_F(SetupMysql, ASecretWithACarriageReturnIsWarnedOfWithoutItsValue)
+{
+    const fs::path file = dir_ / "admin";
+    std::ofstream(file, std::ios::binary) << "crlf-secret\r\n";
+    env_.erase("VERITY_SETUP_ADMIN_PASSWORD");
+    env_["VERITY_SETUP_ADMIN_PASSWORD_FILE"] = file.string();
+    env_["VERITY_DB_PASSWORD"] = "in\rq7z9";
+    const Outcome r = run(base());
+    ASSERT_EQ(r.code, imp::kExitDone) << r.err;
+    EXPECT_EQ(configs_.front().password, "crlf-secret"); // one line ending is not part of it, as for the server
+    EXPECT_NE(r.err.find("VERITY_SETUP_ADMIN_PASSWORD_FILE (" + file.string() +
+                         ") holds a carriage return, most likely a Windows line ending. It is left out here, but "
+                         "MariaDB's own *_FILE settings keep it"),
+              std::string::npos)
+        << r.err;
+    EXPECT_NE(r.err.find("VERITY_DB_PASSWORD holds a carriage return, most likely a Windows line ending. It is kept"),
+              std::string::npos)
+        << r.err;
+    EXPECT_EQ(r.err.find("crlf-secret"), std::string::npos);
+    EXPECT_EQ(r.err.find("q7z9"), std::string::npos);
+}
+
 TEST_F(SetupMysql, CheckChangesNothingAndSaysWhetherTheDatabaseIsReady)
 {
     const Outcome before = run({"--mysql", "--user", "verity", "--check"});

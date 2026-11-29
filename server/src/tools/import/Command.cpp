@@ -182,9 +182,30 @@ std::optional<std::string> Context::environment(const std::string& name) const
     return env ? env(name) : app::ProcessEnvironment(name);
 }
 
+namespace {
+
+// A carriage return in a secret is nearly always a Windows line ending. verity-dbtool and verity-server drop one at
+// the end of a _FILE, but MariaDB's image keeps it in MARIADB_ROOT_PASSWORD_FILE, so the two would disagree and the
+// login would be refused without saying why. The value itself is never printed.
+void warnOfCarriageReturn(const Context& context, const std::string& where, const std::string& raw,
+                          const std::string& used)
+{
+    if (raw.find('\r') == std::string::npos || context.err == nullptr) {
+        return;
+    }
+    *context.err << "warning: " << where << " holds a carriage return, most likely a Windows line ending. "
+                 << (used.find('\r') == std::string::npos
+                         ? "It is left out here, but MariaDB's own *_FILE settings keep it"
+                         : "It is kept as part of the secret")
+                 << ": save it with a plain newline ending, or none (docs/server/DOCKER.md)\n";
+}
+
+} // namespace
+
 std::optional<std::string> Secret(const Context& context, const std::string& name)
 {
     if (auto value = context.environment(name)) {
+        warnOfCarriageReturn(context, name, *value, *value);
         return value;
     }
     const auto file = context.environment(name + "_FILE");
@@ -196,12 +217,14 @@ std::optional<std::string> Secret(const Context& context, const std::string& nam
         throw std::runtime_error(name + "_FILE: cannot read " + *file);
     }
     std::string value((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::string raw = value;
     if (!value.empty() && value.back() == '\n') {
         value.pop_back();
     }
     if (!value.empty() && value.back() == '\r') {
         value.pop_back();
     }
+    warnOfCarriageReturn(context, name + "_FILE (" + *file + ")", raw, value);
     return value;
 }
 
