@@ -1,5 +1,6 @@
 // ADAPTATIONS.md A-IMPORTPW, docs/server/EOSERV_IMPORT.md 2.3: the EOSERV SHA-256 value, wrapped in Argon2id at
-// import, and its check against the password as typed.
+// import, etheos's bcrypt and REOSERV's Argon2id values, kept as they are, and their checks against the password as
+// typed.
 #include "security/ImportedPassword.h"
 #include "security/Password.h"
 
@@ -77,8 +78,83 @@ TEST(ImportedPassword, AnUpperCaseStoredDigestWrapsLikeItsLowerCase)
 TEST(ImportedPassword, AnUnknownSchemeNeverMatches)
 {
     const std::string stored = security::WrapEoservSha256(eoservValue("s", "a", "b"), fast());
-    EXPECT_FALSE(security::VerifyImported("etheos-bcrypt", "s", stored, "a", "b"));
+    EXPECT_FALSE(security::VerifyImported("etheos-sha512", "s", stored, "a", "b"));
     EXPECT_FALSE(security::VerifyImported("", "s", stored, "a", "b"));
+}
+
+// bcrypt values made by Ubuntu 24.04's libxcrypt (perl's crypt()), not by the vendored code.
+constexpr const char* kUU = "$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW";         // "U*U"
+constexpr const char* kUUb = "$2b$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW";        // "U*U"
+constexpr const char* kUUy = "$2y$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW";        // "U*U"
+constexpr const char* kEmpty = "$2a$05$CCCCCCCCCCCCCCCCCCCCC.7uG0VCzI2bS7j6ymqJi9CdcdxiRTWNy";      // ""
+constexpr const char* kLong = "$2a$05$abcdefghijklmnopqrstuu5s2v8.iXieOjg/.AySBTTZIIVFJeBui";       // 98 bytes, below
+constexpr const char* kSeventyOne = "$2a$05$abcdefghijklmnopqrstuua4cI5kRltpWhR1kYKGZBo9ct1SFvSem"; // 71 bytes
+constexpr const char* kEtheos = "$2y$04$CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS"; // pepperaliceSecret#1
+const std::string kSeventyTwo = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+TEST(ImportedPassword, BcryptChecksTheKnownVectorsUnderEveryPrefixLibbcryptReads)
+{
+    EXPECT_TRUE(security::VerifyBcrypt(kUU, "U*U"));
+    EXPECT_TRUE(security::VerifyBcrypt(kUUb, "U*U"));
+    EXPECT_TRUE(security::VerifyBcrypt(kUUy, "U*U"));
+    EXPECT_TRUE(security::VerifyBcrypt(kEmpty, ""));
+    EXPECT_TRUE(security::VerifyBcrypt(kLong, kSeventyTwo + "chars after 72 are ignored"));
+    EXPECT_TRUE(security::VerifyBcrypt(kSeventyOne, kSeventyTwo.substr(0, 71)));
+    EXPECT_FALSE(security::VerifyBcrypt(kUU, "U*U*"));
+    EXPECT_FALSE(security::VerifyBcrypt(kUU, "u*u"));
+    EXPECT_FALSE(security::VerifyBcrypt(kEmpty, "x"));
+    EXPECT_FALSE(security::VerifyBcrypt(kSeventyOne, kSeventyTwo.substr(0, 70)));
+}
+
+TEST(ImportedPassword, BcryptReadsSeventyTwoBytesOnly)
+{
+    // Whatever follows the 72nd byte is not read: the source accepted it, and so does the check.
+    EXPECT_TRUE(security::VerifyBcrypt(kLong, kSeventyTwo));
+    EXPECT_TRUE(security::VerifyBcrypt(kLong, kSeventyTwo + "anything"));
+    // So salt + name that fill the 72 leave no byte to the password: such an account is not carried.
+    EXPECT_TRUE(security::BcryptCarries(std::string(60, 's'), std::string(11, 'n')));
+    EXPECT_FALSE(security::BcryptCarries(std::string(60, 's'), std::string(12, 'n')));
+    EXPECT_FALSE(security::BcryptCarries(std::string(72, 's'), ""));
+    EXPECT_TRUE(security::BcryptCarries("", ""));
+}
+
+TEST(ImportedPassword, OnlyAWellFormedBcryptStringIsTakenAsOne)
+{
+    EXPECT_TRUE(security::IsBcrypt(kUU));
+    EXPECT_TRUE(security::IsBcrypt(kUUb));
+    EXPECT_TRUE(security::IsBcrypt(kUUy));
+    std::string value = kUU;
+    value[2] = 'x'; // the marker of the hashes the sign-extension bug made
+    EXPECT_FALSE(security::IsBcrypt(value));
+    EXPECT_FALSE(security::IsBcrypt("$2a$03$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW"));
+    EXPECT_FALSE(security::IsBcrypt("$2a$32$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW"));
+    EXPECT_FALSE(security::IsBcrypt("$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOe"));
+    EXPECT_FALSE(security::IsBcrypt("$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOe!"));
+    EXPECT_FALSE(security::IsBcrypt(security::Sha256Hex("x")));
+    EXPECT_FALSE(security::VerifyBcrypt(value, "U*U"));
+}
+
+TEST(ImportedPassword, AnEtheosBcryptPasswordIsCheckedWithTheSaltAndTheLowerCaseName)
+{
+    // etheos: bcrypt(PasswordSalt + username + password), here PasswordSalt "pepper", "alice", "Secret#1".
+    EXPECT_TRUE(security::VerifyImported("etheos-bcrypt", "pepper", kEtheos, "alice", "Secret#1"));
+    EXPECT_TRUE(security::VerifyImported("etheos-bcrypt", "pepper", kEtheos, "Alice", "Secret#1"));
+    EXPECT_FALSE(security::VerifyImported("etheos-bcrypt", "pepper", kEtheos, "alice", "secret#1"));
+    EXPECT_FALSE(security::VerifyImported("etheos-bcrypt", "other", kEtheos, "alice", "Secret#1"));
+    EXPECT_FALSE(security::VerifyImported("etheos-bcrypt", "pepper", kEtheos, "bob", "Secret#1"));
+    EXPECT_FALSE(security::VerifyImported("eoserv-sha256", "pepper", kEtheos, "alice", "Secret#1"));
+}
+
+TEST(ImportedPassword, AReoservPasswordIsCheckedWithTheNameAsReoservStoredIt)
+{
+    const std::string stored = security::Hash(std::string("Alice") + "Secret#1", fast());
+    EXPECT_TRUE(security::IsArgon2idPhc(stored));
+    EXPECT_TRUE(security::VerifyImported("reoserv-argon2id", "Alice", stored, "alice", "Secret#1"));
+    EXPECT_FALSE(security::VerifyImported("reoserv-argon2id", "alice", stored, "alice", "Secret#1"));
+    EXPECT_FALSE(security::VerifyImported("reoserv-argon2id", "Alice", stored, "alice", "secret#1"));
+    EXPECT_FALSE(security::IsArgon2idPhc(kUU));
+    EXPECT_FALSE(security::IsArgon2idPhc("$argon2i$v=19$m=8192,t=1,p=1$c2FsdA$aGFzaA"));
+    EXPECT_FALSE(security::IsArgon2idPhc("$argon2id$v=16$m=8192,t=1,p=1$c2FsdA$aGFzaA"));
 }
 
 } // namespace

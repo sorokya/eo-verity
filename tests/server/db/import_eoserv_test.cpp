@@ -181,17 +181,61 @@ TEST(ImportEoserv, AValueThatIsNoDigestOrSeoseNeedsAReset)
     EXPECT_EQ(issues(r.report, "password_reset_required").size(), 2U);
 }
 
-TEST(ImportEoserv, AnEtheosBcryptPasswordNeedsAResetUntilItIsCarried)
+TEST(ImportEoserv, AnEtheosBcryptPasswordIsCarriedAsItIs)
 {
+    // bcrypt("pepper" + "alice" + "Secret#1"), made by libxcrypt (security/import_password_test.cpp)
+    const std::string bcrypt = "$2y$04$CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS";
     EoservSource source;
     source.exec("ALTER TABLE accounts ADD COLUMN password_version INTEGER NOT NULL DEFAULT 2");
     source.account("alice");
     source.account("bob");
+    source.exec("UPDATE accounts SET password = '" + bcrypt + "' WHERE username = 'alice'");
     source.exec("UPDATE accounts SET password_version = 1 WHERE username = 'bob'");
     const Result r = convert(source);
+    ASSERT_EQ(r.rows.passwords.size(), 2U);
+    const auto& p = r.rows.passwords[0];
+    EXPECT_EQ(p.ident, 1);
+    EXPECT_EQ(p.scheme, "etheos-bcrypt");
+    EXPECT_EQ(p.salt, "pepper");
+    EXPECT_EQ(p.stored, bcrypt);
+    EXPECT_TRUE(verity::security::VerifyImported(p.scheme, p.salt, p.stored, "alice", "Secret#1"));
+    EXPECT_FALSE(verity::security::VerifyImported(p.scheme, p.salt, p.stored, "alice", "Secret#2"));
+    EXPECT_EQ(r.rows.passwords[1].scheme, "eoserv-sha256");
+    EXPECT_EQ(r.report.passwords.at("etheos-bcrypt"), 1U);
+    EXPECT_EQ(r.report.passwords.at("eoserv-sha256"), 1U);
+    EXPECT_TRUE(issues(r.report, "password_reset_required").empty());
+}
+
+TEST(ImportEoserv, AnEtheosBcryptPasswordTheSaltAndNameFillNeedsAReset)
+{
+    // bcrypt reads 72 bytes: with a 60-byte PasswordSalt, "alice" leaves 7 to the password, but a 12-letter name none,
+    // and etheos then took any password for that account.
+    const std::string bcrypt = "$2y$04$CCCCCCCCCCCCCCCCCCCCC.Z.CamBxenusdW9gQq00ejt2U002moNS";
+    EoservSource source;
+    source.exec("ALTER TABLE accounts ADD COLUMN password_version INTEGER NOT NULL DEFAULT 2");
+    source.account("alice");
+    source.account("abcdefghijkl");
+    source.exec("UPDATE accounts SET password = '" + bcrypt + "'");
+    imp::Options o = options();
+    o.salt = std::string(60, 's');
+    const Result r = convert(source, o);
     ASSERT_EQ(r.rows.passwords.size(), 1U);
-    EXPECT_EQ(r.rows.passwords[0].ident, 2);
-    EXPECT_EQ(issues(r.report, "password_reset_required").size(), 1U);
+    EXPECT_EQ(r.rows.passwords[0].ident, 1);
+    const auto reset = issues(r.report, "password_reset_required");
+    ASSERT_EQ(reset.size(), 1U);
+    EXPECT_EQ(r.report.passwords.at("reset_required"), 1U);
+}
+
+TEST(ImportEoserv, AnEtheosValueOfNoKnownShapeNeedsAReset)
+{
+    EoservSource source;
+    source.exec("ALTER TABLE accounts ADD COLUMN password_version INTEGER NOT NULL DEFAULT 2");
+    source.account("alice"); // a SHA-256 digest under version 2
+    source.account("bob");
+    source.exec("UPDATE accounts SET password_version = 3 WHERE username = 'bob'");
+    const Result r = convert(source);
+    EXPECT_TRUE(r.rows.passwords.empty());
+    EXPECT_EQ(issues(r.report, "password_reset_required").size(), 2U);
 }
 
 // -- characters (1.3)

@@ -136,6 +136,8 @@
       "propertyNames": {
         "enum": [
           "eoserv-sha256",
+          "etheos-bcrypt",
+          "reoserv-argon2id",
           "reset_required"
         ]
       },

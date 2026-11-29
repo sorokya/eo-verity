@@ -29,6 +29,12 @@ target_compile_definitions(verity_game PUBLIC VERITY_LEGACY_STDIO)
 verity_legacy_warnings(verity_game)
 verity_semantics(verity_game)
 
+# crypt_blowfish 1.3 (public domain), vendored unchanged: the check of the bcrypt values etheos stores
+# (src/security/third_party/crypt_blowfish/README.md). Built as it was written, with the compiler's default warnings.
+add_library(verity_crypt_blowfish STATIC src/security/third_party/crypt_blowfish/crypt_blowfish.c)
+target_include_directories(verity_crypt_blowfish SYSTEM PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/security/third_party/crypt_blowfish")
+
 add_library(verity_vcl STATIC
     vcl/DBTables.cpp
     vcl/PortActivity.cpp
@@ -58,7 +64,7 @@ add_library(verity_vcl STATIC
 target_include_directories(verity_vcl PUBLIC ${VERITY_VCL_INCLUDES} "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(verity_vcl PUBLIC VERITY_NO_WINAPI_GLOBALS)
 target_link_libraries(verity_vcl PUBLIC compat::core Boost::asio Boost::beast unofficial::sqlite3::sqlite3
-    unofficial-sodium::sodium)
+    unofficial-sodium::sodium verity_crypt_blowfish)
 if(WIN32)
     target_compile_definitions(verity_vcl PUBLIC _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(verity_vcl PUBLIC ws2_32 mswsock winmm)

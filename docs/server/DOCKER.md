@@ -134,19 +134,33 @@ VERITY_SERVER_DIR=/path/to/server docker compose up -d     # builds verity-serve
 ### From a release
 
 The release's `eo-verity-VERSION-server-linux-x64.tar.gz` holds the same `verity-server` and `verity-dbtool` a source
-build makes (tools/release.py builds them with `Dockerfile`'s stage `release-bin`). `server/docker/Dockerfile.release`
-puts them into the same runtime image, with nothing compiled, which takes a minute instead of a full build.
-`compose.release.yml` points the stack at it:
+build makes (tools/release.py builds them with `Dockerfile`'s stage `release-bin`), and the Compose files beside them:
+
+```
+eo-verity-VERSION-server-linux-x64/
+  verity-server, verity-dbtool, config/verity.example.ini, sql/
+  .dockerignore                      only the programs, config/verity.example.ini and sql/ go to the image build
+  docker/compose.yml, compose.release.yml, Dockerfile.release, Dockerfile.release.dockerignore
+```
+
+`Dockerfile.release` puts the programs into the same runtime image as `Dockerfile`'s, with nothing compiled, which
+takes seconds instead of a full build. `compose.release.yml` points the stack at it. From the unpacked folder:
 
 ```
 tar xzf eo-verity-VERSION-server-linux-x64.tar.gz
-cd server/docker                                            # from a checkout, for compose.yml and these two files
-VERITY_RELEASE_DIR=/path/to/eo-verity-VERSION-server-linux-x64 VERITY_SERVER_DIR=/path/to/server \
-  docker compose -f compose.yml -f compose.release.yml up -d
+cd eo-verity-VERSION-server-linux-x64/docker
+mkdir -m 700 secrets                                        # the two password files, as above
+openssl rand -hex 24 > secrets/db_root_password
+openssl rand -hex 24 > secrets/db_password
+chmod 444 secrets/db_root_password secrets/db_password
+VERITY_SERVER_DIR=/path/to/server docker compose -f compose.yml -f compose.release.yml up -d
 ```
 
-Without Compose: `docker build -f Dockerfile.release --build-context release=/path/to/eo-verity-VERSION-server-linux-x64
--t verity-server:release .` from `server/docker`. The image needs a release of 1.3.0 or later for `setup --mysql`.
+The image is built from the folder above `docker/` (`..`). `VERITY_RELEASE_DIR` names another unpacked release folder
+instead, for instance when running from a checkout's `server/docker`; that folder needs the release's `.dockerignore`
+too, or every file in it is sent to the builder (none of them goes into the image). Without Compose, from `docker/`:
+`docker build -f Dockerfile.release --build-context release=.. -t verity-server:release .`. `setup --mysql` needs a
+release of 1.3.0 or later.
 
 ## Stopping
 

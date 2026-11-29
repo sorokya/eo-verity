@@ -330,13 +330,25 @@ private:
     {
         const std::string stored = trim(toText(get(t, r, "password")));
         const long long version = t.has("password_version") ? toInt(get(t, r, "password_version"), 1) : 1;
+        // etheos HashFunc: 1 is SHA-256 (EOSERV's only kind), 2 is bcrypt.
+        constexpr long long kSha256 = 1;
+        constexpr long long kBcrypt = 2;
         std::string why;
         if (options_.seoseCompat) {
             why = "the source server hashed Seose-transformed passwords (SeoseCompat = yes), which is not carried";
-        } else if (version != 1) {
-            why = "etheos password_version " + std::to_string(version) + " (bcrypt) is not carried yet";
-        } else if (!security::IsSha256Hex(stored)) {
-            why = "the stored value is not a SHA-256 hex digest";
+        } else if (version == kSha256) {
+            if (!security::IsSha256Hex(stored)) {
+                why = "the stored value is not a SHA-256 hex digest";
+            }
+        } else if (version == kBcrypt) {
+            if (!security::IsBcrypt(stored)) {
+                why = "the stored value is not a bcrypt hash ($2a$, $2b$ or $2y$)";
+            } else if (!security::BcryptCarries(options_.salt, account)) {
+                why = "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted "
+                      "any password for this account";
+            }
+        } else {
+            why = "etheos password_version " + std::to_string(version) + " is not a kind etheos makes";
         }
         if (!why.empty()) {
             issue("password_reset_required", "accounts", key, "password",
@@ -346,12 +358,17 @@ private:
         }
         ImportedPassword p;
         p.ident = ident;
-        p.scheme = security::kSchemeEoservSha256;
         p.salt = options_.salt;
-        p.stored = options_.wrapPasswords ? security::WrapEoservSha256(stored, options_.policy) : std::string();
-        (void)account;
+        if (version == kBcrypt) {
+            // Slow and salted already: kept as it is (security/ImportedPassword.h).
+            p.scheme = security::kSchemeEtheosBcrypt;
+            p.stored = stored;
+        } else {
+            p.scheme = security::kSchemeEoservSha256;
+            p.stored = options_.wrapPasswords ? security::WrapEoservSha256(stored, options_.policy) : std::string();
+        }
+        ++report_.passwords[p.scheme];
         out_.passwords.push_back(std::move(p));
-        ++report_.passwords[security::kSchemeEoservSha256];
     }
 
     // -- bans (1.6)

@@ -31,6 +31,10 @@ SCHEMAS = ("eoserv-0.7.0", "eoserv-0.5.3", "eoserv-0.5.2", "etheos-0.7.1")
 # Each account's password as its player types it. EOSERV keeps every character and the case.
 PASSWORDS = {"alice": "Secret#1", "bob": "hunter22", "carol": "Pa55word", "dave": "dave1234", "erin": "x(y)z=w"}
 
+# What etheos stores for a bcrypt account (password_version 2): bcrypt(SALT + username + password) at cost 4, made
+# once with Ubuntu 24.04's libxcrypt (perl's crypt()), since Python has no bcrypt of its own.
+ETHEOS_BCRYPT = {"erin": "$2b$04$EtheosFixtureSaltErin.6rq7Brtu1IJJ3PRBzepxlAY3rcbNS6O"}
+
 
 def eoserv_value(username: str, password: str, salt: str = SALT) -> str:
     """What EOSERV stores for a password (World::LoginCheck: sha256(PasswordSalt + username + password))."""
@@ -78,10 +82,9 @@ def rows(schema: str) -> dict[str, list[dict]]:
             row["password_version"] = 1
         accounts.append(row)
     if etheos:
-        # a bcrypt account (password_version 2): not a real hash, only its shape; the import asks for a reset
+        # a bcrypt account (password_version 2), carried as it is
         accounts[-1]["password_version"] = 2
-        accounts[-1]["password"] = "$2b$12$" + "".join(r.choice("abcdefghijklmnopqrstuvwxyz0123456789./")
-                                                       for _ in range(53))
+        accounts[-1]["password"] = ETHEOS_BCRYPT[accounts[-1]["username"]]
 
     def character(name: str, account: str | None, **values) -> dict:
         c = {"name": name, "account": account, "title": None, "home": "Aeven", "class": 1, "gender": r.randrange(2),

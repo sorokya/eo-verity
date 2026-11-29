@@ -3,12 +3,12 @@
 # The server image from a release's Linux programs, with nothing compiled (docs/server/DOCKER.md, "From a release").
 # The build context named `release` is the unpacked eo-verity-VERSION-server-linux-x64.tar.gz: the same
 # verity-server and verity-dbtool that tarball ships, built by tools/release.py (server/docker/Dockerfile, stage
-# release-bin). From this folder:
+# release-bin). The tarball ships this file in its docker/ folder, and its root .dockerignore (release-root.dockerignore
+# here) sends only what is copied below. From that docker/ folder:
 #
-#   docker build -f Dockerfile.release --build-context release=/path/to/eo-verity-VERSION-server-linux-x64 \
-#     -t verity-server:release .
+#   docker build -f Dockerfile.release --build-context release=.. -t verity-server:release .
 #
-# or through Compose: docker compose -f compose.yml -f compose.release.yml up (VERITY_RELEASE_DIR names the folder).
+# or through Compose: docker compose -f compose.yml -f compose.release.yml up (VERITY_RELEASE_DIR names another folder).
 # The runtime is the same as Dockerfile's runtime stage.
 
 ARG UBUNTU=ubuntu:24.04

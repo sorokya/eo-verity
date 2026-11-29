@@ -106,10 +106,15 @@ CREATE TABLE IF NOT EXISTS endl_import_runs (run_id INTEGER PRIMARY KEY, source 
   fingerprint CHAR(64), phase VARCHAR(16), last_ident INT, started BIGINT, finished BIGINT)
 ```
 
-- `endl_import_passwords` holds an imported account's EOSERV password until its first login (ADAPTATIONS.md
-  A-IMPORTPW). `scheme` is `eoserv-sha256`; `salt` is the source's `PasswordSalt`; `stored` is an Argon2id PHC string
-  over the SHA-256 the source kept, so the table holds no fast hash. The account's own `password` is empty and its
-  `password_hash` NULL until that login.
+- `endl_import_passwords` holds an imported account's source password until its first login (ADAPTATIONS.md
+  A-IMPORTPW), so the table holds no fast hash. The account's own `password` is empty and its `password_hash` NULL
+  until that login. By `scheme`:
+  - `eoserv-sha256` (EOSERV, etheos `password_version` 1): `salt` is the source's `PasswordSalt`; `stored` is an
+    Argon2id PHC string over the SHA-256 the source kept.
+  - `etheos-bcrypt` (etheos `password_version` 2): `salt` is `PasswordSalt`; `stored` is the source's bcrypt string
+    as it was (`$2a$`, `$2b$` or `$2y$`), checked with crypt_blowfish.
+  - `reoserv-argon2id` (REOSERV): `salt` is the account name as REOSERV stored it; `stored` is REOSERV's Argon2id PHC
+    string as it was.
 - verity-server reads the table once, at start-up, under `password_hash = argon2id`: it first deletes the rows of
   accounts that have a `password_hash`, and keeps the rest in memory. The first good login stores the account's hash
   and drops its entry; the next start-up deletes its row. `verity-dbtool set-password` sets a hash by hand and deletes

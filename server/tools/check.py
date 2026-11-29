@@ -50,7 +50,7 @@ IS_WINDOWS = os.name == "nt"
 # Presets whose failure is reported, not fatal, until their known problem is fixed (docs/server/BUILD.md).
 KNOWN_PENDING: dict[str, str] = {}
 NEW_CODE_DIRS = ("compat", "server", "tests")
-EXCLUDED_PARTS = ({"server", "src", "game"}, {"tests", "server", "golden"})
+EXCLUDED_PARTS = ({"server", "src", "game"}, {"tests", "server", "golden"}, {"server", "src", "third_party"})
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp"}
 GAME_DATA = os.environ.get("VERITY_GAME_DATA")
 DEFAULT_ARCHIVE = os.environ.get("VERITY_ARCHIVE") or (str(Path(GAME_DATA) / "GameServer") if GAME_DATA else "")
