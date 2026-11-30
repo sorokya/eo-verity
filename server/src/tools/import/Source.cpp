@@ -294,7 +294,7 @@ std::vector<Row> CsvRecords(const std::string& text, const std::string& where)
                (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n');
     };
     auto skipLineEnd = [&] {
-        i += text[i] == '\r' ? 2 : 1;
+        i += text[i] == '\r' ? std::size_t{2} : std::size_t{1};
         ++line;
     };
     while (i < text.size()) {

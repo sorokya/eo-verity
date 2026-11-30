@@ -1148,7 +1148,7 @@ TEST(ImportEoserv, TheAcceptLossSchemaListsEveryLossCode)
     std::size_t losses = 0;
     const verity::tools::JsonValue report = verity::tools::ParseJson(reportText); // kept: the loop must not outlive it
     for (const auto& [code, severity] : report.find("x-severity")->members) {
-        losses += severity.text == "loss" ? 1 : 0;
+        losses += severity.text == "loss" ? 1u : 0u;
     }
     EXPECT_EQ(n, losses);
 }
