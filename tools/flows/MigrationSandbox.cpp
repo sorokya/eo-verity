@@ -67,7 +67,7 @@ fs::path Path(std::string_view rel)
 void Copy(const fs::path& from, const fs::path& to)
 {
     fs::create_directories(to.parent_path());
-    fs::copy_file(from, to, fs::copy_options::overwrite_existing);
+    tools::CopyFileOver(from, to);
 }
 
 // A release package's files, without its top folder (eo-verity-VERSION-NAME/).

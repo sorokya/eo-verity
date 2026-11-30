@@ -17,8 +17,8 @@ const std::filesystem::path kEcho = VERITY_CHILD_ECHO;
 TEST(Server, AStartUpThatKeepsWorkingIsWaitedFor)
 {
     Server server(kEcho, std::filesystem::temp_directory_path(), {});
-    // console lines are read in turn: three slices of work, then the line the wait looks for
-    server.Command("spin 2500", Seconds(0));
+    // console lines are read in turn: three slices of work by the clock, then the line the wait looks for
+    server.Command("busy 2500", Seconds(0));
     server.Command("listening: here", Seconds(0));
     EXPECT_TRUE(server.WaitForListening(Seconds(1)));
     EXPECT_EQ(server.log().back(), "err: listening: here");

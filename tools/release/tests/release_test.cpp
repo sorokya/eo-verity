@@ -264,7 +264,7 @@ TEST(ReleasePack, TheLinuxBinariesAreExecutableAndOwnedByNobody)
             << name;                                                     // uid, gid 0
         EXPECT_EQ(block.substr(265, 64), std::string(64, '\0')) << name; // no owner names
         EXPECT_EQ(std::stoll(block.substr(136, 11), nullptr, 8), kWhen) << name;
-        const std::size_t size = std::stoull(block.substr(124, 11), nullptr, 8);
+        const auto size = static_cast<std::size_t>(std::stoull(block.substr(124, 11), nullptr, 8));
         if (block[156] == '0') {
             modes[name.substr(name.find('/') + 1)] = block.substr(100, 7);
         }
@@ -660,7 +660,7 @@ TEST(ReleaseTools, TheLinuxProgramsAreExecutable)
         if (block[156] == '0') {
             modes[name.substr(name.find('/') + 1)] = block.substr(100, 7);
         }
-        at += (std::stoull(block.substr(124, 11), nullptr, 8) + 511) / 512 * 512;
+        at += static_cast<std::size_t>((std::stoull(block.substr(124, 11), nullptr, 8) + 511) / 512 * 512);
     }
     for (const std::string& program : ToolProgramFiles(false)) {
         EXPECT_EQ(modes.at(program), "0000755") << program;

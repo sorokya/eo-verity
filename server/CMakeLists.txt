@@ -30,8 +30,10 @@ verity_legacy_warnings(verity_game)
 verity_semantics(verity_game)
 
 # crypt_blowfish 1.3 (public domain), vendored unchanged: the check of the bcrypt values etheos stores
-# (src/security/third_party/crypt_blowfish/README.md). Built as it was written, with the compiler's default warnings.
-add_library(verity_crypt_blowfish STATIC src/security/third_party/crypt_blowfish/crypt_blowfish.c)
+# (src/security/third_party/crypt_blowfish/README.md). Built as it was written, with the compiler's default warnings,
+# through crypt_blowfish_c_rounds.c there: the C rounds on every target (upstream's x86.S for 32-bit x86 is not
+# vendored).
+add_library(verity_crypt_blowfish STATIC src/security/third_party/crypt_blowfish/crypt_blowfish_c_rounds.c)
 target_include_directories(verity_crypt_blowfish SYSTEM PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/security/third_party/crypt_blowfish")
 
@@ -99,6 +101,8 @@ target_include_directories(verity-server SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_
 target_include_directories(verity-server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(verity-server PRIVATE verity_vcl)
 target_compile_definitions(verity-server PRIVATE VERITY_VERSION="${VERITY_VERSION}")
+# --root and --config arrive as main's narrow argv: under UTF-8 as the code page a folder of any name reaches them.
+verity_utf8_code_page(verity-server)
 verity_strict_warnings(verity-server)
 verity_semantics(verity-server)
 

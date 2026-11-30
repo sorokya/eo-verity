@@ -339,7 +339,7 @@ int ListenersFlow(const std::vector<std::string>& args)
             // argon2id on a database without the password_hash column: a copy of the folder's without it (verity-dbtool
             // init makes a new database with the column)
             const fs::path noColumn = root / "data" / "smoke_no_password_hash.sqlite";
-            fs::copy_file(root / "data" / "endless_db.sqlite", noColumn, fs::copy_options::overwrite_existing);
+            tools::CopyFileOver(root / "data" / "endless_db.sqlite", noColumn);
             {
                 Database con(noColumn, Database::Mode::ReadWrite);
                 const auto columns = con.Columns("endl_accounts");

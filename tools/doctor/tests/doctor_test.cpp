@@ -214,15 +214,19 @@ TEST(Doctor, OnlyTheBrowserFlowsNeedPython)
     EXPECT_EQ(Diagnose({"--for", "e2e"}, m).code, 1);
 }
 
-TEST(Doctor, ThePythonIsVerityPythonOrTheFirstOnPath)
+TEST(Doctor, ThePythonIsVerityPythonOrTheOneTheComparisonRuns)
 {
-    Machine m = FullMachine({kWindows ? "python" : "python3"});
+    // tests/e2e/compat-1.0.0.mjs runs VERITY_PYTHON, else python (Windows) or python3: another name on PATH is no help.
+    const std::string runs = kWindows ? "python" : "python3";
+    Machine m = FullMachine({runs});
     Report r = Diagnose({"--for", "e2e"}, m);
     EXPECT_EQ(r.code, 1);
-    EXPECT_TRUE(Has(r.text, kWindows ? "MISS Python: python or py not on PATH"
-                                     : "MISS Python: python3 or python not "
-                                       "on PATH"));
+    EXPECT_TRUE(Has(r.text, "MISS Python: " + runs + " not on PATH")) << r.text;
     m.programs[kWindows ? "py" : "python"] = "Python 3.13.0";
+    r = Diagnose({"--for", "e2e"}, m);
+    EXPECT_EQ(r.code, 1);
+    EXPECT_TRUE(Has(r.text, "MISS Python: " + runs + " not on PATH")) << r.text;
+    m.programs[runs] = "Python 3.13.0";
     EXPECT_TRUE(Has(Diagnose({"--for", "e2e"}, m).text, "ok   Python: 3.13.0 at /bin/"));
     m.environment["VERITY_PYTHON"] = "/opt/py/python";
     r = Diagnose({"--for", "e2e"}, m);

@@ -30,6 +30,8 @@ public:
     std::optional<std::string> Value(const std::string& name) const;
     std::string Value(const std::string& name, const std::string& fallback) const;
     std::string Required(const std::string& name) const;
+    // A path option, made absolute against the current folder: the flows start programs in other folders (the server
+    // in its --root) and hand them paths built from these, which a relative --root would leave pointing nowhere.
     std::filesystem::path RequiredPath(const std::string& name) const;
     std::optional<std::filesystem::path> Path(const std::string& name) const;
     bool help = false;

@@ -656,10 +656,11 @@ std::vector<Entry> ReadAr(std::string_view bytes)
         if (sizeText.empty() || sizeText.find_first_not_of("0123456789") != std::string::npos) {
             throw ArchiveError("a damaged ar header");
         }
-        const std::size_t size = std::stoull(sizeText);
-        if (size > bytes.size() - at - 60) {
+        const unsigned long long sizeValue = std::stoull(sizeText); // ten digits: more than a 32-bit size_t holds
+        if (sizeValue > bytes.size() - at - 60) {
             throw ArchiveError("the ar archive is cut short");
         }
+        const auto size = static_cast<std::size_t>(sizeValue);
         member.data = std::string(bytes.substr(at + 60, size));
         members.push_back(std::move(member));
         at += 60 + size + (size & 1);

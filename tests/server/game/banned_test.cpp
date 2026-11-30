@@ -48,7 +48,7 @@ void exec(const std::string& sql)
 TEST(Banned, APermanentRowHoldsPastTheLoadersSecondsAndATimedOneEnds)
 {
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "verity_test_banned.sqlite";
-    std::filesystem::remove(path);
+    (std::filesystem::remove)(path); // in parentheses: the legacy prelude makes remove(path) a macro on POSIX
     verity::db::CreateSqliteDatabase(path.string(), kVeritySqliteSchema);
     verity::db::Config config;
     config.sqlitePath = path.string();
@@ -88,7 +88,7 @@ TEST(Banned, APermanentRowHoldsPastTheLoadersSecondsAndATimedOneEnds)
     Sysutils::SetLocalClock(nullptr);
     GUI->myquery->Active = false;
     GUI->mysql->Connected = false;
-    std::filesystem::remove(path);
+    (std::filesystem::remove)(path); // in parentheses: the legacy prelude makes remove(path) a macro on POSIX
 }
 
 } // namespace

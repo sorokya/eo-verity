@@ -22,6 +22,14 @@ include(VerityReproducible)
 include(VerityIcon)
 include(VerityUtf8)
 
+# 32-bit x86 gcc (the windows-mingw-gcc presets) does double arithmetic on the x87 by default, in 80 bits, rounding
+# to double only when a value leaves a register: results then differ from every other build (MSVC's and clang's x86
+# and x64 code use SSE2), as verity-branding's committed SVGs showed. SSE2 rounds each operation to double.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86|X86|i.86|AMD64|x86_64)$")
+    add_compile_options(-msse2 -mfpmath=sse)
+endif()
+
 # The server does not build for the browser.
 if(EMSCRIPTEN)
     set(_verity_server_default OFF)
@@ -105,3 +113,6 @@ endif()
 if(VERITY_BUILD_CLIENT)
     add_subdirectory(client)
 endif()
+
+# The clang-cl ASan build: its runtime beside every program (cmake/VeritySanitizers.cmake).
+verity_copy_asan_runtime()

@@ -53,6 +53,42 @@ TEST(Text, WriteFileReplacesTheFileWhole)
     EXPECT_FALSE(std::filesystem::exists(f.path() / "no-folder"));
 }
 
+// Copies over what is already there (MinGW's libstdc++ 13 refuses that with "File exists" in std::filesystem::copy and
+// copy_file), makes what is missing and keeps what only the target holds.
+TEST(Text, CopyFolderIntoReplacesAndKeeps)
+{
+    const test::Folder f;
+    f.write("from/a.txt", "new a");
+    f.write("from/sub/b.txt", "new b");
+    f.write("to/a.txt", "old a");
+    f.write("to/only.txt", "kept");
+    CopyFolderInto(f.path() / "from", f.path() / "to");
+    EXPECT_EQ(ReadFile(f.path() / "to/a.txt"), "new a");
+    EXPECT_EQ(ReadFile(f.path() / "to/sub/b.txt"), "new b");
+    EXPECT_EQ(ReadFile(f.path() / "to/only.txt"), "kept");
+    CopyFolderInto(f.path() / "from", f.path() / "to"); // again, over the copy
+    EXPECT_EQ(ReadFile(f.path() / "to/sub/b.txt"), "new b");
+    CopyFileOver(f.path() / "to/only.txt", f.path() / "to/a.txt");
+    EXPECT_EQ(ReadFile(f.path() / "to/a.txt"), "kept");
+    CopyFolderInto(f.path() / "from", f.path() / "fresh");
+    EXPECT_EQ(ReadFile(f.path() / "fresh/a.txt"), "new a");
+}
+
+// A read-only file (as git keeps its objects) is removed with its folder; MinGW's remove_all stops at it.
+TEST(Text, RemoveAllTakesReadOnlyFiles)
+{
+    namespace fs = std::filesystem;
+    const test::Folder f;
+    const fs::path object = f.write("repo/.git/objects/22/27c3", "blob");
+    fs::permissions(object, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                    fs::perm_options::remove);
+    RemoveAll(f.path() / "repo");
+    EXPECT_FALSE(fs::exists(f.path() / "repo"));
+    std::error_code ec;
+    RemoveAll(f.path() / "missing", ec);
+    EXPECT_FALSE(ec);
+}
+
 // A path and its UTF-8 text, both ways, whatever the narrow encoding: a name no code page holds survives.
 TEST(Text, PathsFromAndToUtf8)
 {

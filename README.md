@@ -39,8 +39,8 @@ build/bootstrap/bin/verity-test         # builds once, runs the server's and cli
 ```
 
 Run them from the repository's root. The bootstrap build needs only CMake and a C++ compiler (on Windows, Visual Studio
-finds its own). The test halves and the remaining Python tools need Python 3.10 or newer (`python3` on most Linux
-systems; `VERITY_PYTHON` names another). `verity-test` needs no game data, no browser and no special prompt (it loads
+finds its own). Only the browser flows need Python (3.10 or newer: `python` on Windows, `python3` elsewhere;
+`VERITY_PYTHON` names another), to run the 1.0.0 release's own asset tool. `verity-test` needs no game data, no browser and no special prompt (it loads
 Visual Studio's environment itself). It runs the server's `ctest` suite too, all but the tests that open a socket or
 start a process. The first build downloads pinned, hash-checked dependencies; after that it needs no network. On a fresh
 clone the first run takes about 11 minutes, later runs about 2. Before it configures anything, `verity-test` checks the

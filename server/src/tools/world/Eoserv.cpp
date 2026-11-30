@@ -1459,7 +1459,7 @@ std::string EoservImport::fingerprint() const
 void EoservImport::Write(const fs::path& to)
 {
     fs::create_directories(to);
-    fs::copy(base_, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    CopyFolderInto(base_, to);
     const fs::path pubFolder = to / "pub";
     fs::create_directories(pubFolder);
     for (const PubKind& kind : PubKinds()) {

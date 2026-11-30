@@ -94,7 +94,8 @@ Result Tool(const Probe& p, const std::string& name, Parts parts, const std::str
             hint, optional};
 }
 
-// The Python the remaining Python tools run on: VERITY_PYTHON, else the names FindPython tries, on PATH.
+// The Python tests/e2e/compat-1.0.0.mjs runs (its python()): VERITY_PYTHON (a path, or a name on PATH), else python on
+// Windows and python3 elsewhere, on PATH. That script tries no other name, so neither does this.
 std::optional<std::string> PythonOf(const Probe& p, std::string& looked)
 {
     if (const auto chosen = p.env("VERITY_PYTHON"); chosen && !chosen->empty()) {
@@ -104,14 +105,9 @@ std::optional<std::string> PythonOf(const Probe& p, std::string& looked)
         }
         return p.which(*chosen);
     }
-    const std::vector<std::string> names = kWindows ? Parts{"python", "py"} : Parts{"python3", "python"};
-    looked = names[0] + " or " + names[1];
-    for (const std::string& name : names) {
-        if (auto found = p.which(name)) {
-            return found;
-        }
-    }
-    return std::nullopt;
+    const std::string name = kWindows ? "python" : "python3";
+    looked = name;
+    return p.which(name);
 }
 
 // The parts that still run Python: the browser flows only, whose 1.0.0 comparison (tests/e2e/compat-1.0.0.mjs) runs

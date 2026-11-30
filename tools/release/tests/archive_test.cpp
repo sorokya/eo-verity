@@ -128,5 +128,14 @@ TEST(ReleaseArchive, AnArArchiveReadsByMember)
     EXPECT_THROW(ReadAr("not ar"), ArchiveError);
 }
 
+TEST(ReleaseArchive, AnArSizeBeyondThirtyTwoBitsIsCutShort)
+{
+    // 4294967297 is 2^32 + 1: a 32-bit size_t taken straight from the header would read one byte as the member
+    std::string h = "data.tar.xz/";
+    h.resize(48, ' ');
+    const std::string ar = "!<arch>\n" + h + "4294967297" + "`\n" + "z\n";
+    EXPECT_THROW(ReadAr(ar), ArchiveError);
+}
+
 } // namespace
 } // namespace verity::release

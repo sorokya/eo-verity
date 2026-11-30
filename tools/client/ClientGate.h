@@ -17,10 +17,11 @@
 //              else VERITY_RELEASE_1_0_0: the folder holding eo-verity-1.0.0-*.zip and SHA256SUMS) set up a site and
 //              server with no edits, which this page and server run (docs/VERSIONS_PLAN.md 4.4, item 1); the server
 //              is VERITY_SERVER_BIN, else build/windows-clang/server
-//   tidy       clang-tidy over new code (added with the platform layer)
 //
 //   check [--archive <GameClient/src>] [--archive-03 <GameClient/src>] [--release-1.0.0 <folder>]
 //         [--only stage,stage] [--skip stage,stage]
+//
+// A name in --only or --skip that is not one of these stages is a usage error (exit 2), before any stage runs.
 //
 // The archive's GameClient/src (for inventory and ledger) is --archive, else VERITY_ARCHIVE, else VERITY_GAME_DATA's
 // GameClient/src (VERITY_GAME_DATA: a folder laid out as the 0.0.28 archive). The 0.3.29K client's is --archive-03,

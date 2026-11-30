@@ -247,7 +247,10 @@ World::World(Options options) : loop_(std::make_unique<Loop>())
             ("verity_world_" + std::to_string(std::hash<std::string>{}(name) % 1000000007U) + "_" +
              std::to_string(++serial));
     fs::remove_all(root_);
+    // logs/ and cache/ as main.cpp makes them (A-FOLDERS): QuestCounters::Load reads cache/ with opendir and readdir,
+    // and POSIX's readdir(NULL), unlike the Windows build's, faults when the folder is not there.
     fs::create_directories(root_ / "logs");
+    fs::create_directories(root_ / "cache");
     fs::create_directories(root_ / "data");
     fs::create_directories(root_ / "config");
     // The pub files, from the test's own records (WorldData.h); a missing one would make its loader try the next
