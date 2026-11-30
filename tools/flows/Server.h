@@ -33,17 +33,21 @@ public:
     bool WaitFor(std::string_view text, Seconds timeout = Seconds(60));
     // One console command and the line it answers (empty when it answers nothing within `timeout`).
     std::string Command(std::string_view line, Seconds timeout = Seconds(60));
-    // "shutdown" on the console, its stdin closed; its exit code (killed after `timeout`).
+    // "shutdown" on the console, its stdin closed; its exit code (killed after `timeout`). log() then holds every
+    // line it wrote.
     int Stop(Seconds timeout = Seconds(60));
-    // Its exit code and the rest of its log, once it ends by itself (killed after `timeout`).
+    // Its exit code and the rest of its log (the lines WaitFor had not read, each ended with LF), once it ends by
+    // itself (killed after `timeout`). log() then holds every line it wrote.
     std::pair<int, std::string> Finish(Seconds timeout = Seconds(60));
+    // Reads the log lines it has written so far, without waiting for more; log() then holds them.
+    void Drain();
 
-    // The log lines WaitFor has read, without their ends.
+    // Its log lines read so far (by WaitFor and Drain, and all of them once it has ended), without their ends.
     const std::vector<std::string>& log() const { return log_; }
     long long pid() const { return child_.pid(); }
 
 private:
-    int Ended(Seconds timeout);
+    std::pair<int, std::string> Ended(Seconds timeout);
 
     tools::ChildProcess child_;
     std::vector<std::string> log_;

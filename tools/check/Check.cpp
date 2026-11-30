@@ -387,14 +387,16 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
         Line("== dbtool round trip");
         live("dbtool");
         Line("== sql flow");
-        flow("sql_flow.py");
+        live("sql");
         Line("== folder flow");
-        flow("folder_flow.py");
+        live("folder");
         flow("packet_tests.py", {"--oracle", Utf8(options.oracle)});
+        Line("== proxy flow");
+        live("proxy");
         Line("== resume flow");
-        flow("resume_flow.py");
+        live("resume");
         Line("== walk flow");
-        flow("walk_flow.py");
+        live("walk");
         Line("== v03 flow");
         flow("v03_flow.py");
         if (options.fuzz) {
