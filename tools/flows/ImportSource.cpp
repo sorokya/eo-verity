@@ -349,9 +349,8 @@ void Dump(const fs::path& repo, const fs::path& path, std::string_view schema)
     fs::path source = path;
     source.replace_extension(".dump-source.sdb");
     Build(repo, source, schema);
-    std::vector<std::string> lines{
-        "-- a mysqldump-style dump made by tests/tools/import_fixtures/db.py (synthetic rows)",
-        "/*!40101 SET NAMES utf8mb4 */;", ""};
+    std::vector<std::string> lines{"-- a mysqldump-style dump made by verity-flow import-source (synthetic rows)",
+                                   "/*!40101 SET NAMES utf8mb4 */;", ""};
     {
         Database db(source, Database::Mode::ReadOnly);
         for (const std::string& table : Tables(db)) {

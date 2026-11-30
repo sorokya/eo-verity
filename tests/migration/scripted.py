@@ -92,7 +92,7 @@ def substitute(command: list[str], paths: dict[str, Path]) -> list[str]:
             continue
         for name in PLACEHOLDERS:
             word = re.sub(rf"\b{name}\b", lambda _m, n=name: paths[n].as_posix(), word)
-        if os.name == "nt" and re.search(r"/verity-(server|dbtool)$", word):
+        if os.name == "nt" and re.search(r"/verity-(server|dbtool|worldtool|assets)$", word):
             word += ".exe"
         out.append(word)
     return out
@@ -158,7 +158,7 @@ def scripted(box: Path, server: bool = True, write_expected: bool = False, half:
     whole = (half or ("whole" if database and has_server else "world")) == "whole"
     if whole and not (database and has_server):
         print("FAIL    the whole move needs a sandbox with a database and server/ (sandbox.py --server-bin, with "
-              "tests/tools/import_fixtures/db.py)")
+              "sandbox.py --tools-bin)")
         return 1
     if has_server:
         step("step 5, setup", steps[5][0], 0, cwd=new)

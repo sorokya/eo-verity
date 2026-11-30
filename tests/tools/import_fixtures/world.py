@@ -1,27 +1,49 @@
 """World fixtures for the world import (docs/server/EOSERV_IMPORT.md 10.1): a stand-in 0.0.28 GameServer folder and
-an EOSERV (or etheos) server's world, written by the tests. Nothing here comes from the licensed game data: every
-record is made up, laid out as the original's loaders and EOSERV's eodata.cpp read it, like the server tests' authored
-world (tests/server/world/WorldData.h).
+an EOSERV (or etheos) or REOSERV server's world, written by the tests (tests/tools/test_worldtool.py, which runs
+verity-worldtool on them, and the migration sandbox, tests/migration/sandbox.py). Nothing here comes from the licensed
+game data: every record is made up, laid out as the original's loaders and EOSERV's eodata.cpp read it, like the server
+tests' authored world (tests/server/world/WorldData.h). The original's number encoding and the server pubs' layout are
+written here on their own (as verity-worldtool's ServerPubs.cpp lays them out), so nothing here comes from the tool.
 
   python -I tests/tools/import_fixtures/world.py OUT   writes OUT/base (the GameServer folder), OUT/eoserv and
                                                        OUT/reoserv
-  python -I tests/tools/import_fixtures/world.py --quest-goldens
-                                                       writes the golden quests again from what the import makes of
-                                                       the fixture quests (only for a change made on purpose)
 """
 
 import json
 import os
 import shutil
 import sys
+from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# The quests, made up for the tests in EOSERV's .eqf language (one per class the import gives), and what the import
-# makes of them: the golden translations the database import's quest test loads (EOSERV_IMPORT.md 14.3, W3 and D3).
+# The quests, made up for the tests in EOSERV's .eqf language (one per class the import gives), and what
+# verity-worldtool makes of them (translated/, expected.json): the golden translations the database import's quest test
+# loads (EOSERV_IMPORT.md 14.3, W3 and D3), checked by the C++ tests (WorldTranslateQuest) and test_worldtool.py.
 QUESTS = os.path.join(HERE, "..", "..", "fixtures", "import", "quests")
-sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "client", "tools"))
 
-from worldimport import eo, pubs  # noqa: E402
+# The NPC fields the fixture world sets (0-based in the ENF record's bytes after the name: offset, width), as
+# Npcvalues.cpp and EOSERV's eodata.cpp read them, and the NPC types it uses.
+ENF_TYPE = (7, 2)
+ENF_VENDOR = (9, 2)
+NPC_SHOP = 6
+NPC_INN = 7
+NPC_SKILLS = 14
+NPC_QUEST = 15
+
+
+def encode(value: int, width: int) -> bytes:
+    """EO_EncodeNumber(value, width): base 253, each digit + 1, the unused digits 254; value from 0 to 253^width - 1."""
+    if value < 0 or value > 253 ** width - 1:
+        raise ValueError(f"{value} does not fit {width} byte(s)")
+    out = bytearray()
+    for i in range(width):
+        if value > 0 or i == 0:
+            out.append(value % 253 + 1)
+            value //= 253
+        else:
+            out.append(254)
+    return bytes(out)
+
 
 KIND_FIXED = {"eif": 58, "enf": 39, "esf": 51, "ecf": 14}
 
@@ -29,16 +51,16 @@ KIND_FIXED = {"eif": 58, "enf": 39, "esf": 51, "ecf": 14}
 def record(kind: str, name: bytes, fields: dict = None, shout: bytes = b"") -> bytes:
     """One record: its name (and shout), then the fixed bytes, every field 0 except `fields` (offset -> (value,
     width), 0-based in the fixed bytes)."""
-    fixed = bytearray(eo.encode(0, 1) * KIND_FIXED[kind])
+    fixed = bytearray(encode(0, 1) * KIND_FIXED[kind])
     for offset, (value, width) in (fields or {}).items():
-        fixed[offset:offset + width] = eo.encode(value, width)
+        fixed[offset:offset + width] = encode(value, width)
     if kind == "esf":
-        return eo.encode(len(name), 1) + eo.encode(len(shout), 1) + name + shout + bytes(fixed)
-    return eo.encode(len(name), 1) + name + bytes(fixed)
+        return encode(len(name), 1) + encode(len(shout), 1) + name + shout + bytes(fixed)
+    return encode(len(name), 1) + name + bytes(fixed)
 
 
 def header(kind: str, count: int, version: int = 1, rid=(7, 9)) -> bytes:
-    return kind.upper().encode() + eo.encode(rid[0], 2) + eo.encode(rid[1], 2) + eo.encode(count, 2) + eo.encode(
+    return kind.upper().encode() + encode(rid[0], 2) + encode(rid[1], 2) + encode(count, 2) + encode(
         version, 1)
 
 
@@ -60,7 +82,7 @@ def write_pub(folder: str, file_name: str, kind: str, records: list, per_file: i
 def emf(width: int = 10, height: int = 10, npcs=()) -> bytes:
     """A map as Mapcontrol.cpp LoadMap reads it (WorldData.cpp EncodeMap): the 46-byte header, the npc spawns
     (x, y, npc), no keys, chests, special tiles or warps."""
-    n = eo.encode
+    n = encode
     head = bytearray(n(0, 1) * 46)
     head[0:3] = b"EMF"
     head[3:5] = n(1, 2)
@@ -75,7 +97,7 @@ def emf(width: int = 10, height: int = 10, npcs=()) -> bytes:
 
 
 def npc(name: bytes, npc_type: int = 0, vendor: int = 0) -> bytes:
-    return record("enf", name, {pubs.ENF_TYPE[0]: (npc_type, 2), pubs.ENF_VENDOR[0]: (vendor, 2)})
+    return record("enf", name, {ENF_TYPE[0]: (npc_type, 2), ENF_VENDOR[0]: (vendor, 2)})
 
 
 def write_text(path: str, text: str) -> None:
@@ -125,19 +147,19 @@ def make_base(folder: str) -> None:
 ITEMS = 1000
 NPCS = [  # (name, type, vendor)
     (b"Rat", 1, 0),
-    (b"Potion seller", pubs.NPC_SHOP, 3),
-    (b"Smith", pubs.NPC_SHOP, 5),
-    (b"Wise man", pubs.NPC_SKILLS, 2),
-    (b"Innkeeper Aeven", pubs.NPC_INN, 3),
-    (b"Innkeeper Newb", pubs.NPC_INN, 1),
-    (b"Innkeeper Lost", pubs.NPC_INN, 0),
+    (b"Potion seller", NPC_SHOP, 3),
+    (b"Smith", NPC_SHOP, 5),
+    (b"Wise man", NPC_SKILLS, 2),
+    (b"Innkeeper Aeven", NPC_INN, 3),
+    (b"Innkeeper Newb", NPC_INN, 1),
+    (b"Innkeeper Lost", NPC_INN, 0),
     (b"Goat", 1, 0),
-    (b"Old man", pubs.NPC_QUEST, 1),  # quest NPCs: talking to one starts the quest numbered by its vendor id
-    (b"Farmer", pubs.NPC_QUEST, 2),
-    (b"Guard", pubs.NPC_QUEST, 3),
-    (b"Hermit", pubs.NPC_QUEST, 4),
-    (b"Scribe", pubs.NPC_QUEST, 6),
-    (b"Hunter", pubs.NPC_QUEST, 7),
+    (b"Old man", NPC_QUEST, 1),  # quest NPCs: talking to one starts the quest numbered by its vendor id
+    (b"Farmer", NPC_QUEST, 2),
+    (b"Guard", NPC_QUEST, 3),
+    (b"Hermit", NPC_QUEST, 4),
+    (b"Scribe", NPC_QUEST, 6),
+    (b"Hunter", NPC_QUEST, 7),
 ]
 
 
@@ -284,32 +306,175 @@ weapon_ranges = [
 REOSERV_NEWS = "Welcome to Reo ★\r\nFirst news, café\r\nSecond news\r\n"
 
 
-def reoserv_server_pubs() -> dict:
-    """The five server pubs, in REOSERV's order: shops and inns not by vendor id, the default inn with id 0."""
-    from worldimport import serverpubs as sp  # noqa: PLC0415
+# The server pubs (pub/dts001.esf and the rest) as the original's loaders read them and verity-worldtool writes them
+# (server/src/tools/world/ServerPubs.cpp): three magic letters, then the records, no count. REOSERV's own files have
+# the same byte layout.
+SHOPS_FILE = "dts001.esf"
+MASTERS_FILE = "dsm001.emf"
+INNS_FILE = "din001.eid"
+DROPS_FILE = "dtd001.edf"
+TALK_FILE = "ttd001.etf"
 
-    return {
-        sp.SHOPS: sp.write_shops([sp.Shop(5, b"Smithy", trades=[sp.Trade(7, 1000, 500, 200)]),
-                                  sp.Shop(3, b"Potion Shop", trades=[sp.Trade(2, 100, 50, 10)],
-                                          crafts=[sp.Craft(4, [(2, 5), (3, 1), (0, 0), (0, 0)])])]),
-        sp.MASTERS: sp.write_masters([sp.Master(2, b"Anundo", skills=[sp.Skill(3, 5, 2, 2000, [0, 0, 0, 0],
-                                                                                [12, 4, 0, 0, 0, 0])])]),
-        sp.INNS: sp.write_inns([sp.Inn(3, b"Aeven", (2, 5, 6), (2, 7, 7), questions=[b"Q1", b"Q2", b"Q3"],
-                                       answers=[b"A1", b"A2", b"A3"]),
-                                sp.Inn(0, b"Wanderer", (1, 3, 4), (1, 3, 4), 1, (2, 5, 6)),
-                                sp.Inn(0, b"Camp", (2, 1, 1), (2, 1, 1))]),
-        sp.DROPS: sp.write_drops({1: [sp.Drop(1, 1, 10, 32000), sp.Drop(2, 3, 4, 320)],
-                                  8: [sp.Drop(5, 1, 1, 6400)]}),
-        sp.TALK: sp.write_talk([sp.Talk(8, 90, [b"Beh", b"Behhh"])]),
-    }
+
+@dataclass
+class Trade:
+    item: int
+    buy: int
+    sell: int
+    max_amount: int
+
+
+@dataclass
+class Craft:
+    item: int
+    ingredients: list  # four (item, amount)
+
+
+@dataclass
+class Shop:
+    vendor: int
+    name: bytes = b""
+    min_level: int = 0
+    max_level: int = 0
+    class_req: int = 0
+    trades: list = field(default_factory=list)
+    crafts: list = field(default_factory=list)
+
+
+@dataclass
+class Skill:
+    spell: int
+    level_req: int
+    class_req: int
+    price: int
+    spell_reqs: list  # four
+    stat_reqs: list  # str, int, wis, agi, con, cha
+
+
+@dataclass
+class Master:
+    vendor: int
+    name: bytes = b""
+    min_level: int = 0
+    max_level: int = 0
+    class_req: int = 0
+    skills: list = field(default_factory=list)
+
+
+@dataclass
+class Inn:
+    vendor: int
+    name: bytes = b""
+    spawn: tuple = (0, 0, 0)  # map, x, y
+    sleep: tuple = (0, 0, 0)
+    alternate_level: int = 0  # 0: no alternate spawn
+    alternate: tuple = (0, 0, 0)
+    questions: list = field(default_factory=lambda: [b"", b"", b""])
+    answers: list = field(default_factory=lambda: [b"", b"", b""])
+
+
+@dataclass
+class Drop:
+    item: int
+    min_amount: int
+    max_amount: int
+    rate: int  # in 64,000
+
+
+@dataclass
+class Talk:
+    npc: int
+    rate: int
+    messages: list
+
+
+def text_field(value: bytes) -> bytes:
+    """A text as the server pubs hold it: its length in one byte, then the text."""
+    return encode(len(value), 1) + value
+
+
+def write_shops(shops: list) -> bytes:
+    out = bytearray(b"ESF")
+    for s in shops:
+        out += encode(s.vendor, 2) + text_field(s.name) + encode(s.min_level, 1) + encode(s.max_level, 1)
+        out += encode(s.class_req, 1) + encode(len(s.trades), 2) + encode(len(s.crafts), 1)
+        for t in s.trades:
+            out += encode(t.item, 2) + encode(t.buy, 3) + encode(t.sell, 3) + encode(t.max_amount, 1)
+        for c in s.crafts:
+            out += encode(c.item, 2)
+            for item, amount in c.ingredients:
+                out += encode(item, 2) + encode(amount, 1)
+    return bytes(out)
+
+
+def write_masters(masters: list) -> bytes:
+    out = bytearray(b"EMF")
+    for m in masters:
+        out += encode(m.vendor, 2) + text_field(m.name) + encode(m.min_level, 1) + encode(m.max_level, 1)
+        out += encode(m.class_req, 1) + encode(len(m.skills), 2)
+        for s in m.skills:
+            out += encode(s.spell, 2) + encode(s.level_req, 1) + encode(s.class_req, 1) + encode(s.price, 4)
+            for spell in s.spell_reqs:
+                out += encode(spell, 2)
+            for stat in s.stat_reqs:
+                out += encode(stat, 2)
+    return bytes(out)
+
+
+def write_inns(inns: list) -> bytes:
+    out = bytearray(b"EID")
+    for i in inns:
+        out += encode(i.vendor, 2) + text_field(i.name)
+        for place in (i.spawn, i.sleep):
+            out += encode(place[0], 2) + encode(place[1], 1) + encode(place[2], 1)
+        out += encode(i.alternate_level, 1)
+        out += encode(i.alternate[0], 2) + encode(i.alternate[1], 1) + encode(i.alternate[2], 1)
+        for question, answer in zip(i.questions, i.answers):
+            out += text_field(question) + text_field(answer)
+    return bytes(out)
+
+
+def write_drops(drops: dict) -> bytes:
+    """`drops`: npc id -> [Drop], written in npc id order."""
+    out = bytearray(b"EDF")
+    for npc_id in sorted(drops):
+        out += encode(npc_id, 2) + encode(len(drops[npc_id]), 2)
+        for d in drops[npc_id]:
+            out += encode(d.item, 2) + encode(d.min_amount, 3) + encode(d.max_amount, 3) + encode(d.rate, 2)
+    return bytes(out)
+
+
+def write_talk(talk: list) -> bytes:
+    out = bytearray(b"ETF")
+    for t in talk:
+        out += encode(t.npc, 2) + encode(t.rate, 1) + encode(len(t.messages), 1)
+        for message in t.messages:
+            out += text_field(message)
+    return bytes(out)
+
+
+# The REOSERV world's server pubs, in REOSERV's order: shops and inns not by vendor id, the default inn with id 0.
+REOSERV_SHOPS = [Shop(5, b"Smithy", trades=[Trade(7, 1000, 500, 200)]),
+                 Shop(3, b"Potion Shop", trades=[Trade(2, 100, 50, 10)],
+                      crafts=[Craft(4, [(2, 5), (3, 1), (0, 0), (0, 0)])])]
+REOSERV_MASTERS = [Master(2, b"Anundo", skills=[Skill(3, 5, 2, 2000, [0, 0, 0, 0], [12, 4, 0, 0, 0, 0])])]
+REOSERV_INNS = [Inn(3, b"Aeven", (2, 5, 6), (2, 7, 7), questions=[b"Q1", b"Q2", b"Q3"], answers=[b"A1", b"A2", b"A3"]),
+                Inn(0, b"Wanderer", (1, 3, 4), (1, 3, 4), 1, (2, 5, 6)),
+                Inn(0, b"Camp", (2, 1, 1), (2, 1, 1))]
+REOSERV_DROPS = {1: [Drop(1, 1, 10, 32000), Drop(2, 3, 4, 320)], 8: [Drop(5, 1, 1, 6400)]}
+REOSERV_TALK = [Talk(8, 90, [b"Beh", b"Behhh"])]
+
+
+def reoserv_server_pubs() -> dict:
+    """The five server pubs of the REOSERV world: file name -> bytes."""
+    return {SHOPS_FILE: write_shops(REOSERV_SHOPS), MASTERS_FILE: write_masters(REOSERV_MASTERS),
+            INNS_FILE: write_inns(REOSERV_INNS), DROPS_FILE: write_drops(REOSERV_DROPS),
+            TALK_FILE: write_talk(REOSERV_TALK)}
 
 
 def reoserv_json_pubs(pub: str) -> None:
     """The same world as REOSERV's JSON pubs (generate_pub = true): a file a record, under data/pub/<kind>/, with
     the drops and npc talk in the npcs' files ([R] src/utils/load_*_file.rs, load_json)."""
-    from worldimport import serverpubs as sp  # noqa: PLC0415
-
-    server = reoserv_server_pubs()
 
     def put(kind: str, number: int, value: dict) -> None:
         os.makedirs(os.path.join(pub, kind), exist_ok=True)
@@ -318,12 +483,11 @@ def reoserv_json_pubs(pub: str) -> None:
 
     for i in range(1, ITEMS + 1):
         put("items", i, {"name": f"Item {i}", "graphic_id": i % 300})
-    drops = dict(sp.read_drops(server[sp.DROPS], eolib=True))
-    talk = {t.npc: t for t in sp.read_talk(server[sp.TALK], eolib=True)}
+    talk = {t.npc: t for t in REOSERV_TALK}
     for i, (name, npc_type, vendor) in enumerate(NPCS, start=1):
         put("npcs", i, {"name": name.decode("latin-1"), "type": npc_type, "behavior_id": vendor,
                         "drops": [{"item_id": d.item, "min_amount": d.min_amount, "max_amount": d.max_amount,
-                                   "rate": d.rate} for d in drops.get(i, [])],
+                                   "rate": d.rate} for d in REOSERV_DROPS.get(i, [])],
                         "talk_rate": talk[i].rate if i in talk else 0,
                         "talk_messages": [{"message": m.decode("latin-1")} for m in talk[i].messages] if i in talk
                         else []})
@@ -331,14 +495,14 @@ def reoserv_json_pubs(pub: str) -> None:
         put("spells", i, {"name": f"Spell {i}", "chant": f"shout {i}", "icon_id": i})
     for i in range(1, 4):
         put("classes", i, {"name": f"Class {i}"})
-    for i, shop in enumerate(sp.read_shops(server[sp.SHOPS], eolib=True), start=1):
+    for i, shop in enumerate(REOSERV_SHOPS, start=1):
         put("shops", i, {"behavior_id": shop.vendor, "name": shop.name.decode("latin-1"),
                          "trades": [{"item_id": t.item, "buy_price": t.buy, "sell_price": t.sell,
                                      "max_amount": t.max_amount} for t in shop.trades],
                          "crafts": [{"itemId": c.item, "ingredients": [{"item_id": item, "amount": amount}
                                                                        for item, amount in c.ingredients]}
                                     for c in shop.crafts]})
-    for i, master in enumerate(sp.read_masters(server[sp.MASTERS], eolib=True), start=1):
+    for i, master in enumerate(REOSERV_MASTERS, start=1):
         put("skill_masters", i, {"behavior_id": master.vendor, "name": master.name.decode("latin-1"),
                                  "skills": [dict({"id": k.spell, "level_requirement": k.level_req,
                                                   "class_requirement": k.class_req, "price": k.price,
@@ -346,7 +510,7 @@ def reoserv_json_pubs(pub: str) -> None:
                                                  **{f"{stat}_requirement": value for stat, value in
                                                     zip(("str", "int", "wis", "agi", "con", "cha"), k.stat_reqs)})
                                             for k in master.skills]})
-    for i, inn in enumerate(sp.read_inns(server[sp.INNS], eolib=True), start=1):
+    for i, inn in enumerate(REOSERV_INNS, start=1):
         value = {"behavior_id": inn.vendor, "name": inn.name.decode("latin-1"),
                  "alternate_spawn_enabled": inn.alternate_level > 0,
                  "questions": [{"question": q.decode("latin-1"), "answer": a.decode("latin-1")}
@@ -388,59 +552,7 @@ def make_reoserv(folder: str, json_pubs: bool = False) -> None:
     copy_quests(os.path.join(data, "quests"), {"00007.eqf": "7.eqf"})  # REOSERV reads any number as the name
 
 
-def quest_expectations(world) -> dict:
-    """What the database import's quest test (D3) expects of each fixture quest, from an import's results: its
-    class, and for a translated one its file, id, version, state indexes and kill counter slots (world-map.json's
-    entry), or the reason it is not."""
-    out = {}
-    for name, result in sorted(world.quest_results.items()):
-        entry = {"class": result.cls}
-        if result.cls == "untranslatable":
-            entry["reason"] = result.reason
-        else:
-            quest = world.quest_map[str(int(name[:5]))]
-            entry.update(file=f"translated/{quest['id']:05d}.txt", id=quest["id"], version=quest["version"],
-                         states=quest["states"], counters=quest["counters"])
-            if result.differences:
-                entry["differences"] = result.differences
-        out[name] = entry
-    return out
-
-
-def write_quest_goldens() -> None:
-    """tests/fixtures/import/quests/translated/ and expected.json, from an import of the EOSERV fixture world."""
-    import tempfile  # noqa: PLC0415
-
-    from worldimport.eoserv import WorldImport  # noqa: PLC0415
-    from worldimport.report import Report  # noqa: PLC0415
-
-    with tempfile.TemporaryDirectory(prefix="quest-goldens-") as tmp:
-        make_base(os.path.join(tmp, "base"))
-        make_eoserv(os.path.join(tmp, "eoserv"))
-        world = WorldImport("eoserv", os.path.join(tmp, "eoserv"), os.path.join(tmp, "base"),
-                            Report("verity-worldtool import", "golden", "import"))
-        world.convert()
-        translated = os.path.join(QUESTS, "translated")
-        shutil.rmtree(translated, ignore_errors=True)
-        os.makedirs(translated)
-        for rel, data in world.files.items():
-            if rel.startswith("quests/"):
-                with open(os.path.join(translated, rel[len("quests/"):]), "wb") as handle:
-                    handle.write(data)
-        expected = {"about": "The fixture quests (source/, EOSERV's .eqf), what verity-worldtool import makes of "
-                             "each (translated/, the original's quests/NNNNN.txt, CR LF), and each one's class, "
-                             "state indexes and counter slots as import/world-map.json gives them. Written by "
-                             "tests/tools/import_fixtures/world.py --quest-goldens; tests/tools/test_worldtool.py "
-                             "checks the import still makes exactly these.",
-                    "quests": quest_expectations(world)}
-        with open(os.path.join(QUESTS, "expected.json"), "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(expected, indent=2) + "\n")
-
-
 def main(argv) -> int:
-    if argv[1:] == ["--quest-goldens"]:
-        write_quest_goldens()
-        return 0
     if len(argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2

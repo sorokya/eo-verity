@@ -1,6 +1,6 @@
 // verity-worldtool's file formats (server/src/tools/world): the original's numbers as the converters use them, the
-// client pubs and their parts, the server pubs as the loaders read them. The cases of tests/tools/test_worldtool.py's
-// NumberTest, PubTest (the ones that need no import run) and ServerPubTest, and the part-name rule.
+// client pubs and their parts, the server pubs as the loaders read them, and the part-name rule. The whole import on
+// the fixture worlds is tests/tools/test_worldtool.py's, on the built program.
 #include "tools/world/Files.h"
 #include "tools/world/Pubs.h"
 #include "tools/world/ServerPubs.h"
@@ -255,7 +255,8 @@ TEST(WorldPubName, ThreeAsciiDigitsAndTheKindsLetters)
     // Only the digits the original's names hold (its "%03d"): a superscript two or Arabic-Indic digits are not one.
     EXPECT_FALSE(w::IsPubPart(eif, "dat00\xC2\xB2.eif"));
     EXPECT_FALSE(w::IsPubPart(eif, "dat\xD9\xA1\xD9\xA2\xD9\xA3.eif"));
-    EXPECT_FALSE(w::IsPubPart(eif, "dat001.e\xC4\xB0" "f"));
+    EXPECT_FALSE(w::IsPubPart(eif, "dat001.e\xC4\xB0"
+                                   "f"));
 }
 
 // ServerPubTest

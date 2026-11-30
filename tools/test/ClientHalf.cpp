@@ -178,8 +178,7 @@ public:
 
     int Tools()
     {
-        for (const fs::path& folder :
-             {fs::path("tests") / "client" / "tools", fs::path("tests") / "tools", fs::path("tests") / "release"}) {
+        for (const fs::path& folder : {fs::path("tests") / "client" / "tools", fs::path("tests") / "tools"}) {
             const int code = Run({python_, "-I", "-m", "unittest", "discover", "-v", "-s", Utf8(Preferred(folder))});
             if (code != 0) {
                 return code;

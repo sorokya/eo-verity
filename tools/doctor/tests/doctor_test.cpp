@@ -190,16 +190,15 @@ TEST(Doctor, OldPythonFails)
     EXPECT_TRUE(Has(r.text, "needs at least 3.10"));
 }
 
-TEST(Doctor, Python310RunsEverythingButTheReoservImport)
+TEST(Doctor, Python310RunsEverything)
 {
+    // The import tools are programs, so no step needs a newer Python than 3.10.
     Machine m = FullMachine();
     m.programs[kWindows ? "python" : "python3"] = "Python 3.10.12";
     Report r = Diagnose({"--for", "e2e"}, m);
     EXPECT_EQ(r.code, 0) << r.text;
-    EXPECT_TRUE(Has(r.text, "opt  Python 3.11 for verity_worldtool.py import --source reoserv: 3.10.12 at "));
-    EXPECT_TRUE(Has(r.text, "(REOSERV's"));
-    r = Diagnose({"--for", "e2e"}, FullMachine());
-    EXPECT_TRUE(Has(r.text, "ok   Python 3.11 for verity_worldtool.py import --source reoserv: 3.12.2"));
+    EXPECT_TRUE(Has(r.text, "ok   Python: 3.10.12 at "));
+    EXPECT_FALSE(Has(r.text, "3.11"));
 }
 
 TEST(Doctor, ThePythonIsVerityPythonOrTheFirstOnPath)

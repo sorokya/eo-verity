@@ -97,7 +97,7 @@ def ends_with_exit(done: subprocess.CompletedProcess) -> bool:
 
 
 def worldtool(box: Path) -> list[str]:
-    return [sys.executable, "-I", str(box / "tools" / "verity_worldtool.py")]
+    return [str(box / "tools" / ("verity-worldtool.exe" if os.name == "nt" else "verity-worldtool"))]
 
 
 def expected() -> dict:
@@ -112,7 +112,7 @@ def observed_database(dry_run: Path) -> dict:
     """What expected-database.json holds, from the scripted run's dry-run report (scripted.py --write-expected)."""
     return {
         "about": "What the database half of the fresh-agent test expects of the sample EOSERV database "
-                 "(tests/migration/sandbox.py, from tests/tools/import_fixtures/db.py): the database import's losses "
+                 "(tests/migration/sandbox.py, from verity-flow import-source): the database import's losses "
                  "by code. Written by tests/migration/scripted.py --write-expected; accept.py checks every run "
                  "against it.",
         "losses": losses(json.loads(dry_run.read_text(encoding="utf-8"))),
@@ -454,7 +454,7 @@ def transcript_problems(text: str, box: Path, transcript: Path | None = None) ->
     # output in between quotes the documents, which name example paths. One with no marks is checked throughout.
     marked = any(line.startswith("$ ") for line in lines)
     for number, line in enumerate(lines, 1):
-        tool = "worldtool" if "verity_worldtool" in line else "dbtool" if "import-eoserv" in line else None
+        tool = "worldtool" if "verity-worldtool" in line else "dbtool" if "import-eoserv" in line else None
         if tool and "--dry-run" in line:
             dry[tool] = True
         if tool and "--accept-loss" in line and not dry[tool]:
@@ -475,7 +475,7 @@ def transcript_problems(text: str, box: Path, transcript: Path | None = None) ->
 
 
 # every verity-dbtool command ends with exit N but --version, which prints the version alone
-TOOL_COMMAND = re.compile(r"verity_worldtool\.py\s+(import|verify)\b|verity-dbtool(\.exe)?\s+(?!--version\b)[a-z-]")
+TOOL_COMMAND = re.compile(r"verity-worldtool(\.exe)?\s+(import|verify)\b|verity-dbtool(\.exe)?\s+(?!--version\b)[a-z-]")
 
 
 def exit_line_problems(text: str) -> list[str]:
@@ -509,7 +509,7 @@ def accept(box: Path, transcript: Path | None = None, server: bool = True, datab
     imported = None
     if not manifest.get("database"):
         results.add("database", "SKIPPED", "the sandbox has no database (sandbox.py without "
-                                           "tests/tools/import_fixtures/db.py)")
+                                           "verity-flow import-source)")
     elif not (box / "server").is_dir():
         results.add("database", "SKIPPED", "the sandbox has no server/, so no verity-dbtool to import it")
     elif not database:

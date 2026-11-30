@@ -100,7 +100,7 @@ tools and tests.
 | `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
 | `tests/e2e/` | the browser harness: `client.mjs`, `mobile.mjs`, `tests/e2e/flows/*.steps`, `tests/e2e/unit/*.test.mjs` | ours |
-| `tests/release/`, `tests/tools/` | the tools package's asset step run from its layout; the repository tools' Python tests | ours |
+| `tests/tools/` | the world tool's tests (`tests/tools/cpp/`, and `test_worldtool.py` on the built program), the migration test's and the repository tools' Python tests | ours |
 | `docs/` | architecture, adaptations, semantics, quirks, config, schema, plans | ours |
 
 What changes together:

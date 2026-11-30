@@ -1,6 +1,6 @@
 // verity-worldtool's import rules one at a time: EOSERV's numbers, the drop shares, the JSON and report layout, and
-// server.ini as the original reads it. The whole import is proven against the Python tool by
-// tests/tools/parity/import_parity.py.
+// server.ini as the original reads it. The whole import on the fixture worlds is tests/tools/test_worldtool.py's,
+// on the built program.
 #include "tools/world/Eoserv.h"
 #include "tools/world/EoservSettings.h"
 #include "tools/world/Files.h"
