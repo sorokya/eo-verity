@@ -162,25 +162,6 @@ std::optional<fs::path> FindProgram(const std::string& name, const Environment& 
     return std::nullopt;
 }
 
-std::optional<fs::path> FindPython(const Environment& env)
-{
-    const auto chosen = env.find("VERITY_PYTHON");
-    if (chosen != env.end() && !chosen->second.empty()) {
-        return FindProgram(chosen->second, env);
-    }
-#ifdef _WIN32
-    const char* const names[] = {"python", "py"};
-#else
-    const char* const names[] = {"python3", "python"};
-#endif
-    for (const char* name : names) {
-        if (auto found = FindProgram(name, env)) {
-            return found;
-        }
-    }
-    return std::nullopt;
-}
-
 int RunProcess(const std::vector<std::string>& arguments, const RunOptions& options)
 {
     if (arguments.empty()) {
