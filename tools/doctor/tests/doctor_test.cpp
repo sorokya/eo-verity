@@ -358,6 +358,12 @@ TEST(Doctor, OnLinuxTheHintsAreTheDistributionsAndOneLineInstallsThemAll)
 
     m.files.erase("/etc/os-release");
     EXPECT_TRUE(Has(Diagnose({"--for", "server"}, m).text, "System: Linux, packages by an unknown package manager"));
+
+    // emsdk's default folder is Windows': without VERITY_EMSDK the doctor says the variable is what is missing
+    m.environment.erase("VERITY_EMSDK");
+    EXPECT_TRUE(Has(Diagnose({"--for", "client-web"}, m).text,
+                    "MISS Emscripten (VERITY_EMSDK): VERITY_EMSDK is not set (its default, C:/Tools/emsdk, is a "
+                    "Windows folder)"));
 }
 
 TEST(Doctor, OnMacTheHintsAreHomebrewsAndTheCommandLineTools)

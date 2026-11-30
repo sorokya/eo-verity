@@ -655,9 +655,11 @@ std::vector<Result> Checks(const Probe& p)
                                ""},
                               Need::Emsdk));
     } else {
-        results.push_back(
-            how({"Emscripten (VERITY_EMSDK)", {"client-web", "release"}, false, "no emsdk 7.0.1 in " + emsdk, ""},
-                Need::Emsdk));
+        // the default folder is a Windows path: elsewhere only VERITY_EMSDK can name one
+        const std::string where = !kWindows && !p.env("VERITY_EMSDK") ? "VERITY_EMSDK is not set (its default, "
+                                                                        "C:/Tools/emsdk, is a Windows folder)"
+                                                                      : "no emsdk 7.0.1 in " + emsdk;
+        results.push_back(how({"Emscripten (VERITY_EMSDK)", {"client-web", "release"}, false, where, ""}, Need::Emsdk));
     }
 
     // The browser tests.
