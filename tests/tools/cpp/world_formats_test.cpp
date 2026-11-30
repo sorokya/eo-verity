@@ -1,6 +1,6 @@
 // verity-worldtool's file formats (server/src/tools/world): the original's numbers as the converters use them, the
 // client pubs and their parts, the server pubs as the loaders read them, and the part-name rule. The whole import on
-// the fixture worlds is tests/tools/test_worldtool.py's, on the built program.
+// the fixture worlds is worldtool_program_tests', on the built program.
 #include "tools/world/Files.h"
 #include "tools/world/Pubs.h"
 #include "tools/world/ServerPubs.h"
@@ -30,7 +30,7 @@ std::string bytes(std::initializer_list<int> values)
 
 using Fields = std::map<std::size_t, std::pair<std::int64_t, int>>; // offset -> (value, width)
 
-// import_fixtures/world.py record(): the name (and shout), then the fixed bytes, every field 0 except `fields`.
+// world_fixture.h Record(): the name (and shout), then the fixed bytes, every field 0 except `fields`.
 std::string record(const w::PubKind& kind, const std::string& name, const Fields& fields = {},
                    const std::string& shout = "")
 {
@@ -58,7 +58,7 @@ std::string header(const w::PubKind& kind, std::int64_t count)
     return out;
 }
 
-// world.py write_pub(): one file, or parts of `perFile` records, each with the same header.
+// world_fixture.h WritePub(): one file, or parts of `perFile` records, each with the same header.
 void writePub(const fs::path& folder, const std::string& fileName, const w::PubKind& kind,
               const std::vector<std::string>& records, std::size_t perFile = 0)
 {

@@ -165,8 +165,8 @@ fs::path NewFolder(const fs::path& parent, std::string_view prefix)
 // One run of the half: the steps' shared runner, its environment and what it found skipped.
 class ClientRun {
 public:
-    ClientRun(const HalfRun& run, const std::string& python, ClientOptions options, const fs::path& temp)
-        : run_(run), python_(python), options_(options), temp_(temp), env_(tools::CurrentEnvironment())
+    ClientRun(const HalfRun& run, ClientOptions options, const fs::path& temp)
+        : run_(run), options_(options), temp_(temp), env_(tools::CurrentEnvironment())
     {
         for (const char* name : {"TMP", "TEMP", "TMPDIR"}) {
             env_[name] = Utf8(Preferred(temp));
@@ -175,12 +175,6 @@ public:
 
     std::vector<std::string>& skips() { return skips_; }
     std::vector<std::string>& output() { return output_; }
-
-    int Tools()
-    {
-        return Run(
-            {python_, "-I", "-m", "unittest", "discover", "-v", "-s", Utf8(Preferred(fs::path("tests") / "tools"))});
-    }
 
     int Page()
     {
@@ -306,7 +300,6 @@ private:
     }
 
     const HalfRun& run_;
-    const std::string& python_;
     ClientOptions options_;
     fs::path temp_;
     tools::Environment env_;
@@ -395,7 +388,7 @@ ClientOptions ParseClientOptions(const std::vector<std::string>& args)
     return options;
 }
 
-int RunClientHalf(const HalfRun& run, const std::string& python)
+int RunClientHalf(const HalfRun& run)
 {
     ClientOptions options;
     try {
@@ -412,11 +405,9 @@ int RunClientHalf(const HalfRun& run, const std::string& python)
     const auto started = std::chrono::steady_clock::now();
     std::string failed;
     {
-        ClientRun steps(run, python, options, temp);
-        const std::array<std::pair<const char*, int (ClientRun::*)()>, 4> kSteps = {{{"tools", &ClientRun::Tools},
-                                                                                     {"page", &ClientRun::Page},
-                                                                                     {"native", &ClientRun::Native},
-                                                                                     {"web", &ClientRun::Web}}};
+        ClientRun steps(run, options, temp);
+        const std::array<std::pair<const char*, int (ClientRun::*)()>, 3> kSteps = {
+            {{"page", &ClientRun::Page}, {"native", &ClientRun::Native}, {"web", &ClientRun::Web}}};
         for (const auto& [name, step] : kSteps) {
             const auto began = std::chrono::steady_clock::now();
             run.print(std::string("== client: ") + name + "\n");

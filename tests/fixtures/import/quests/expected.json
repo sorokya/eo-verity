@@ -1,5 +1,5 @@
 {
-  "about": "The fixture quests (source/, EOSERV's .eqf), what verity-worldtool import makes of each (translated/, the original's quests/NNNNN.txt, CR LF), and each one's class, state indexes and counter slots as import/world-map.json gives them. Changed only on purpose, with the import: tests/tools/test_worldtool.py checks that the import still makes exactly these, worldtool_tests (WorldTranslateQuest) the translated/ files.",
+  "about": "The fixture quests (source/, EOSERV's .eqf), what verity-worldtool import makes of each (translated/, the original's quests/NNNNN.txt, CR LF), and each one's class, state indexes and counter slots as import/world-map.json gives them. Changed only on purpose, with the import: worldtool_program_tests (tests/tools/cpp, QuestTest) checks that the import still makes exactly these, worldtool_tests (WorldTranslateQuest) the translated/ files.",
   "quests": {
     "00000.eqf": {
       "class": "untranslatable",

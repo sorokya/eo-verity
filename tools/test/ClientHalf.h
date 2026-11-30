@@ -3,7 +3,6 @@
 //   verity-test --only client [-- --web --no-native]
 //
 // Steps, in order (the first failure stops the half with exit code 1):
-//   tools   the Python tests in tests/tools (unittest -v, so a skip prints its reason)
 //   page    the page scripts' unit tests under node (tests/e2e/unit/*.test.mjs: fake clock and page, no browser)
 //   native  one native Debug build of both game trees' test programs (verity-clientdev build --client both
 //           --tests-only: the platform built once, no SDL3, no game executables), and their unit tests (Windows only)
@@ -51,7 +50,7 @@ struct ClientOptions {
 ClientOptions ParseClientOptions(const std::vector<std::string>& args);
 std::string ClientUsage();
 
-// The half, its Python steps run on `python`.
-int RunClientHalf(const HalfRun& run, const std::string& python);
+// The half.
+int RunClientHalf(const HalfRun& run);
 
 } // namespace verity::suite::client

@@ -884,7 +884,7 @@ No real player data and no licensed game data, ever.
 | the login | `tests/server/world/import_login_test.cpp` (the whole server in process) | an imported account logs in with its source password typed in mixed case; after that `password_hash` is set, the import row is gone, and the lower-case form logs in; a wrong password is refused at both steps. Fails without A-IMPORTPW |
 | setup | `tests/server/db/setup_test.cpp` (MariaDB half with `VERITY_TEST_MYSQL`) | the grants, idempotency, the MySQL 8 refusal through a fake connection |
 | CLI | `verity-flow dbtool` | every exit code in 8.6, `--check` and `--dry-run` write nothing (the target's bytes are unchanged), the backup exists before the first write, a second run is a no-op |
-| world tool | `tests/tools/test_worldtool.py` (unittest) | re-split parts pass `Versions.cpp`'s check, every INI line form, every quest class, `verify` finds a changed byte |
+| world tool | `tests/tools/cpp/` (GoogleTest, `worldtool_program_tests` on the built program) | re-split parts pass `Versions.cpp`'s check, every INI line form, every quest class, `verify` finds a changed byte |
 
 ### 10.3 Round trip
 
@@ -904,7 +904,7 @@ server, has the states and rules the classification expected.
 
 - A libFuzzer target for each text parser (inventory, paperdoll, spells, quest progress, ranks, `ranks`, REOSERV
   `npc_kills`), run by `server/docker/fuzz.sh` like the packet fuzzer.
-- A seeded mutation run in `test_worldtool.py` over truncated and corrupted pubs, bad INI, unbalanced EQF and bad RON.
+- A seeded mutation run in `worldtool_program_tests` (`MutationTest`) over truncated and corrupted pubs, bad INI, unbalanced EQF and bad RON.
 - The rule for both: a clean report entry or exit 5, never a crash, a hang or a partial write.
 
 ### 10.5 The fresh-agent acceptance test
@@ -1097,13 +1097,13 @@ These are fixed. A change updates this document first, and both tools with it.
 | `client/tools/assets/` (`verity-assets`) | `--overlay` only |
 | `tools/release/Release.cpp`, `tools/release/tests/release_test.cpp` | the world tool's entries in the tools package's allow-list, with `required_since` 1.3.0; the migration guide in every package |
 | `docs/OPERATING.md`, `docs/MIGRATING_FROM_EOSERV.md` | the overlay step; the tools package's new file; the migration guide |
-| `tests/tools/cpp/` (`worldtool_tests`, new), `tests/tools/test_worldtool.py` (new, on the built program), and the overlay case in `assets_tests` | 10.2, 10.3, 10.4 |
-| `tests/tools/import_fixtures/world.py`, `sample.py`, `tests/fixtures/import/world/`, `tests/fixtures/import/quests/` (new) | the world fixtures, the sample EOSERV install, the golden translated quests |
+| `tests/tools/cpp/` (`worldtool_tests`, and `worldtool_program_tests` on the built program, new), and the overlay case in `assets_tests` | 10.2, 10.3, 10.4 |
+| `tests/tools/cpp/world_fixture.cpp` (and `verity-worldfixture`), `tools/flows/MigrationSandbox.cpp`, `tests/fixtures/import/world/`, `tests/fixtures/import/quests/` (new) | the world fixtures, the sample EOSERV install, the golden translated quests |
 | `tests/migration/` (new) | the fresh-agent acceptance test (10.5) |
 
 | step | delivers | done when |
 |---|---|---|
-| W1 | `import` for EOSERV and etheos: the pub re-split, maps, shops, skills, drops, homes, news, the proposed server.ini, `world-map.json` (homes, pub counts); `--check`, `--dry-run`, `--report json`; the section 13 codes for its files; `verify` on the server folder | `test_worldtool.py` green; the re-split parts pass `Versions.cpp`'s rule; a mixed-client server started on the output passes its start-up pub check |
+| W1 | `import` for EOSERV and etheos: the pub re-split, maps, shops, skills, drops, homes, news, the proposed server.ini, `world-map.json` (homes, pub counts); `--check`, `--dry-run`, `--report json`; the section 13 codes for its files; `verify` on the server folder | `worldtool_program_tests` green; the re-split parts pass `Versions.cpp`'s rule; a mixed-client server started on the output passes its start-up pub check |
 | W2 | `client-overlay/`, `verity-assets --overlay`, `verify --site`; REOSERV's world (server pubs copied, TOML keys, RON reported); speech.ini | a site built with the overlay equals the server's pubs and maps, byte for byte |
 | W3 | EQF translation and classification, `quests-source/`, the `quests` part of `world-map.json`, golden translated quests for D3; REOSERV JSON pubs | every fixture quest lands in its class; the golden files are in `tests/fixtures/import/quests/` |
 
@@ -1114,7 +1114,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6, 8.8 and 9 | D2 and W2, and D3 |
 | the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tools/test/tests/agents_md_test.cpp`) | D2 and W2 |
 | the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `migration-accept` runs the database import's packet flow as it is, without changing it | the world half with W3; the whole test with D2 and D3 |
-| the fixtures | `verity-flow import-source` and `tests/fixtures/import/db/` with the database import; `world.py` and the world and quest folders with the world tool | the migration sandbox runs `verity-flow import-source` without changing it | each tool's first step |
+| the fixtures | `verity-flow import-source` and `tests/fixtures/import/db/` with the database import; `tests/tools/cpp/world_fixture.cpp` and the world and quest folders with the world tool | the migration sandbox runs `verity-flow import-source` without changing it | each tool's first step |
 | `CHANGELOG.md`, `## Unreleased` | each step | one operator line per command | at each landing |
 
 ### 14.5 Order

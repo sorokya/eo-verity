@@ -85,9 +85,6 @@ public:
         if (name == "format") {
             return format();
         }
-        if (name == "tools") {
-            return toolTests();
-        }
         if (name == "inventory") {
             return inventory();
         }
@@ -177,18 +174,6 @@ private:
         const std::vector<std::string> files = newCodeFiles();
         command.insert(command.end(), files.begin(), files.end());
         return run(command);
-    }
-
-    // The repository's own Python tests: its docs and the migration harness's.
-    int toolTests() const
-    {
-        const auto python = tools::FindPython(env_);
-        if (!python) {
-            Print("check: no Python on PATH for the Python tool tests (set VERITY_PYTHON)\n");
-            return 1;
-        }
-        return run(
-            {Text(*python), "-I", "-m", "unittest", "discover", "-s", Text(fs::path("tests/tools").make_preferred())});
     }
 
     std::optional<fs::path> archive() const
@@ -440,9 +425,8 @@ std::optional<std::string> NonEmpty(const std::string& value)
 
 const std::vector<std::string>& Stages()
 {
-    static const std::vector<std::string> stages = {"format", "tools",    "inventory", "ledger",
-                                                    "native", "sanitize", "web",       "web_sanitize",
-                                                    "probe",  "present",  "compat"};
+    static const std::vector<std::string> stages = {"format", "inventory",    "ledger", "native",  "sanitize",
+                                                    "web",    "web_sanitize", "probe",  "present", "compat"};
     return stages;
 }
 

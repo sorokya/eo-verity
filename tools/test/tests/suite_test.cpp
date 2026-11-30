@@ -202,7 +202,7 @@ TEST_F(Suite, TheCommandLine)
     EXPECT_EQ(o.only, "server");
     EXPECT_EQ(o.extra, (std::vector<std::string>{"-x", "y"}));
     EXPECT_TRUE(ParseOptions({"-h"}, halves).help);
-    const std::vector<Half> real = Halves("py");
+    const std::vector<Half> real = Halves();
     ASSERT_EQ(real.size(), 2U);
     EXPECT_EQ(real[0].name, "server");
     EXPECT_EQ(real[1].name, "client");

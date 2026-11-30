@@ -114,11 +114,11 @@ std::optional<std::string> PythonOf(const Probe& p, std::string& looked)
     return std::nullopt;
 }
 
-// The parts that still run Python: the client halves, whose tool tests run the world tool's fixture writer and its
-// program test (tests/tools), and the browser flows, whose 1.0.0 comparison runs that release's own assets.py.
+// The parts that still run Python: the browser flows only, whose 1.0.0 comparison (tests/e2e/compat-1.0.0.mjs) runs
+// that release's own assets.py.
 Parts PythonParts()
 {
-    return {"client-native", "client-web", "e2e"};
+    return {"e2e"};
 }
 
 Result PythonCheck(const Probe& p, const Version& minimum, const std::string& name, const std::string& tooOld,

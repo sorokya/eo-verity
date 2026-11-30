@@ -125,10 +125,10 @@ int RunHalf(const Half& half, const std::vector<std::string>& extra, const fs::p
 
 } // namespace
 
-std::vector<Half> Halves(const std::string& python)
+std::vector<Half> Halves()
 {
     return {{"server", [](const HalfRun& run) { return server::RunServerHalf(run); }},
-            {"client", [python](const HalfRun& run) { return client::RunClientHalf(run, python); }}};
+            {"client", [](const HalfRun& run) { return client::RunClientHalf(run); }}};
 }
 
 std::vector<std::string> PartsOf(const std::string& half)

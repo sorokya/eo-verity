@@ -19,7 +19,8 @@ verity_semantics(verity_flowlib)
 # The fresh-agent migration test (Migration.h): its sandbox unpacks release packages with verity_release's zip reader.
 add_library(verity_migration STATIC MigrationSandbox.cpp MigrationAccept.cpp MigrationScripted.cpp)
 target_include_directories(verity_migration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(verity_migration PUBLIC verity_flowlib PRIVATE verity_release)
+# its worlds are the world tool's fixtures (tests/tools/cpp/world_fixture.h)
+target_link_libraries(verity_migration PUBLIC verity_flowlib PRIVATE verity_release verity_world_fixture)
 verity_strict_warnings(verity_migration)
 verity_semantics(verity_migration)
 

@@ -1,6 +1,6 @@
 // The fresh-agent acceptance test's sandbox (Migration.h): the release's tools and server, a sample EOSERV install, a
 // stand-in 0.0.28 GameServer folder, and the documents an agent may read. Nothing in it comes from the licensed game
-// data: the world is the world tool's test fixtures (tests/tools/import_fixtures/), the database import-source's
+// data: the world is the world tool's test fixtures (tests/tools/cpp/world_fixture.h), the database import-source's
 // synthetic rows.
 //
 //   DIR/AGENTS.md, DIR/docs/   the only instructions: the migration guide and the documents it links to
@@ -21,6 +21,7 @@
 // Exit code 0 when the sandbox is made, 1 when it cannot be, 2 for wrong arguments.
 #include "ImportSource.h"
 #include "Migration.h"
+#include "world_fixture.h"
 
 #include "Archive.h"
 
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <set>
 
 namespace verity::flows::migration {
@@ -189,17 +191,11 @@ std::string SandboxIni(int port)
 
 void WriteFixtureWorlds(const fs::path& repo, const fs::path& folder)
 {
-    const tools::Environment env = tools::CurrentEnvironment();
-    const std::optional<fs::path> python = tools::FindPython(env);
-    if (!python) {
-        throw FlowError("the world fixtures need Python (VERITY_PYTHON, or python on PATH)");
-    }
-    ToolOptions options;
-    options.folder = repo;
-    const ToolRun done = RunTool(
-        {Utf8(*python), "-I", Utf8(repo / "tests" / "tools" / "import_fixtures" / "world.py"), Utf8(folder)}, options);
-    if (done.code != 0) {
-        throw FlowError("the world fixtures: exit " + std::to_string(done.code) + ": " + done.out + done.err);
+    try {
+        worldfixture::MakeEoserv(folder / "eoserv", "eoserv", repo / "tests" / "fixtures" / "import" / "quests");
+        worldfixture::MakeBase(folder / "base");
+    } catch (const std::exception& error) {
+        throw FlowError(std::string("the world fixtures: ") + error.what());
     }
 }
 
