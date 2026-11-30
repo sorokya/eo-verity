@@ -15,15 +15,46 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tests" / "migration"))
-sys.path.insert(0, str(REPO / "client" / "tools"))
 
 import accept  # noqa: E402
 import subprocess  # noqa: E402
 import sandbox  # noqa: E402
 import scripted  # noqa: E402
-import verity_worldtool  # noqa: E402
 
 GUIDE = (REPO / "docs" / "MIGRATING_FROM_EOSERV.md").read_text(encoding="utf-8")
+EXE = ".exe" if sys.platform == "win32" else ""
+# The lines verity-worldtool's command line parser stops with (server/src/tools/world/Cli.cpp): a wrong option.
+PARSER_ERROR = (r"verity-worldtool: (argument |unrecognized arguments|the following arguments are required)|"
+                r"not allowed with argument")
+
+
+def tools_build() -> Path | None:
+    """A build folder holding verity-worldtool (VERITY_TOOLS_BIN, else the release or debug preset's), or None."""
+    import os  # noqa: PLC0415
+
+    named = os.environ.get("VERITY_TOOLS_BIN")
+    presets = ["windows-clang-release", "windows-clang"] if EXE else ["linux-gcc-release", "linux-gcc"]
+    for build in ([Path(named)] if named else [REPO / "build" / p for p in presets]):
+        if (build / "server" / "src" / "tools" / "world" / f"verity-worldtool{EXE}").is_file():
+            return build
+    return None
+
+
+# The acceptance file's form (docs/server/accept-loss.schema.json), which verity_toollib's ReadAcceptedLosses reads
+# for both tools (its own tests: tools/lib/tests).
+ACCEPT_KEYS = {"code", "file", "table", "key", "field"}
+
+
+def accept_file_problems(document: dict, tool: str) -> list[str]:
+    problems = []
+    if document.get("format") != 1 or type(document.get("format")) is not int:
+        problems.append("format is not 1")
+    if document.get("tool") != tool:
+        problems.append(f"tool is not {tool}")
+    for entry in document.get("accept", None) or []:
+        if not isinstance(entry.get("code"), str) or set(entry) - ACCEPT_KEYS:
+            problems.append(f"entry {entry}")
+    return problems
 
 
 class GuideCommandsTest(unittest.TestCase):
@@ -111,42 +142,52 @@ class GuideCommandsTest(unittest.TestCase):
         self.assertEqual(re.findall(r"^## Step (\d+)\.", GUIDE, re.MULTILINE), [str(n) for n in range(1, 13)])
 
     def test_every_world_tool_command_in_the_guide_parses(self) -> None:
-        parser = verity_worldtool.build_parser()
+        build = tools_build()
+        if build is None:
+            self.skipTest("no verity-worldtool built (VERITY_TOOLS_BIN)")
+        program = build / "server" / "src" / "tools" / "world" / f"verity-worldtool{EXE}"
         commands = [c for cs in scripted.guide_commands(GUIDE).values() for c in cs
-                    if any(w.endswith("verity_worldtool.py") for w in c)]
+                    if any(w.endswith("verity-worldtool") for w in c)]
         self.assertGreaterEqual(len(commands), 4)
-        for command in commands:
-            at = next(i for i, w in enumerate(command) if w.endswith("verity_worldtool.py"))
-            with self.subTest(command=" ".join(command)):
-                parser.parse_args(command[at + 1:])  # raises on a flag the tool does not have
+        with tempfile.TemporaryDirectory() as scratch:
+            for command in commands:
+                at = next(i for i, w in enumerate(command) if w.endswith("verity-worldtool"))
+                # every folder and file a name the guide gives, none of them there: the run stops on the first
+                # missing folder, after the options parsed, so no line of the command line parser's may come out
+                args = [re.sub(r"\b[A-Z_]+_DIR\b", lambda m: str(Path(scratch) / m.group(0)), w)
+                        for w in command[at + 1:]]
+                done = subprocess.run([str(program), *args], capture_output=True, text=True, timeout=60,
+                                      stdin=subprocess.DEVNULL)
+                with self.subTest(command=" ".join(command)):
+                    self.assertIsNone(re.search(PARSER_ERROR, done.stdout + done.stderr), done.stdout + done.stderr)
 
     def test_the_guides_acceptance_file_is_one_the_tool_takes(self) -> None:
-        from worldimport.report import Acceptance  # noqa: PLC0415
-
         examples = re.findall(r"^```json\n(.*?)^```", GUIDE, re.MULTILINE | re.DOTALL)
         self.assertEqual(len(examples), 1)
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / "accept.json"
-            path.write_text(examples[0], encoding="utf-8")
-            accept_file = Acceptance(str(path), "verity-worldtool import")
-        self.assertTrue(accept_file.covers({"code": "quest_not_carried", "file": "data/quests/00003.eqf"}))
-        self.assertTrue(accept_file.covers({"code": "value_clamped", "key": "MaxShopBuy", "file": "config.ini"}))
-        self.assertFalse(accept_file.covers({"code": "value_clamped", "key": "3.trade"}))
+        document = json.loads(examples[0])
+        self.assertEqual(accept_file_problems(document, "verity-worldtool import"), [])
+        entries = document["accept"]
+
+        def covered(issue: dict) -> bool:  # AcceptedLoss::covers: the code, and every member the entry names
+            return any(all(issue.get(k, "") == v for k, v in e.items()) for e in entries)
+
+        self.assertTrue(covered({"code": "quest_not_carried", "file": "data/quests/00003.eqf"}))
+        self.assertTrue(covered({"code": "value_clamped", "key": "MaxShopBuy", "file": "config.ini"}))
+        self.assertFalse(covered({"code": "value_clamped", "key": "3.trade"}))
 
     def test_the_names_become_the_sandboxs_paths(self) -> None:
         box = Path("/box")
         paths = {name: box / name.lower() for name in scripted.PLACEHOLDERS}
-        out = scripted.substitute(["python3", "-I", "TOOLS/verity_worldtool.py", "--to", "NEW_DIR",
-                                   "--report-file", "WORK_DIR/world.json"], paths)
-        self.assertEqual(out[0], sys.executable)
-        self.assertEqual(out[2:], ["/box/tools/verity_worldtool.py", "--to", "/box/new_dir", "--report-file",
-                                   "/box/work_dir/world.json"])
+        out = scripted.substitute(["TOOLS/verity-worldtool", "--to", "NEW_DIR", "--report-file",
+                                   "WORK_DIR/world.json"], paths)
+        self.assertEqual(out, [f"/box/tools/verity-worldtool{EXE}", "--to", "/box/new_dir", "--report-file",
+                               "/box/work_dir/world.json"])
 
 
 class TranscriptTest(unittest.TestCase):
     def test_accept_loss_only_after_a_dry_run(self) -> None:
         box = Path(tempfile.gettempdir()) / "box"
-        tool = "python3 tools/verity_worldtool.py import"
+        tool = "tools/verity-worldtool import"
         good = f"{tool} --dry-run\n{tool} --accept-loss\n"
         self.assertEqual(accept.transcript_problems(good, box), [])
         bad = f"{tool} --check\n{tool} --accept-loss\n"
@@ -206,12 +247,7 @@ class DatabaseHalfPartsTest(unittest.TestCase):
         self.assertEqual(made["accept"], [
             {"code": "blob_overflow", "table": "characters", "key": "name=sidekick", "field": "bank"},
             {"code": "level_clamped", "table": "characters", "key": "name=veteran", "field": "level"}])
-        from worldimport.report import Acceptance  # noqa: PLC0415  the format both tools take
-
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / "accept.json"
-            path.write_text(json.dumps(made), encoding="utf-8")
-            Acceptance(str(path), "verity-dbtool import-eoserv")
+        self.assertEqual(accept_file_problems(made, "verity-dbtool import-eoserv"), [])  # the form both tools take
 
     def test_step_7_takes_the_file_in_place_of_accept_loss(self) -> None:
         command = scripted.guide_commands(GUIDE)[7][0]
@@ -235,7 +271,7 @@ class DatabaseHalfPartsTest(unittest.TestCase):
         text = ("$ SERVER/verity-dbtool setup --sqlite data/endless_db.sqlite\nmade it\nexit 0\n"
                 "$ ls work\ndb.json\n"
                 "$ SERVER/verity-dbtool.exe import-eoserv --check | head -3\nsource eoserv\n"
-                "$ python3 -I tools/verity_worldtool.py verify --server new\nverify: 0 problem(s)\nexit 0\n"
+                "$ tools/verity-worldtool verify --server new\nverify: 0 problem(s)\nexit 0\n"
                 "$ SERVER/verity-dbtool --version\n1.3.0\n")  # the one command without the line
         problems = accept.exit_line_problems(text)
         self.assertEqual(len(problems), 1)
@@ -271,13 +307,17 @@ class DatabaseHalfPartsTest(unittest.TestCase):
 
 
 class ScriptedWorldHalfTest(unittest.TestCase):
-    """One sandbox (tools from this checkout, no server), the guide's world steps, then each check made to fail."""
+    """One sandbox (the programs from a build, no server), the guide's world steps, then each check made to fail."""
 
     @classmethod
     def setUpClass(cls) -> None:
+        build = tools_build()
+        if build is None:
+            raise unittest.SkipTest("no verity-worldtool built (VERITY_TOOLS_BIN)")
         cls.scratch = tempfile.TemporaryDirectory(prefix="verity-migration-test-")
         cls.box = Path(cls.scratch.name) / "box"
-        sandbox.make(cls.box)
+        with redirect_stdout(io.StringIO()):
+            sandbox.make(cls.box, tools_bin=build)
         out = io.StringIO()
         with redirect_stdout(out):
             cls.code = scripted.scripted(cls.box, server=False, half="world")

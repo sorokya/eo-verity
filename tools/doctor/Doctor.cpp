@@ -286,11 +286,6 @@ std::vector<Result> Checks(const Probe& p)
 {
     std::vector<Result> results;
     results.push_back(PythonCheck(p, {3, 10}, "Python", "(needs at least 3.10)", false));
-    // The world tool reads REOSERV's Config.toml with tomllib (3.11); the rest of the repository needs 3.10.
-    results.push_back(PythonCheck(p, {3, 11}, "Python 3.11 for verity_worldtool.py import --source reoserv",
-                                  "(REOSERV's Config.toml is read with tomllib, from 3.11; every other import runs on "
-                                  "3.10)",
-                                  true));
     const Parts builds{"server", "client-native", "client-web", "release"};
     results.push_back(Tool(p, "CMake", builds, "cmake", {3, 28},
                            kWindows ? "winget install Kitware.CMake"
@@ -434,8 +429,8 @@ const std::vector<Input>& Inputs()
         {"VERITY_GAME_DATA",
          "a folder laid out as the 0.0.28 archive: GameClient/src (the client's data and source) and GameServer/src "
          "(the server's data and source), your own copy",
-         "the client and server source ledgers and the inventory are skipped by the gates; verity-assets needs --from; the "
-         "browser flows and the server's live stages need the game data"},
+         "the client and server source ledgers and the inventory are skipped by the gates; verity-assets needs "
+         "--from; the browser flows and the server's live stages need the game data"},
         {"VERITY_ARCHIVE_03", "the archived 0.3.29K client's GameClient/src, your own copy",
          "the 0.3.29K halves of the client's inventory and ledger stages are skipped"},
         {"VERITY_GAME_DATA_03", "the 0.3.29K release's files, your own copy (verity-assets --update)",

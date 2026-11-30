@@ -10,7 +10,7 @@ Both use the same sandbox, and both are judged by the same checks.
 
 | file | what it does |
 |---|---|
-| `sandbox.py` | makes the sandbox: the tools and server packages (or the same files from a checkout), a sample EOSERV install with its world and its SQLite database (`eoserv/database.sdb`), a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic (`tests/tools/import_fixtures/`) |
+| `sandbox.py` | makes the sandbox: the tools and server packages (or the same files from a build and this checkout), a sample EOSERV install with its world and its SQLite database (`eoserv/database.sdb`), a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic (`tests/tools/import_fixtures/`) |
 | `PROMPT.md` | the fixed prompts, word for word |
 | `scripted.py` | runs the guide's own commands, taken from its text, in the guide's order, then `accept.py` |
 | `accept.py` | the checks, on a sandbox after the move, whoever made it |
@@ -34,13 +34,16 @@ Both halves are in place:
 - **Every step:** every world-tool and `verity-dbtool` command must end with its `exit N` line, in the scripted run
   and in an agent's transcript.
 
-The database half needs `tests/tools/import_fixtures/db.py`, the database import's own fixture builder. Without it
-the sandbox holds the world only, and the output says so.
+The tools come from a build (`--tools-bin`, the build folder: its `verity-worldtool`, `verity-assets`,
+`verity-soundfont` and `verity-egfpatch`) or from the tools package (`--tools-package`). The database half needs
+`verity-flow import-source`, the database import's own fixture builder, from the `--tools-bin` build. Without it the
+sandbox holds the world only, and the output says so.
 
 ## The scripted run
 
 ```
-python -I tests/migration/sandbox.py --out SANDBOX --server-bin build/windows-clang-release/server
+python -I tests/migration/sandbox.py --out SANDBOX --tools-bin build/windows-clang-release \
+    --server-bin build/windows-clang-release/server
 python -I tests/migration/scripted.py --sandbox SANDBOX
 ```
 

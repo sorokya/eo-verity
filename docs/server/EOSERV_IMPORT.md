@@ -204,7 +204,9 @@ counterpart: the original's commands have fixed levels [code: Packets.cpp, `Admi
 | EO Verity, argon2id | Argon2id PHC (libsodium), same defaults | the original's sanitised password: lower-case, 21 characters dropped | CONFIG.md, Security; [code: Packets.cpp:6159, Mysqlcontrols.cpp:380-394] |
 
 The salt sits in the source server's config, not its database. The importer reads it from the source folder
-(`config/server.ini` and any `INCLUDE` it names; etheos also `ETHEOS_PASSWORDSALT`), or from `--salt-file`.
+(`config/server.ini` and any `INCLUDE` it names; etheos also `ETHEOS_PASSWORDSALT`), or from `--salt-file`. A source
+config with no PasswordSalt uses EOSERV's default, `ChangeMe`, as EOSERV did; the import warns on stderr and reports
+it as `defaulted` (table `config`, field `PasswordSalt`).
 
 ### 2.2 The problem
 
@@ -238,6 +240,10 @@ hash can be checked against the sanitised text.
    import row is deleted at the next start-up. From then on the account is an ordinary argon2id account.
 4. **On failure**, the normal reply follows: wrong password.
 
+The carried password stays in the server's memory until the account's hash is written. A first login refused after
+the password check (banned, online already, a second connection) writes no hash, and the next login is checked
+against the carried value again.
+
 Why this is safe:
 
 - the database never holds a fast hash: SHA-256 values are wrapped at import;
@@ -262,6 +268,8 @@ Needed pieces:
 | REOSERV: a value that is not an Argon2id PHC string ("the stored value is not an Argon2id PHC string"); a SHA-256 value that is not a hex digest; an etheos version-2 value that is not a bcrypt string (60 characters: `$2a$`, `$2b$` or `$2y$`, a cost of 04 to 31, then bcrypt's base64); an etheos `password_version` other than 1 or 2 | `password_reset_required`, with no carried row; `detail` says which |
 | etheos bcrypt where salt + username is 72 bytes or more | bcrypt reads only 72 bytes, so the source accepted any password. Not carried: `password_reset_required`, "PasswordSalt and the account name fill the 72 bytes bcrypt reads, so the source server accepted any password for this account" |
 | a password that sanitises to nothing (for example only `#` and `'`) | the check succeeds but no hash is written, because an empty hash would accept any password made of such characters; the carried value is kept and the account stays `password_reset_required` |
+| an EOSERV or etheos account stored under a name other than the one its password was hashed over (cut, or changed by the original's sanitiser) | `password_reset_required` |
+| a carried value that asks more of a login than a bcrypt cost of 16, or Argon2id over 1 GiB of memory or 10 passes; a PasswordSalt, or a REOSERV value or name, over 255 bytes | `password_reset_required`: the login checks the value on the server's thread, and `endl_import_passwords` would cut what is over 255 bytes |
 | an account with no usable source value | `password_reset_required`; the operator sets a password with a new `verity-dbtool set-password`, which reads it only from stdin or `VERITY_SET_PASSWORD_FILE` |
 
 **SeoseCompat (decided: not carried).** EOSERV's `SeoseCompat = yes`, for databases converted from Seose, stores
@@ -301,6 +309,10 @@ A character with no Windows-1252 form becomes `?` and is reported (`text_unmappa
 Names over 12 letters are imported with a warning: a 0.0.28 player cannot type them (a 0.3.29K player can type 14
 with `[v03] name_max_length`). Two names that are equal once case and trailing spaces are ignored are an error,
 because the original's `_ci` comparison would merge them (SCHEMA.md).
+
+Names are compared as the original stores them: 16 characters of an account or character name, 3 of a guild tag,
+24 of a guild name, ignoring case and trailing spaces. A guild left out this way leaves its members
+`guild_missing`.
 
 ### 3.3 Ranges
 
@@ -360,7 +372,7 @@ must carry the same files:
 
 1. The world import writes `client-overlay/pub/` and `client-overlay/maps/` beside the server folder, byte-identical
    to the server's.
-2. A new `assets.py --overlay DIR` lays those files over `--from` before it builds the site (and the map index).
+2. A new `verity-assets --overlay DIR` lays those files over `--from` before it builds the site (and the map index).
 3. `verity-worldtool verify --server <folder> --site <assets folder>` compares every part and map, byte for byte.
 
 Custom graphics (new `gfx*.egf` bitmaps for added items) are the operator's to add to the client folder. Phase 1 does
@@ -493,11 +505,11 @@ licensed game data: they must never be test fixtures or ship with EO Verity (AGE
 The world runs first because the database import needs its tables: home name to inn index, quest ids and state
 indexes. Without `--world-map`, homes become 0 and all quest progress is dropped, both reported.
 
-**Where the world tool lives.** `verity-worldtool` is a Python 3 script (`client/tools/verity_worldtool.py`,
-standard library only), shipped in the tools package beside `assets.py`. Its work is file parsing (INI, TOML, a small
-RON and EQF reader, binary pubs), which needs no server code, and operators already run Python for the site's assets
-(OPERATING.md, "Releases"). The database import stays in C++ in `verity-dbtool`: it needs the `Db` backends, the
-MySQL dialect and the password code. (Decided, [section 12](#12-decisions).)
+**Where the world tool lives.** `verity-worldtool` is a program (`server/src/tools/world/`), shipped in the
+tools package beside `verity-assets`. Its work is file parsing (INI, TOML, a small RON and EQF reader, binary pubs),
+which needs no server code: it shares only `tools/lib` (verity_toollib: the issue codes, the report, the acceptance
+file, owner-only files) with `verity-dbtool`. The database import stays in `verity-dbtool`: it needs the `Db`
+backends, the MySQL dialect and the password code. (Decided, [section 12](#12-decisions).)
 
 ### 8.2 verity-dbtool import-eoserv
 
@@ -527,14 +539,21 @@ verity-dbtool import-eoserv [--source eoserv|etheos|reoserv] --from SOURCE (--so
 | `--boards-to` | REOSERV only (with EOSERV or etheos, exit 2), and only a real import: writes the source's `board_posts` as the original's message boards file, normally the new folder's `pub/dbb001.ebf` (1.7). The admin board is not carried, for privacy: its posts are staff-only reports and requests that any player could read in the original. Its number is `[board] admin_board` in `config/Config.toml`, then `config/Config.local.toml`, under `--source-dir`; without it, REOSERV's default 5. The file goes to `FILE.partial` and is renamed once the target is written. Exit 4, before anything is written, when FILE holds posts (only the original's own empty boards file is replaced), when FILE's folder is missing, or when the server folder's `logs/` changed in the last 10 minutes. The same import again with `--boards-to` is exit 4, and the note says to give `--replace` |
 | `--resume` | MariaDB: continues an interrupted load (8.4) |
 
+**Dumps.** A dump's rows are read from its INSERT and REPLACE INTO statements (mysqldump `--replace`). A dump with
+UPDATE, DELETE, TRUNCATE, LOAD, CALL or HANDLER is refused (exit 5). A dump is read by its statements' words, never
+by text inside a name, a string or a comment. An INSERT that names only some of its table's columns is refused
+(exit 5): mysqldump `--complete-insert` names them all, and the others would take defaults the dump does not hold. A
+value with a character set introducer (`_binary '...'`, a dump made without `--hex-blob`) is refused, saying to make
+the dump with `--hex-blob`.
+
 ### 8.3 verity-worldtool
 
 ```
-python3 verity_worldtool.py import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
-                                   --to NEW_DIR [--quests translate|skip] [--write-config [--write-port]]
-                                   [--check | --dry-run] [--report json] [--report-file FILE] [--work-dir DIR]
-                                   [--accept-loss | --accept-loss-file FILE]
-python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
+verity-worldtool import --source eoserv|etheos|reoserv --from SOURCE_DIR --base GAMESERVER_DIR
+                        --to NEW_DIR [--quests translate|skip] [--write-config [--write-port]]
+                        [--check | --dry-run] [--report json] [--report-file FILE] [--work-dir DIR]
+                        [--accept-loss | --accept-loss-file FILE]
+verity-worldtool verify --server DIR [--site ASSETS_DIR]
 ```
 
 - `--dry-run` writes the whole world into a scratch folder and runs `verify` on it, losses or not, then deletes it,
@@ -564,7 +583,7 @@ python3 verity_worldtool.py verify --server DIR [--site ASSETS_DIR]
 | target empty | import |
 | target holds this same import (same source fingerprint, tool version and options; kept in `endl_import_runs`) | nothing to do, exit 0 |
 | target holds anything else | exit 4, unless `--replace`, or `--merge` (below) |
-| `--merge` into a target with rows | the source after the target's rows, refused on a name clash (8.2). The fingerprint carries the merge, so the same merge again is nothing to do, exit 0 |
+| `--merge` into a target with rows | the source after the target's rows, refused on a name clash (8.2), and refused (exit 4) before any write when its idents would pass 2147483647, the original's INT columns. The fingerprint carries the merge, so the same merge again is nothing to do, exit 0 |
 | SQLite target | one transaction: all or nothing, so there is nothing to resume |
 | MariaDB target | the original's tables are MyISAM (`server/sql/schema.mysql.sql`), without transactions. The import builds a complete SQLite staging file first, then loads it in batches by `ident` range, recording each finished batch in `endl_import_runs`. A batch is deleted and inserted again by range, so loading it twice gives the same rows. After a crash, `--resume` continues from the last finished batch; without it the command stops with exit 6 |
 
@@ -576,6 +595,17 @@ An interrupted MariaDB merge resumes only with `--merge --resume`, from its stag
 file holds the rows as they were moved against the target as it was, and the batch load never deletes below its
 first key, where the target's own rows are. Without the file, `--resume` is refused and the report names the backup:
 restore the target from it, then merge again.
+
+A `--resume` takes no new backup: the interrupted run's backup holds the target as it was before the import. Give the
+same `--backup` again (the file, or one in its folder), so the staging file is found and its rows are loaded as they
+are; the note of a stopped load names that backup. `--replace` empties the target before it loads, even a target
+with no rows, and an interrupted run's record goes with the rows: no later import finds it waiting.
+
+The default backup is `backups/import-<UTC time>.sql` or `.sqlite`; an import in the same second as another takes
+`-2`, `-3`, and so on.
+
+Every import that writes accounts, and `set-password`, clears the reconnect tokens (`endl_resume_tokens`), so no
+token can reach a newly imported account.
 
 ```
 CREATE TABLE endl_import_runs (run_id INTEGER PRIMARY KEY, source VARCHAR(16), fingerprint CHAR(64),
@@ -621,8 +651,13 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 
 - The report never holds a password, a hash, a salt or an e-mail address. It does hold account and character names,
   since the operator needs them, so it is written owner-only: made anew, with mode 0600 on POSIX and a protected
-  access list allowing only the current user on Windows. Both tools do the same (OwnerOnlyFile.cpp,
-  worldimport/owneronly.py); the world tool's `import/server.ini.proposed` is written the same way.
+  access list allowing only the current user on Windows. Both tools do the same
+  (`tools/lib/src/OwnerOnlyFile.cpp`); the world tool's `import/server.ini.proposed` is written the same way.
+- The databases an import makes hold accounts, password values and e-mail addresses: the backup (SQLite
+  `VACUUM INTO`, or the MariaDB `.sql`), the MariaDB staging file, and the scratch databases of `--dry-run` and
+  verify-import. Each is created owner-only in the same way before its first row.
+- Every string in the report is UTF-8: names and details are converted from the source's encoding (Windows-1252 for
+  an EOSERV or etheos database, unless a dump says utf8). An `--accept-loss-file` names them in that UTF-8 form.
 - `passwords` counts the carried values per scheme (`eoserv-sha256`, `etheos-bcrypt`, `reoserv-argon2id`) and
   those that need a reset (`reset_required`).
 - `verity-worldtool` writes the same envelope, with `counts` per file kind and `quests` per class. Its news file
@@ -636,9 +671,12 @@ The server reads `endl_import_passwords` once, at start-up, and never reads `end
 | code | severity | |
 |---|---|---|
 | `schema_unknown`, `duplicate_name`, `source_unreadable` | error | stops the run (a `--merge` name clash with exit 4) |
-| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, `board_post_dropped`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
+| `blob_overflow`, `text_truncated`, `text_unmappable`, `field_dropped`, `level_clamped`, `guild_missing`, `quest_progress_dropped`, `quest_counter_reset`, `drop_odds_changed`, `inn_index_conflict`, `value_clamped`, `character_orphaned`, `ban_hdid_not_carried`, `source_missing`, `source_empty`, `board_post_dropped`, and the `*_not_carried` codes of [section 13](#13-not-carried-over) | loss | needs `--accept-loss`, or an `--accept-loss-file` that lists it |
 | `over_slot_limit`, `name_too_long_for_client`, `home_unknown`, `item_unknown`, `password_reset_required`, `part_too_large_to_send` | warning | |
 | `ban_expired_skipped`, `quest_approximate`, `defaulted`, `vendor_id_assigned`, `base_stats_estimated`, `drop_odds_kept` | info | |
+
+`value_clamped` is also given for a number column whose value is not a whole number (`12abc`, or past 64 bits): it
+is read as its leading number and keyed `row=N` (the source row, from 1), its column as `field`.
 
 **Accepting losses.** Both tools take `--accept-loss-file FILE` in place of `--accept-loss`, so an operator can accept
 losses ahead of an unattended run. The file is the operator's, never the tool's or an agent's. Its schema is
@@ -667,8 +705,9 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
 - Every covered loss stays in the report, marked `"accepted": true` with its `"accepted_entry"`, and the report
   gains `"accepted_by": "<file>"` at its top level.
   When some losses are not covered, it also gains `uncovered`: one item per loss, with its `code` and whichever of
-  `file`, `table`, `key` and `field` it has. An entry that names a field an issue lacks covers none of those
-  issues (the database import's issues name no `file`).
+  `file`, `table`, `key` and `field` it has. A member an issue lacks is empty text: an entry that names it with
+  a value covers none of those issues, and one that names it as `""` covers them (the database import's issues name
+  no `file`).
 
 ### 8.6 Exit codes
 
@@ -679,7 +718,7 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
 | 2 | wrong arguments or settings (as `verity-server`, CONFIG.md "Start-up checks") |
 | 3 | losses found and `--accept-loss` not given; check and dry run return it too, so a script or agent sees it |
 | 4 | the target is not ready: it has rows (without `--replace` or `--merge`), `password_hash` is `legacy`, the column is missing, or the server is MySQL 8; or a `--merge` name clash (`duplicate_name`) |
-| 5 | the source is not recognised, or its schema version is not supported |
+| 5 | the source is not recognised, or its schema version is not supported; a source folder's config.ini whose REQUIRE or INCLUDE names a file that is not there, or includes itself (EOSERV's Config::Read refuses it); a REOSERV `config/Config.toml` or `Config.local.toml` that is not valid TOML (a `[board] admin_board` that is not a whole number is exit 1); a dump statement 8.2 refuses |
 | 6 | an interrupted MariaDB load is waiting: rerun with `--resume` |
 
 ### 8.7 The dry run, as an operator sees it
@@ -696,6 +735,11 @@ warning      3   name_too_long_for_client 2, over_slot_limit 1
 nothing written (dry run). To import with these losses: add --accept-loss
 exit 3
 ```
+
+A `--dry-run` stages the rows as the target takes them, but each EOSERV password value is a placeholder of the
+Argon2id value's form and length, not the value itself: the dry run never loads them, so it does not spend
+Argon2id's time on every account. A `--resume` whose staging file is there converts the source again for the report,
+with the same placeholders; the rows it loads are the staged ones.
 
 ### 8.8 verity-dbtool verify-import
 
@@ -739,7 +783,10 @@ verity-dbtool setup --mysql --host db --port 3306 --database endless_db --user v
                     --admin-user root [--check] [--write-config config/verity.ini]
 ```
 
-**SQLite.** The same as `init`. A file that is already there is checked, not changed.
+**SQLite.** The same as `init`. A file that is already there is checked, not changed. `setup --sqlite` (and
+`verity-dbtool init`) creates the database owner-only: it holds the accounts and their password values. Run the
+server as the same user; for another user, give it access as CONFIG.md's `sqlite_path` says (`chown` on Linux,
+`icacls <file> /grant "<user>:(M)"` on Windows).
 
 **MariaDB**, as the admin user (password from `VERITY_SETUP_ADMIN_PASSWORD` or `..._FILE`, never an argument):
 
@@ -751,10 +798,11 @@ verity-dbtool setup --mysql --host db --port 3306 --database endless_db --user v
    `_ci` (SCHEMA.md).
 3. Create the tables from `server/sql/schema.mysql.sql`, add `password_hash`, and create `endl_resume_tokens` and
    the two import tables, so the server never needs DDL rights.
-4. Create the user with `VERITY_DB_PASSWORD` or `..._FILE`, or a generated password written to a new 0600 file.
-   Grant SELECT, INSERT, UPDATE and DELETE on `endless_db.*` and nothing else. For that to be enough, the server's
-   start-up must skip `CREATE TABLE IF NOT EXISTS endl_resume_tokens` when the table is there, since MariaDB checks
-   the CREATE right before it checks existence [inferred; a small change in `server/src/resume/`, with its test].
+4. Create the user with `VERITY_DB_PASSWORD` or `..._FILE`, or a generated password, written to a new 0600 file
+   after the user is created; if the file cannot be written, the user is dropped. Grant SELECT, INSERT, UPDATE and
+   DELETE on `endless_db.*` and nothing else. For that to be enough, the server's start-up must skip
+   `CREATE TABLE IF NOT EXISTS endl_resume_tokens` when the table is there, since MariaDB checks the CREATE right
+   before it checks existence [inferred; a small change in `server/src/resume/`, with its test].
 5. With `--write-config`, add the `[database]` lines (never the password) and `[security] password_hash = argon2id`
    to the settings file, and only keys that are missing.
 
@@ -815,7 +863,7 @@ volumes:
 
 No real player data and no licensed game data, ever.
 
-- `tests/tools/import_fixtures/` (run with `python -I`) builds each source's database from the public schema:
+- `verity-flow import-source` (`tools/flows/ImportSource.cpp`) builds each source's database from the public schema:
   EOSERV `install.sql` and upgrades (zlib licence), etheos `install.sql` (zlib), REOSERV `data/migrations` (MIT). It
   keeps each schema version the importer recognises, and records their notices in `THIRD_PARTY_NOTICES.md`. The rows
   are synthetic, seeded, and include every edge case of section 3 and 1.3.
@@ -835,7 +883,7 @@ No real player data and no licensed game data, ever.
 | the password schemes | `tests/server/security/import_password_test.cpp` | each scheme accepts the right password and refuses a wrong one; the 72-byte bcrypt case is refused at import |
 | the login | `tests/server/world/import_login_test.cpp` (the whole server in process) | an imported account logs in with its source password typed in mixed case; after that `password_hash` is set, the import row is gone, and the lower-case form logs in; a wrong password is refused at both steps. Fails without A-IMPORTPW |
 | setup | `tests/server/db/setup_test.cpp` (MariaDB half with `VERITY_TEST_MYSQL`) | the grants, idempotency, the MySQL 8 refusal through a fake connection |
-| CLI | `server/tools/dbtool_flow.py` | every exit code in 8.6, `--check` and `--dry-run` write nothing (the target's bytes are unchanged), the backup exists before the first write, a second run is a no-op |
+| CLI | `verity-flow dbtool` | every exit code in 8.6, `--check` and `--dry-run` write nothing (the target's bytes are unchanged), the backup exists before the first write, a second run is a no-op |
 | world tool | `tests/tools/test_worldtool.py` (unittest) | re-split parts pass `Versions.cpp`'s check, every INI line form, every quest class, `verify` finds a changed byte |
 
 ### 10.3 Round trip
@@ -843,10 +891,10 @@ No real player data and no licensed game data, ever.
 `verity-dbtool verify-import` (8.8) reads the source again and the target, maps each source row, and compares it
 field by field. Every difference must be one the report named. It runs in the developer suite
 (`import_command_test`: an empty target, the import, a changed field, a password, an extra row) and in
-`server/tools/dbtool_flow.py`, from SQLite and dump sources; the MariaDB half runs with `VERITY_TEST_MYSQL`.
+`verity-flow dbtool`, from SQLite and dump sources; the MariaDB half runs with `VERITY_TEST_MYSQL`.
 `verify-import --merge` is tested the same way: with no record of a merge, a merge that matches, a changed merged
 field named, a change to the target's own rows not compared, and plain `verify-import` on the merged target exit 1;
-a resumed MariaDB merge verifies, and `dbtool_flow.py` verifies its merge.
+a resumed MariaDB merge verifies, and `verity-flow dbtool` verifies its merge.
 
 For the world: the parts joined again equal the source's records; each server pub parsed by its loader's layout
 equals the INI it came from; each translated quest, loaded by the original's quest engine inside the in-process
@@ -912,7 +960,7 @@ The author's decisions on the three open questions in this design's first draft:
 |---|---|---|
 | passwords after the first login | **The original's rule:** case-insensitive, the characters `' % [ * ] ( , ) & { # } " : ; = / \` ignored, and the original's length. The source hash is checked once and then replaced (2.3) | A-IMPORTPW; MIGRATING_FROM_EOSERV.md says it plainly, with the notice below |
 | EOSERV-only features | **Stay faithful.** 1.3.0 builds no EQF engine, arenas, formulas, race spawns or timed bans. Each is a loss with its own issue code ([section 13](#13-not-carried-over)) | both tools' reports |
-| the world tool's language | **Python, in the tools package, beside `assets.py`** (`client/tools/verity_worldtool.py`). The database import stays in C++ in `verity-dbtool` | 8.1, 8.3 |
+| the world tool's language | **C++, a program in the tools package** (`verity-worldtool`, `server/src/tools/world/`), beside `verity-assets`, as `verity-dbtool` is | 8.1, 8.3 |
 
 The notice the migration guide gives operators to pass on:
 
@@ -941,6 +989,7 @@ Every row is a loss: the import names it in its report, and stops with exit 3 un
 | reports, command audit, sessions, history | all | `table_not_carried` | no such table (1.7) |
 | text over the original's columns, or outside Windows-1252 | all | `text_truncated`, `text_unmappable` | the columns' sizes and latin1 (3.1) |
 | lists over the original's blob space | all | `blob_overflow` | two 255-byte columns (1.3) |
+| the source's accounts table has columns but no rows: the import would write none | all | `source_empty` | nothing to carry |
 | a character whose `account` is NULL or names no account (the entry names the character and that value) | EOSERV, etheos | `character_orphaned` | `endl_characters.ident_account` must name an account; EOSERV keeps only an index on `characters.account` ([E] `install.sql`) |
 | a permanent ban on a hardware id alone (no `ip`, no `username`): no banlist row is written (never a wildcard row) and no account is banned; the entry lists the hdid, the setter and the imported accounts whose `serial_h` is that hdid, for the operator to ban on purpose | EOSERV, etheos | `ban_hdid_not_carried` | a ban row needs a dotted ip: an empty one throws in Banned::AddBan and is dropped, a different first ip part skips the row whatever the hdid, and `*.*.*.*` would ban every client [code: Banned.cpp:41-75, 150-153] |
 | a file the source's own settings count but do not have: a map from 1 to `Maps` missing from its maps folder (the entry names the file; the map is empty in the new world) | EOSERV, etheos | `source_missing` | the original loads each map from 1 to `maxmaps`, and a missing file is an empty map |
@@ -967,8 +1016,9 @@ report listed.
 
 ## 14. Delivery steps
 
-Two components were built side by side: the database import in `verity-dbtool` (C++, steps D1 to D4) and the world
-tool (Python, in the tools package, steps W1 to W3). No file belongs to both. Each step ends with
+Two components were built side by side: the database import in `verity-dbtool` (steps D1 to D4) and the world
+tool (`verity-worldtool`, in the tools package, steps W1 to W3). No file belongs to both but the shared tools library
+(`tools/lib`). Each step ends with
 `verity-test` green, the gates its files touch (AGENTS.md, "Done means"), and its docs.
 
 ### 14.1 Contracts between the two tools
@@ -1028,8 +1078,8 @@ These are fixed. A change updates this document first, and both tools with it.
 | `docs/server/import-report.schema.json` (new) | the shared envelope |
 | `THIRD_PARTY_NOTICES.md` | crypt_blowfish; the source schemas the database fixtures copy |
 | new tests: `tests/server/db/import_eoserv_test.cpp`, `import_reoserv_test.cpp`, `setup_test.cpp`, `tests/server/security/import_password_test.cpp`, `tests/server/world/import_login_test.cpp`, `import_quest_test.cpp` | 10.2, 10.3 |
-| `server/tools/dbtool_flow.py` | the CLI flow |
-| `tests/tools/import_fixtures/db.py`, `tests/fixtures/import/db/` (new) | the database fixtures |
+| `verity-flow dbtool` | the CLI flow |
+| `tools/flows/ImportSource.cpp` (`verity-flow import-source`), `tests/fixtures/import/db/` (new) | the database fixtures |
 
 | step | delivers | done when |
 |---|---|---|
@@ -1042,18 +1092,18 @@ These are fixed. A change updates this document first, and both tools with it.
 
 | files | what for |
 |---|---|
-| `client/tools/verity_worldtool.py`, `client/tools/worldimport/` (new) | the world tool: pubs, INI, EQF, TOML, RON, the report |
-| `client/tools/assets.py` | `--overlay` only |
+| `server/src/tools/world/` (new) | the world tool: pubs, INI, EQF, TOML, RON, the report |
+| `client/tools/assets/` (`verity-assets`) | `--overlay` only |
 | `tools/release/Release.cpp`, `tools/release/tests/release_test.cpp` | the world tool's entries in the tools package's allow-list, with `required_since` 1.3.0; the migration guide in every package |
 | `docs/OPERATING.md`, `docs/MIGRATING_FROM_EOSERV.md` | the overlay step; the tools package's new file; the migration guide |
-| `tests/tools/test_worldtool.py` (new), and the overlay case in `assets.py`'s tests | 10.2, 10.3, 10.4 |
+| `tests/tools/cpp/` (`worldtool_tests`, new), `tests/tools/test_worldtool.py` (new, on the built program), and the overlay case in `assets_tests` | 10.2, 10.3, 10.4 |
 | `tests/tools/import_fixtures/world.py`, `sample.py`, `tests/fixtures/import/world/`, `tests/fixtures/import/quests/` (new) | the world fixtures, the sample EOSERV install, the golden translated quests |
 | `tests/migration/` (new) | the fresh-agent acceptance test (10.5) |
 
 | step | delivers | done when |
 |---|---|---|
 | W1 | `import` for EOSERV and etheos: the pub re-split, maps, shops, skills, drops, homes, news, the proposed server.ini, `world-map.json` (homes, pub counts); `--check`, `--dry-run`, `--report json`; the section 13 codes for its files; `verify` on the server folder | `test_worldtool.py` green; the re-split parts pass `Versions.cpp`'s rule; a mixed-client server started on the output passes its start-up pub check |
-| W2 | `client-overlay/`, `assets.py --overlay`, `verify --site`; REOSERV's world (server pubs copied, TOML keys, RON reported); speech.ini | a site built with the overlay equals the server's pubs and maps, byte for byte |
+| W2 | `client-overlay/`, `verity-assets --overlay`, `verify --site`; REOSERV's world (server pubs copied, TOML keys, RON reported); speech.ini | a site built with the overlay equals the server's pubs and maps, byte for byte |
 | W3 | EQF translation and classification, `quests-source/`, the `quests` part of `world-map.json`, golden translated quests for D3; REOSERV JSON pubs | every fixture quest lands in its class; the golden files are in `tests/fixtures/import/quests/` |
 
 ### 14.4 Shared pieces
@@ -1063,7 +1113,7 @@ These are fixed. A change updates this document first, and both tools with it.
 | `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6, 8.8 and 9 | D2 and W2, and D3 |
 | the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tests/tools/test_agents_md.py`) | D2 and W2 |
 | the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `accept.py` runs the database import's packet flow as it is, without changing it | the world half with W3; the whole test with D2 and D3 |
-| the fixtures | `db.py` and `tests/fixtures/import/db/` with the database import; `world.py`, `sample.py` and the world and quest folders with the world tool | `sample.py` calls `db.py` without changing it | each tool's first step |
+| the fixtures | `verity-flow import-source` and `tests/fixtures/import/db/` with the database import; `world.py` and the world and quest folders with the world tool | the migration sandbox runs `verity-flow import-source` without changing it | each tool's first step |
 | `CHANGELOG.md`, `## Unreleased` | each step | one operator line per command | at each landing |
 
 ### 14.5 Order

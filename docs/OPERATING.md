@@ -256,7 +256,7 @@ client's data, then check the two match byte for byte:
 
 ```
 verity-assets --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay [--site-server HOST:PORT]
-python3 verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
+verity-worldtool verify --server NEW_DIR --site ASSETS_DIR
 ```
 
 A pub kind the overlay has keeps only the overlay's parts on the site, and `maps/` keeps only the overlay's maps.

@@ -28,11 +28,10 @@ You need:
 | what | where it comes from |
 |---|---|
 | the EO Verity server package (`verity-server`, `verity-dbtool`, the example configs) | the release |
-| the EO Verity tools package (`verity_worldtool.py`, `worldimport/`, `assets.py`) | the release |
+| the EO Verity tools package for your system (`verity-worldtool`, `verity-assets`) | the release |
 | the EO Verity web package (the site's page), for step 11 only | the release |
 | your own 0.0.28 GameServer folder (its `config/server.ini`, `pub/`, `maps/`, `quests/`) | your own copy; EO Verity never ships game data |
 | your own 0.0.28 client folder, for the site's assets: step 11 only | your own copy |
-| Python 3.10 or later (3.11 or later for REOSERV) | python.org or your system's packages. The commands say `python3`, as on Linux and macOS; on Windows type `python` (or `py -3`) |
 | the source server's folder and its database | your server |
 
 In the commands below:
@@ -43,7 +42,7 @@ In the commands below:
 | `BASE_DIR` | your 0.0.28 GameServer folder (read only, never changed) |
 | `NEW_DIR` | the new server's folder. It must not exist yet: the world tool makes it |
 | `WORK_DIR` | a folder of your own for backups, reports and the dry run's scratch copy. Keep it outside `NEW_DIR` |
-| `TOOLS` | the unpacked tools package (in a source checkout: `client/tools`) |
+| `TOOLS` | the unpacked tools package (in a source checkout: a folder holding the built `verity-worldtool` and `verity-assets`). On Windows the programs are `verity-worldtool.exe` and `verity-assets.exe` |
 | `SERVER` | the unpacked server package (in a source checkout: the build folder's `server/`) |
 | `CLIENT_DIR` | your 0.0.28 client folder |
 | `ASSETS_DIR` | the site's `assets/` folder, beside the web package's page |
@@ -56,20 +55,19 @@ Where the three sources differ:
 | `SOURCE_DIR` holds | `config.ini` and the files it names | `config.ini`, the files it names and `speech.ini` | `config/Config.toml` and `data/` |
 | its database | SQLite (`database.sdb` by default), or MySQL/MariaDB | SQLite, MySQL/MariaDB, or SQL Server (read from a CSV export, step 2) | SQLite, or MySQL/MariaDB |
 | password salt | `PasswordSalt` in its config, read from `SOURCE_DIR` | the same, or `ETHEOS_PASSWORDSALT` | none needed |
-| Python | 3.10 | 3.10 | 3.11 |
 
 Every command of both tools prints a summary and ends with the line `exit N`, whether it succeeds, fails or stops on
 its arguments. Two cases differ: with `import-eoserv --report json`, standard output is the JSON report alone and
 the `exit N` line ends standard error, after the summary; `--version` prints only the version. The exit codes:
 
-| code | world tool (`verity_worldtool.py`) | database tool (`verity-dbtool import-eoserv`) |
+| code | world tool (`verity-worldtool`) | database tool (`verity-dbtool import-eoserv`) |
 |---|---|---|
 | 0 | done; or a `--check` or `--dry-run` found no error and no loss left unaccepted | the same |
 | 1 | something failed while running, or `verify` found a problem. `NEW_DIR` is put back as it was | something failed while running; nothing was written, or the message names the backup |
 | 2 | a wrong argument: read the message and fix the command | the same, or a wrong setting |
 | 3 | losses found and not accepted: no `--accept-loss`, or an `--accept-loss-file` that does not list them all. Read the report (below) | the same |
 | 4 | `--to` is not empty | the target database is not ready: it has rows, `password_hash` is `legacy`, the column is missing, or the server is MySQL 8 |
-| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads; or REOSERV on a Python older than 3.11 | the source database is not recognised, or its schema version is not supported |
+| 5 | the source folder is not the kind `--source` names, or holds no settings the tool reads | the source database is not recognised, or its schema version is not supported |
 | 6 | | a MariaDB load was interrupted: run the same command again with `--resume` |
 
 ## Step 1. Stop the source server
@@ -129,7 +127,7 @@ it.
 ## Step 3. Check the world
 
 ```
-python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+TOOLS/verity-worldtool import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
     --check --report json --report-file WORK_DIR/world-check.json
 ```
 
@@ -144,7 +142,7 @@ python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --
 | 2 | fix the command. A common one: `--base` must be a 0.0.28 GameServer folder, with `config/server.ini` and `pub/` |
 | 3 | read the losses in the report. If you can live with them, go on; step 4 passes `--accept-loss` |
 | 4 | `NEW_DIR` exists and is not empty. Choose a new path. The tool never writes into an existing folder |
-| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder. REOSERV only: "needs Python 3.11 or later" means this Python is older: run the tool with 3.11 or newer |
+| 5 | `--source` names the wrong kind (the message says which kind the folder is), or `SOURCE_DIR` is not the server's folder |
 
 ## Step 4. Convert the world
 
@@ -156,7 +154,7 @@ losses it then ends with exit 3 and the line "a real run needs --accept-loss"; e
 fails `verify` (the lines starting `verify:` say why), which accepting a loss would not fix.
 
 ```
-python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+TOOLS/verity-worldtool import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
     --dry-run --report json --report-file WORK_DIR/world-dry-run.json
 ```
 
@@ -164,7 +162,7 @@ Then the real run. Add `--accept-loss` only if the report listed losses, and onl
 `--accept-loss-file`, below):
 
 ```
-python3 -I TOOLS/verity_worldtool.py import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
+TOOLS/verity-worldtool import --source eoserv --from SOURCE_DIR --base BASE_DIR --to NEW_DIR \
     --write-config --accept-loss --report json --report-file WORK_DIR/world.json
 ```
 
@@ -247,6 +245,9 @@ From inside `NEW_DIR`:
    ```
    SERVER/verity-dbtool setup --sqlite data/endless_db.sqlite
    ```
+
+   The database is made so that only you can read it: it holds the accounts and their password values. Run the
+   server as the same user, or give the server's user access as `docs/server/CONFIG.md` says under `sqlite_path`.
 
    MariaDB (not MySQL 8: it lacks the functions the original's login uses). The admin password comes from
    `VERITY_SETUP_ADMIN_PASSWORD` (or `VERITY_SETUP_ADMIN_PASSWORD_FILE`), never from the command line. The new
@@ -442,9 +443,9 @@ server. Build the site's assets with the world laid over your client's data, the
 server byte for byte:
 
 ```
-python3 -I TOOLS/assets.py --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay \
+TOOLS/verity-assets --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay \
     --site-server eo.example.org:443
-python3 -I TOOLS/verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
+TOOLS/verity-worldtool verify --server NEW_DIR --site ASSETS_DIR
 ```
 
 `verify` ends with exit 0 when the site matches. Exit 1 lists each pub part or map that differs: build the assets
@@ -604,5 +605,5 @@ Follow AGENTS.md, and these rules on top:
 - Use only the folders the operator named. If one is missing, say which and stop: never search the machine for it,
   download it, or make a stand-in for it.
 - Never write into `SOURCE_DIR` or `BASE_DIR`, and never run either tool against a server that is running.
-- Report the `exit N` line of every world-tool and `verity-dbtool` command you ran, the exit status of any other
-  (`assets.py`), and the report files you wrote.
+- Report the `exit N` line of every `verity-worldtool`, `verity-assets` and `verity-dbtool` command you ran, and
+  the report files you wrote.

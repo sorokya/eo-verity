@@ -156,7 +156,7 @@ TEST(Json, TheWriterIsPythonsJsonDumpsByteForByte)
     EXPECT_EQ(WriteJson(JsonValue::Real(std::numeric_limits<double>::quiet_NaN())), "NaN");
 }
 
-// json.loads as REOSERV's pubs are read with it (client/tools/worldimport/reoserv_json.py): a float stays a float, a
+// json.loads as REOSERV's pubs are read with it (server/src/tools/world/ReoservJson.cpp): a float stays a float, a
 // whole number of any size keeps its digits, a member named twice keeps its last value in its first place
 TEST(Json, ThePythonReadingKeepsEveryNumberAndTheLastOfARepeatedMember)
 {

@@ -3,6 +3,8 @@ or port. verity-test's server half runs it with the build's programs; alone:
 
     VERITY_DBTOOL=<verity-dbtool> VERITY_SERVER=<verity-server> python -I server/tools/test_programs.py
 
+(VERITY_FLOW=<verity-flow> too when it is not built beside verity-dbtool: its import-source makes the EOSERV source.)
+
 1. verity-dbtool (CHANGELOG 1.1.0 and 1.0.1): init makes the database's folder and the password_hash column; a dump
    with a legacy account (no hash) and an argon2id one imports, verifies and exports to a dump that imports to the same
    rows, in our form and in mysqldump's (no column lists); a dump with resume-token rows imports them, and an export
@@ -26,11 +28,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "tools" / "import_fixtures"))
-import db as import_source  # noqa: E402
-
+REPO = Path(__file__).resolve().parents[2]
 DBTOOL = os.environ.get("VERITY_DBTOOL", "")
 SERVER = os.environ.get("VERITY_SERVER", "")
+# verity-flow, for the import tests' EOSERV source (import-source): VERITY_FLOW, else the one built beside
+# verity-dbtool (build/PRESET/server/verity-dbtool, build/PRESET/tools/flows/verity-flow).
+FLOW = os.environ.get("VERITY_FLOW", "") or (
+    str(Path(DBTOOL).parents[1] / "tools" / "flows" / ("verity-flow" + Path(DBTOOL).suffix)) if DBTOOL else "")
 ARGON2_HASH = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
 TOKEN_COLUMNS = ("token_hash", "ident_account", "ident_character", "issued", "expires")
 TOKENS = [("a" * 64, 2, 5, 1700000000, 1700000300), ("b" * 64, 1, 3, 1700000010, None)]
@@ -174,8 +178,10 @@ class Dbtool(unittest.TestCase):
         db, target = self.folder / "data" / "endless_db.sqlite", self.folder / "target.sqlite"
         source, salt = self.folder / "eoserv.sdb", self.folder / "salt.txt"
         dump, password = self.accounts_dump(), self.folder / "password.txt"
-        import_source.build(source)
-        salt.write_text(import_source.SALT + "\n", encoding="utf-8", newline="\n")
+        made = run(FLOW, "import-source", "--out", str(self.folder / "source"), "--schema", "eoserv-0.7.0", cwd=REPO)
+        self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        (self.folder / "source" / "eoserv-0.7.0.sdb").replace(source)
+        (self.folder / "source" / "salt.txt").replace(salt)
         password.write_text("NewSecret#9\n", encoding="utf-8", newline="\n")
         missing = str(self.folder / "missing" / "none.sqlite")
         eoserv = ["--from", f"sqlite:{source}", "--salt-file", str(salt), "--to", str(target)]
