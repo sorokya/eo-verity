@@ -1,14 +1,17 @@
-"""Parity of verity-worldtool's EOSERV and etheos import (server/src/tools/world: Eoserv, ImportRun) with the Python
-world tool's (client/tools/verity_worldtool.py, worldimport/eoserv.py), for as long as both exist.
+"""Parity of verity-worldtool (server/src/tools/world: its command line, the EOSERV, etheos and REOSERV imports,
+verify and the acceptance file) with the Python world tool's (client/tools/verity_worldtool.py, worldimport/), for as
+long as both exist.
 
-    python -I tests/tools/parity/import_parity.py PROBE [--work DIR] [--seed N] [--mutations N]
+    python -I tests/tools/parity/import_parity.py PROBE [--work DIR] [--seed N] [--parts suite,cli,...] [--shard I/N]
 
-PROBE is the C++ build's world_import_probe. The cases are every EOSERV and etheos import the Python tool's own
-tests run (tests/tools/test_worldtool.py, run here with each import's folder captured before it runs), and a seeded
-corpus of broken sources of both kinds (cut short, bytes changed, bytes put in; MutationTest's files, and speech.ini
-and the maps), each run as a real import, a check and a dry run, with and without --write-config. Each case is laid
-out in the same folder for both tools in turn, and run with the same arguments; quests are always --quests skip (the
-translation is the next step's), and --accept-loss-file is --accept-loss (the acceptance file is a later step's).
+PROBE is the C++ build's world_import_probe, which runs verity-worldtool's command line (Cli.h). The cases are
+every run of the tool the Python tool's own tests make (tests/tools/test_worldtool.py, run here with each run's folder
+captured before it runs: imports, verify, wrong arguments), and seeded corpora: broken sources of every kind (cut
+short, bytes changed, bytes put in; MutationTest's files, speech.ini, the maps, REOSERV's settings and JSON pubs),
+each run as a real import, a check and a dry run, with and without --write-config; quests; and the command line
+itself (cli): arguments missing, repeated, mistyped, shortened and joined with '=', acceptance files of every shape,
+and verify on written worlds and sites with files missing, changed and extra. Each case is laid out in the same folder
+for both tools in turn, and run with the same arguments.
 
 What must be identical, and what may differ (the stated exceptions, counted in the log):
 - identical: the exit code; the report (on standard output and in --report-file), every member and value of it, in
@@ -17,11 +20,13 @@ What must be identical, and what may differ (the stated exceptions, counted in t
 - free text: why a source pub cannot be read (source_unreadable's detail: Python's errno text against the C++
   tool's own wording), the messages of a run that stops early, and the summary's "site" line (it names the C++
   assets tool); why a quest is not carried and the differences of an approximate one (the details of
-  quest_not_carried and quest_approximate, but their count and the folder they name), the problem of a
-  translated quest in a verify line, and the name in REOSERV's "new_character.home is ..." (the C++ tool quotes text
-  its own way, where Python showed its repr());
+  quest_not_carried and quest_approximate, but their count and the folder they name, also where the summary lists
+  what an acceptance file leaves out), the problem of a translated quest in a verify line, and the name in REOSERV's
+  "new_character.home is ..." (the C++ tool quotes text its own way, where Python showed its repr()); the messages of
+  wrong arguments (argparse's against the C++ tool's), but their exit code and "exit 2";
 - rules of the C++ tool's own, where Python's behaviour decided an output. A case that differs is run again on the
-  Python side with the C++ rule put in; when that makes it identical, the case is a stated exception of that rule:
+  Python side with every C++ rule put in; when that makes it identical, the case is a stated exception of the first
+  rule that alone does it, else of the rules combined:
     fingerprint-order  the source fingerprint takes the files in the order of their path from the source with '/'
                        (Python sorted whole paths, which on Windows mixed '\\' and '/');
     plain-sum          chances are added one after another, as EOSERV adds them (Python 3.12's sum() compensates);
@@ -37,7 +42,14 @@ What must be identical, and what may differ (the stated exceptions, counted in t
     reoserv-globs      REOSERV loads data/maps/*.emf and data/quests/*.eqf as glob matches them, in the case
                        written, and a map's name in ASCII digits (Python: any case, any Unicode digit);
     json-range         a JSON number past a double's range is not JSON to REOSERV (serde_json), where Python read
-                       it as infinity or a big integer.
+                       it as infinity or a big integer;
+    whole-options      an option is named in full, as verity-dbtool's are (argparse also took any unambiguous
+                       start of one, so a script's "--sour" broke when a later option shared it);
+    accept-file        the --accept-loss-file is read as verity-dbtool reads it (verity_toollib's
+                       ReadAcceptedLosses, docs/server/accept-loss.schema.json): format is the number 1, numbers are
+                       whole and fit 64 bits, a member named twice is refused, and an issue's file, table, key or
+                       field that it has none of is "" (Python: format 1.0 or true, any number, the last of a
+                       repeated member, and an entry naming a field the issue lacks never covered it).
 
 Exit 0 when everything else is identical, 1 with the first differences when not.
 """
@@ -66,9 +78,9 @@ sys.path.insert(0, os.path.join(REPO, "tests", "tools"))
 
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
-from worldimport import eo, eoserv, reoserv, reoserv_json, serverpubs  # noqa: E402
+from worldimport import eo, eoserv, report, reoserv, reoserv_json, serverpubs  # noqa: E402
 
-PATH_ARGS = ("--from", "--base", "--to", "--report-file", "--work-dir", "--accept-loss-file")
+PATH_ARGS = ("--from", "--base", "--to", "--report-file", "--work-dir", "--accept-loss-file", "--server", "--site")
 MUTATION_TARGETS = ["data/pub/dat001.eif", "data/pub/dtn001.enf", "data/pub/dsl001.esf", "data/pub/dat001.ecf",
                     "data/shops.ini", "data/skills.ini", "data/drops.ini", "data/home.ini", "data/news.txt",
                     "config.ini", "data/quests/00001.eqf", "data/quests/00002.eqf", "data/quests/00007.eqf",
@@ -80,7 +92,7 @@ VARIANTS = [[], ["--check"], ["--dry-run"], ["--write-config"], ["--write-config
 # -- the cases --
 
 def capture_suite(cases_dir):
-    """Runs test_worldtool's tests, capturing each import's folder and arguments before it runs."""
+    """Runs test_worldtool's tests, capturing each run's folder and arguments before it runs."""
     import test_worldtool
 
     original = test_worldtool.run_tool
@@ -88,10 +100,9 @@ def capture_suite(cases_dir):
 
     def capturing(*args):
         args = [str(a) for a in args]
-        if args[:1] == ["import"] and value_of(args, "--source") in ("eoserv", "etheos", "reoserv"):
-            case = capture(cases_dir, len(cases), args)
-            if case:
-                cases.append(case)
+        case = capture(cases_dir, len(cases), args)
+        if case:
+            cases.append(case)
         return original(*args)
 
     test_worldtool.run_tool = capturing
@@ -101,7 +112,7 @@ def capture_suite(cases_dir):
     finally:
         test_worldtool.run_tool = original
     print(f"suite: {result.testsRun} tests, {len(result.failures)} failed, {len(result.errors)} errors; "
-          f"{len(cases)} imports captured")
+          f"{len(cases)} runs captured")
     return cases
 
 
@@ -111,15 +122,25 @@ def value_of(args, name):
 
 def capture(cases_dir, number, args):
     """The case: the folder the run's paths share, copied as it is, and the arguments with those paths made
-    relative to it ("@/..."), or kept when outside it."""
-    paths = [os.path.abspath(value_of(args, name)) for name in ("--from", "--base", "--to") if value_of(args, name)]
-    if len(paths) < 3:
+    relative to it ("@/..."), or kept when outside it. A run that names none of them (wrong arguments) keeps its
+    arguments, with an empty folder."""
+    folder = os.path.join(cases_dir, f"suite-{number:04d}")
+    anchors = [os.path.abspath(value_of(args, name)) for name in ("--from", "--base") if value_of(args, name)]
+    anchors += [os.path.dirname(os.path.abspath(value_of(args, name))) for name in ("--to", "--server", "--site")
+                if value_of(args, name)]
+    if not anchors:
+        os.makedirs(os.path.join(folder, "root"))
+        return {"name": f"suite-{number:04d}", "folder": folder, "args": list(args)}
+    try:
+        root = os.path.commonpath(anchors)
+    except ValueError:  # on two drives
         return None
-    root = os.path.commonpath([paths[0], paths[1], os.path.dirname(paths[2])])
+    if len(root.rstrip(os.sep).split(os.sep)) < 3 or not os.path.isdir(root):
+        print(f"case {number}: {root} is not a test's own folder; skipped")
+        return None
     if sum(len(files) for _, _, files in os.walk(root)) > 20000:
         print(f"case {number}: {root} is too large to copy; skipped")
         return None
-    folder = os.path.join(cases_dir, f"suite-{number:04d}")
     shutil.copytree(root, os.path.join(folder, "root"), symlinks=True)
     out = []
     i = 0
@@ -426,17 +447,202 @@ def speech_cases(cases_dir, seed, count):
     return cases
 
 
+CLI_IMPORT = ["import", "--source", "eoserv", "--from", "@/src", "--base", "@/base", "--to", "@/new", "--check",
+              "--report", "json"]
+CLI_VERIFY = ["verify", "--server", "@/out"]
+CLI_CHOICES = {"--source": ("eoserv", "etheos", "reoserv", "seose", "EOSERV", ""),
+               "--quests": ("translate", "skip", "all", ""), "--report": ("json", "xml", "")}
+CLI_VALUES = ("-5", "-", "--check", "-x", "-a b", "", "-1.5", "--to=@/new")
+CLI_SHORT = {"--source": "--sour", "--from": "--fr", "--base": "--ba", "--to": "--to", "--quests": "--que",
+             "--report": "--report", "--check": "--che", "--dry-run": "--dry", "--server": "--serv", "--site": "--si",
+             "--write-config": "--write-c", "--accept-loss": "--accept-loss"}
+ACCEPT_BROKEN = (
+    b'{"format": 2, "accept": []}', b'{"format": true, "accept": []}', b'{"format": 1.0, "accept": []}',
+    b'{"format": "1", "accept": []}', b'{"accept": []}', b'{"format": 1}', b'{"format": 1, "accept": {}}',
+    b'{"format": 1, "accept": [], "note": "x"}', b'{"format": 1, "format": 1, "accept": []}',
+    b'{"format": 1, "accept": [{"code": "defaulted"}]}', b'{"format": 1, "accept": [{"code": "no_such_code"}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "detail": "x"}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": [1]}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": true}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": null}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": 1.5}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": NaN}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "key": 123456789012345678901234567890}]}',
+    b'{"format": 1, "accept": [{"code": "value_clamped", "code": "quest_not_carried"}]}',
+    b'{"format": 1, "accept": [{"key": "x"}]}', b'{"format": 1, "accept": [7]}', b'{"format": 1, "accept": [{}]}',
+    b'{"format": 1, "tool": "verity-dbtool import-eoserv", "accept": []}', b'{"format": 1, "tool": 1, "accept": []}',
+    b'\xef\xbb\xbf{"format": 1, "accept": []}', b"not json", b"", b'{"format": 1, "accept": [{"code": "caf\xe9"}]}',
+    b'[]', b'{"format": 1, "accept": []} x')
+
+
+def cli_variation(rng, args):
+    """One change to a run's arguments: an option left out, shortened, joined with '=', repeated, given a wrong
+    value, or an argument the tool does not take."""
+    args = list(args)
+    options = [i for i, a in enumerate(args) if a.startswith("--")]
+    how = rng.choice(("drop", "short", "join", "repeat", "choice", "value", "unknown", "both", "port", "flag=",
+                      "command", "empty"))
+    if how == "drop" and options:
+        i = rng.choice(options)
+        valued = i + 1 < len(args) and not args[i + 1].startswith("--")
+        del args[i:i + (2 if valued else 1)]
+    elif how == "short" and options:
+        i = rng.choice(options)
+        args[i] = CLI_SHORT.get(args[i], args[i])
+    elif how == "join":
+        valued = [i for i in options if i + 1 < len(args) and not args[i + 1].startswith("--")]
+        if valued:
+            i = rng.choice(valued)
+            args[i:i + 2] = [args[i] + "=" + args[i + 1]]
+    elif how == "repeat" and options:
+        i = rng.choice(options)
+        valued = i + 1 < len(args) and not args[i + 1].startswith("--")
+        args += args[i:i + (2 if valued else 1)]
+    elif how == "choice":
+        name = rng.choice(sorted(CLI_CHOICES))  # for verify, an option it does not take
+        args += [name, rng.choice(CLI_CHOICES[name])]
+    elif how == "value":
+        name = rng.choice([n for n in ("--source", "--quests", "--report", "--from", "--base", "--server", "--site")
+                           if args[:1] == ["import"] or n in ("--server", "--site")])
+        args += [name, rng.choice(CLI_VALUES)]
+    elif how == "unknown":
+        args.insert(rng.randrange(1, len(args) + 1), rng.choice(("--bogus", "extra", "-x", "--check x", "--")))
+    elif how == "empty":
+        args += [rng.choice(("--site", "--report-file", "--work-dir", "--accept-loss-file")), ""]
+    elif how == "both":
+        args += ["--check", "--dry-run"] if args[:1] == ["import"] else ["--to", "@/new"]
+    elif how == "port":
+        args += ["--write-port"]
+    elif how == "flag=":
+        args += [rng.choice(("--check=1", "--accept-loss=yes", "--write-config="))]
+    elif how == "command":
+        args[0] = rng.choice(("convert", "Import", "verify" if args[0] == "import" else "import"))
+    return how, args
+
+
+def cli_accept_file(rng, losses):
+    """An acceptance file: one naming some of the losses a check finds (by code, or by one of a loss's own fields),
+    or a broken one."""
+    if rng.random() < 0.35:
+        return "broken", rng.choice(ACCEPT_BROKEN)
+    codes = sorted({i["code"] for i in losses})
+    entries = []
+    for code in rng.sample(codes, rng.randint(0, len(codes))):
+        same = [i for i in losses if i["code"] == code]
+        if rng.random() < 0.5:
+            entries.append({"code": code})
+            continue
+        issue = rng.choice(same)
+        fields = [k for k in ("file", "table", "key", "field") if k in issue]
+        entry = {"code": code}
+        for k in rng.sample(fields, rng.randint(0, len(fields))):
+            entry[k] = issue[k] if rng.random() < 0.8 else issue[k] + "x"
+        if rng.random() < 0.15:
+            entry[rng.choice(("file", "table", "key", "field"))] = ""  # a field the issue may not have
+        entries.append(entry)
+    data = {"format": 1, "accept": entries}
+    if rng.random() < 0.3:
+        data = {"tool": "verity-worldtool import", **data}
+    return f"{len(entries)} entries", json.dumps(data).encode("utf-8")
+
+
+def cli_site(rng, root):
+    """A change to the written world or to its site copy: a file gone, changed or extra, or a name's case."""
+    out, site = os.path.join(root, "out"), os.path.join(root, "site")
+    folder = rng.choice((out, site, site, os.path.join(out, "client-overlay")))
+    files = sorted(os.path.join(d, f) for d, _, names in os.walk(folder) for f in names)
+    how = rng.choice(("delete", "flip", "extra", "case", "magic"))
+    if not files:
+        return "none"
+    path = rng.choice(files)
+    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    if how == "delete":
+        os.remove(path)
+    elif how == "flip":
+        with open(path, "rb") as handle:
+            data = bytearray(handle.read())
+        if data:
+            data[rng.randrange(len(data))] ^= 0x5A
+        with open(path, "wb") as handle:
+            handle.write(bytes(data))
+    elif how == "extra":
+        name = rng.choice(("pub/dat099.eif", "maps/00099.emf", "maps/notes.txt", "pub/DAT002.EIF"))
+        target = os.path.join(folder, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(path)):
+            return "none"
+        shutil.copyfile(path, target)
+        rel = os.path.relpath(target, root).replace(os.sep, "/")
+    elif how == "case":
+        os.rename(path, os.path.join(os.path.dirname(path), os.path.basename(path).upper()))
+    elif how == "magic":
+        with open(path, "r+b") as handle:
+            handle.write(b"XYZ")
+    return f"{how} {rel}"
+
+
+def cli_cases(cases_dir, seed, count):
+    """The command line: arguments changed one or two ways, acceptance files of every shape, and verify on a written
+    world and its site with files missing, changed or extra."""
+    rng = random.Random(seed)
+    cases = []
+    pristine = os.path.join(cases_dir, "pristine-cli")
+    src, base = os.path.join(pristine, "src"), os.path.join(pristine, "base")
+    world.make_eoserv(src, "eoserv")
+    world.make_base(base)
+    common = ["import", "--source", "eoserv", "--from", src, "--base", base, "--report", "json"]
+    _, out, _ = run_python(common + ["--to", os.path.join(pristine, "new"), "--check"])
+    losses = [i for i in json.loads(out.decode("utf-8"))["issues"] if i["severity"] == "loss"]
+    code, _, err = run_python(common + ["--to", os.path.join(pristine, "out"), "--accept-loss"])
+    if code != 0:
+        raise SystemExit(f"cli: the fixture world does not import ({code}): {err.decode()[-400:]}")
+    shutil.copytree(os.path.join(pristine, "out", "client-overlay"), os.path.join(pristine, "site"))
+    for run in range(count):
+        name = f"cli-{run:04d}"
+        folder = os.path.join(cases_dir, name)
+        shutil.copytree(pristine, os.path.join(folder, "root"))
+        root = os.path.join(folder, "root")
+        kind = ("args", "accept", "verify")[run % 3]
+        done = []
+        if kind == "args":
+            args = list(rng.choice((CLI_IMPORT, CLI_VERIFY, CLI_VERIFY + ["--site", "@/site"])))
+            for _ in range(rng.randint(1, 2)):
+                how, args = cli_variation(rng, args)
+                done.append(how)
+        elif kind == "accept":
+            how, data = cli_accept_file(rng, losses)
+            with open(os.path.join(root, "accept.json"), "wb") as handle:
+                handle.write(data)
+            mode = rng.choice((["--check"], ["--dry-run"], [], ["--report-file", "@/reports/report.json"]))
+            args = ["import", "--source", "eoserv", "--from", "@/src", "--base", "@/base", "--to", "@/new", *mode,
+                    "--accept-loss-file", "@/accept.json"]
+            if rng.random() < 0.7:
+                args += ["--report", "json"]
+            if rng.random() < 0.05:
+                args.append("--accept-loss")
+            done.append(how)
+        else:
+            args = CLI_VERIFY + (["--site", "@/site"] if rng.random() < 0.7 else [])
+            for _ in range(rng.randint(0, 2)):
+                done.append(cli_site(rng, root))
+            if rng.random() < 0.1:
+                args = ["verify", "--server", rng.choice(("@/nowhere", "@/out")), "--site", "@/nowhere"]
+                done.append("nowhere")
+        cases.append({"name": f"{name} ({kind}: {'; '.join(done) or 'as written'})", "folder": folder,
+                      "args": args})
+    shutil.rmtree(pristine)
+    return cases
+
+
 def replay_args(args, run_root):
-    """The arguments for the run folder: paths re-rooted, --accept-loss for an acceptance file."""
+    """The arguments for the run folder: paths re-rooted, also in "--name=@/...". """
     out = []
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--accept-loss-file" and i + 1 < len(args):
-            if "--accept-loss" not in args:
-                out.append("--accept-loss")
-            i += 2
-            continue
+        name, equals, value = a.partition("=")
+        if equals and name in PATH_ARGS and value.startswith("@/"):
+            a = name + "=" + os.path.join(run_root, *value[2:].split("/"))
         out.append(a)
         if a in PATH_ARGS and i + 1 < len(args):
             value = args[i + 1]
@@ -703,6 +909,60 @@ class _SerdeJson:
         return json.loads(text, parse_float=real, parse_int=whole, **kwargs)
 
 
+class WholeOptionParser(verity_worldtool.Parser):
+    """argparse without its shortened options."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs["allow_abbrev"] = False
+        super().__init__(*args, **kwargs)
+
+
+ORIGINAL_ACCEPTANCE_INIT = report.Acceptance.__init__
+
+
+def _no_repeats(pairs):
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("a member named twice")
+    return dict(pairs)
+
+
+def _whole_only(text):
+    raise ValueError(f"{text}: not a whole number")
+
+
+def _int64(text):
+    value = int(text)
+    if not -2 ** 63 <= value < 2 ** 63:
+        raise ValueError(f"{text}: past 64 bits")
+    return value
+
+
+def _no_constant(text):
+    raise ValueError(f"{text}: not JSON")
+
+
+def acceptance_as_dbtool(self, path, tool):
+    """verity_toollib's ReadAcceptedLosses: ParseJson's strict reading, and format the number 1."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.loads(handle.read(), object_pairs_hook=_no_repeats, parse_float=_whole_only,
+                              parse_int=_int64, parse_constant=_no_constant)
+    except (OSError, ValueError) as error:
+        raise report.AcceptanceError(f"{path}: {error}")
+    if isinstance(data, dict) and isinstance(data.get("format"), bool):
+        raise report.AcceptanceError(f"{path}: format is not a number")
+    ORIGINAL_ACCEPTANCE_INIT(self, path, tool)
+
+
+def acceptance_entry_blank(self, issue):
+    """AcceptedLoss::covers: a field the issue does not have is ""."""
+    for index, entry in enumerate(self.entries):
+        if all(str(issue.get(k, "")) == str(v) for k, v in entry.items()):
+            return index
+    return None
+
+
 RULES = {
     "speech-round": (eoserv, "round", round_speech_half_up),
     "fingerprint-order": (eoserv.WorldImport, "fingerprint", fingerprint_by_rel),
@@ -714,6 +974,9 @@ RULES = {
     "reoserv-globs": [(reoserv.ReoservImport, "convert_maps", convert_maps_globs),
                       (reoserv.ReoservImport, "quest_files", quest_files_globs)],
     "json-range": (reoserv_json, "json", _SerdeJson()),
+    "whole-options": (verity_worldtool, "Parser", WholeOptionParser),
+    "accept-file": [(report.Acceptance, "__init__", acceptance_as_dbtool),
+                    (report.Acceptance, "entry", acceptance_entry_blank)],
 }
 
 
@@ -801,9 +1064,22 @@ def free_report(data):
 
 
 def free_verify(line):
-    """A verify line with a translated quest's problem set aside: "verify: quests/NAME: <free text>"."""
-    if line.startswith("verify: quests/"):
-        return line[:line.find(": ", len("verify: "))] + ": <free text>"
+    """A verify line with a translated quest's problem set aside: "verify: quests/NAME: <free text>" (an import's)
+    or "quests/NAME: <free text>" (verify's own)."""
+    for start in ("verify: quests/", "quests/"):
+        if line.startswith(start):
+            return line[:line.find(": ", len(start))] + ": <free text>"
+    return line
+
+
+def free_human(line):
+    """A summary line naming a loss an acceptance file leaves out, its detail's free text set aside as in the
+    report (free_detail)."""
+    if line.startswith("  quest_not_carried"):
+        at = line.find(": ", len("  quest_not_carried"))
+        detail = free_detail({"code": "quest_not_carried", "detail": line[at + 2:]})
+        if at >= 0 and detail is not None:
+            return line[:at + 2] + detail
     return line
 
 
@@ -814,7 +1090,7 @@ def summary_lines(err, json_mode):
     if json_mode:
         start = next((i for i, line in enumerate(lines) if line.startswith("source   ")), None)
         if start is not None:
-            kept += [line for line in lines[start:] if not line.startswith("site     ")]
+            kept += [free_human(line) for line in lines[start:] if not line.startswith("site     ")]
     exits = [line for line in lines if line.startswith("exit ")]
     return kept + exits[-1:]
 
@@ -824,8 +1100,9 @@ def outcome(code, out, err, root, report_files, json_mode):
     for name in report_files:
         if files.get(name):
             files[name] = free_report(files[name])
-    stdout = free_report(out) if json_mode else b"\n".join(
-        line for line in out.replace(b"\r\n", b"\n").split(b"\n") if not line.startswith(b"site     "))
+    stdout = free_report(out) if json_mode else "\n".join(
+        free_verify(free_human(line)) for line in out.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+        if not line.startswith("site     ")).encode("utf-8")
     return {"code": code, "stdout": stdout, "stderr": summary_lines(err, json_mode), "files": files}
 
 
@@ -869,12 +1146,15 @@ def main(argv):
     parser.add_argument("--quests", type=int, default=100)
     parser.add_argument("--speech", type=int, default=40)
     parser.add_argument("--reoserv", type=int, default=50, help="REOSERV cases of each kind (binary, JSON)")
-    parser.add_argument("--parts", default="suite,mutations,quests,speech,reoserv",
+    parser.add_argument("--cli", type=int, default=150, help="command-line cases (arguments, acceptance, verify)")
+    parser.add_argument("--shard", default="0/1", metavar="I/N",
+                        help="run only the cases whose number is I modulo N, so a part can be split in N runs")
+    parser.add_argument("--parts", default="suite,mutations,quests,speech,reoserv,cli",
                         help="which cases to run, so that one run stays short: suite, mutations, quests, speech, "
-                             "reoserv")
+                             "reoserv, cli")
     options = parser.parse_args(argv)
     parts = set(options.parts.split(","))
-    known = {"suite", "mutations", "quests", "speech", "reoserv"}
+    known = {"suite", "mutations", "quests", "speech", "reoserv", "cli"}
     if not parts <= known:
         parser.error(f"unknown parts: {', '.join(sorted(parts - known))}")
     probe = os.path.abspath(options.probe)
@@ -889,13 +1169,18 @@ def main(argv):
              (mutation_cases(cases_dir, options.seed, options.mutations) if "mutations" in parts else []) +
              (quest_cases(cases_dir, options.seed + 1, options.quests) if "quests" in parts else []) +
              (speech_cases(cases_dir, options.seed + 2, options.speech) if "speech" in parts else []) +
-             (reoserv_cases(cases_dir, options.seed + 3, options.reoserv) if "reoserv" in parts else []))
+             (reoserv_cases(cases_dir, options.seed + 3, options.reoserv) if "reoserv" in parts else []) +
+             (cli_cases(cases_dir, options.seed + 4, options.cli) if "cli" in parts else []))
+    shard, shards = (int(x) for x in options.shard.split("/"))
+    cases = [case for n, case in enumerate(cases) if n % shards == shard]
     run_root = os.path.join(work, "run")
     stated = {name: 0 for name in RULES}
     stated["combined"] = 0
     failures = []
     codes = {}
-    for case in cases:
+    for number, case in enumerate(cases):
+        if number % 50 == 0:
+            print(f"case {number} of {len(cases)}", flush=True)
         args = replay_args(case["args"], run_root)
         json_mode = value_of(args, "--report") == "json"
         report_file = value_of(args, "--report-file")
@@ -920,14 +1205,14 @@ def main(argv):
         if differences(ruled, cpp):
             failures.append((case["name"], found))
             continue
-        alone = []
+        alone = None  # the first rule that alone makes it identical
         for name in RULES:
             lay_out(case, run_root)
             one = outcome(*run_python(args, [name]), run_root, report_files, json_mode)
             if not differences(one, cpp):
-                alone.append(name)
-        for name in alone or ["combined"]:
-            stated[name] += 1
+                alone = name
+                break
+        stated[alone or "combined"] += 1
     if os.path.exists(run_root):
         shutil.rmtree(run_root)
     print(f"cases: {len(cases)}; C++ exit codes: " + ", ".join(f"{c}: {n}" for c, n in sorted(codes.items())))

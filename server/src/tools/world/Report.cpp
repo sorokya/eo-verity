@@ -29,7 +29,41 @@ std::string padded(std::string text, std::size_t width)
     return text;
 }
 
+bool isLoss(const JsonValue& issue)
+{
+    return member(issue, "severity") == "loss";
+}
+
+// An issue field as text: a string as it is, a number in its digits; "" when the issue has none.
+std::string fieldText(const JsonValue& issue, const char* name)
+{
+    const JsonValue* value = issue.find(name);
+    if (value == nullptr) {
+        return "";
+    }
+    return value->kind == JsonValue::Kind::String ? value->text : WriteJson(*value, JsonWriting{});
+}
+
+// The fields an acceptance entry can name, in the order the report shows them.
+const char* const kWhere[] = {"file", "table", "key", "field"};
+
 } // namespace
+
+std::optional<std::size_t> Acceptance::entryFor(const JsonValue& issue) const
+{
+    Issue shown;
+    shown.code = member(issue, "code");
+    shown.file = fieldText(issue, "file");
+    shown.table = fieldText(issue, "table");
+    shown.key = fieldText(issue, "key");
+    shown.field = fieldText(issue, "field");
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].covers(shown)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
 
 JsonValue TextList(const std::vector<std::string>& items)
 {
@@ -95,7 +129,21 @@ std::int64_t Report::Errors() const
                          [](const JsonValue& issue) { return member(issue, "severity") == "error"; });
 }
 
-int Report::ExitCode(bool acceptAll) const
+std::vector<const JsonValue*> Report::Uncovered(const Acceptance& accept) const
+{
+    std::vector<const JsonValue*> out;
+    if (accept.all) {
+        return out;
+    }
+    for (const JsonValue& issue : issues_) {
+        if (isLoss(issue) && !accept.entryFor(issue)) {
+            out.push_back(&issue);
+        }
+    }
+    return out;
+}
+
+int Report::ExitCode(const Acceptance& accept) const
 {
     if (Errors() != 0) {
         const bool unknown = std::any_of(issues_.begin(), issues_.end(), [](const JsonValue& issue) {
@@ -103,22 +151,21 @@ int Report::ExitCode(bool acceptAll) const
         });
         return unknown ? kExitSource : kExitRuntime;
     }
-    const bool loss = std::any_of(issues_.begin(), issues_.end(),
-                                  [](const JsonValue& issue) { return member(issue, "severity") == "loss"; });
-    return loss && !acceptAll ? kExitLoss : kExitOk;
+    return Uncovered(accept).empty() ? kExitOk : kExitLoss;
 }
 
-std::string Report::Result(bool acceptAll) const
+std::string Report::Result(const Acceptance& accept) const
 {
     if (Errors() != 0) {
         return "error";
     }
-    const bool loss = std::any_of(issues_.begin(), issues_.end(),
-                                  [](const JsonValue& issue) { return member(issue, "severity") == "loss"; });
-    return !loss ? "ok" : acceptAll ? "accepted" : "loss";
+    if (std::none_of(issues_.begin(), issues_.end(), isLoss)) {
+        return "ok";
+    }
+    return Uncovered(accept).empty() ? "accepted" : "loss";
 }
 
-JsonValue Report::Envelope(bool acceptAll, int exitCode) const
+JsonValue Report::Envelope(const Acceptance& accept, int exitCode) const
 {
     JsonValue out = JsonValue::Object();
     out.set("tool", JsonValue::String(tool_));
@@ -140,8 +187,14 @@ JsonValue Report::Envelope(bool acceptAll, int exitCode) const
     JsonValue& issues = out.set("issues", JsonValue::Array());
     for (const JsonValue& issue : issues_) {
         JsonValue& shown = issues.push(issue);
-        if (member(issue, "severity") == "loss" && acceptAll) {
+        if (!isLoss(issue)) {
+            continue;
+        }
+        if (accept.all) {
             shown.set("accepted", JsonValue::Bool(true));
+        } else if (const std::optional<std::size_t> entry = accept.entryFor(issue)) {
+            shown.set("accepted", JsonValue::Bool(true));
+            shown.set("accepted_entry", JsonValue::Integer(static_cast<std::int64_t>(*entry)));
         }
     }
     JsonValue& summary = out.set("summary", JsonValue::Object());
@@ -150,12 +203,28 @@ JsonValue Report::Envelope(bool acceptAll, int exitCode) const
                         return member(i, "severity") == severity;
                     })));
     }
-    out.set("result", JsonValue::String(Result(acceptAll)));
+    out.set("result", JsonValue::String(Result(accept)));
     out.set("exit_code", JsonValue::Integer(exitCode));
+    if (accept.file) {
+        out.set("accepted_by", JsonValue::String(*accept.file)); // each loss it covers is marked in issues
+        const std::vector<const JsonValue*> left = Uncovered(accept);
+        if (!left.empty()) { // what the file leaves out, so a reader of the JSON sees what is still to accept
+            JsonValue& uncovered = out.set("uncovered", JsonValue::Array());
+            for (const JsonValue* issue : left) {
+                JsonValue& entry = uncovered.push(JsonValue::Object());
+                entry.set("code", *issue->find("code"));
+                for (const char* name : kWhere) {
+                    if (const JsonValue* value = issue->find(name)) {
+                        entry.set(name, *value);
+                    }
+                }
+            }
+        }
+    }
     return out;
 }
 
-std::string Report::Human(bool acceptAll, int exitCode) const
+std::string Report::Human(const Acceptance& accept, int exitCode) const
 {
     std::vector<std::string> lines;
     lines.push_back("source   " + textOf(source, "kind") + " (" + textOf(source, "schema") + ") from " +
@@ -196,7 +265,20 @@ std::string Report::Human(bool acceptAll, int exitCode) const
     if (mode_ != "import") {
         lines.push_back("nothing written (" + mode_ + ")");
     }
-    if (exitCode == kExitLoss && !acceptAll) {
+    if (exitCode == kExitLoss && accept.file) {
+        const std::vector<const JsonValue*> left = Uncovered(accept);
+        lines.push_back("not accepted: " + std::to_string(left.size()) + " loss(es) " + *accept.file +
+                        " does not list:");
+        for (const JsonValue* issue : left) {
+            std::string line = "  " + member(*issue, "code");
+            for (const char* name : kWhere) {
+                if (issue->find(name) != nullptr) {
+                    line += std::string(" ") + name + "=" + fieldText(*issue, name);
+                }
+            }
+            lines.push_back(line + ": " + member(*issue, "detail"));
+        }
+    } else if (exitCode == kExitLoss) {
         lines.push_back(mode_ == "dry-run" ? "losses found: a real run needs --accept-loss, or an --accept-loss-file "
                                              "that lists every one; read the report first"
                                            : "losses found: read the report, then add --accept-loss to go ahead with "

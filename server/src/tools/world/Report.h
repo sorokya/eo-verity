@@ -5,11 +5,13 @@
 // (verity_toollib's WriteJson).
 #pragma once
 
+#include "verity/tools/Issues.h"
 #include "verity/tools/Json.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,6 +52,25 @@ JsonValue TextList(const std::vector<std::string>& items);
 // The report's layout: two spaces a level, UTF-8 as it is (json.dumps(indent=2, ensure_ascii=False)).
 JsonWriting ReportLayout();
 
+// The losses a run goes ahead with (8.5, "Accepting losses"): every one (--accept-loss), none, or those the
+// operator's --accept-loss-file lists (verity_toollib's ReadAcceptedLosses, the file verity-dbtool reads too).
+struct Acceptance {
+    bool all = false;
+    std::optional<std::string> file;   // the --accept-loss-file as given (UTF-8), for accepted_by
+    std::vector<AcceptedLoss> entries; // its entries, in order
+
+    static Acceptance Every() { return Acceptance{true, std::nullopt, {}}; }
+    static Acceptance Nothing() { return Acceptance{}; }
+    static Acceptance Listed(std::string file, std::vector<AcceptedLoss> entries)
+    {
+        return Acceptance{false, std::move(file), std::move(entries)};
+    }
+
+    // The index of the first entry that covers the loss `issue` (a report issue), or nullopt. An issue's file,
+    // table, key or field that it does not name is "" (AcceptedLoss::covers).
+    std::optional<std::size_t> entryFor(const JsonValue& issue) const;
+};
+
 class Report {
 public:
     Report(std::string tool, std::string version, std::string mode);
@@ -61,15 +82,19 @@ public:
 
     const std::vector<JsonValue>& Issues() const { return issues_; }
     std::int64_t Errors() const;
-    // The exit code with every loss accepted (`acceptAll`) or none.
-    int ExitCode(bool acceptAll) const;
-    std::string Result(bool acceptAll) const;
+    // The losses `accept` leaves out.
+    std::vector<const JsonValue*> Uncovered(const Acceptance& accept) const;
+    // The exit code: 5 or 1 for an error, 3 for a loss `accept` leaves out, else 0.
+    int ExitCode(const Acceptance& accept) const;
+    // ok: no loss; accepted: losses, every one accepted; loss: a loss not accepted; error.
+    std::string Result(const Acceptance& accept) const;
 
-    // The report as JSON, its issues marked as --accept-loss marks them when `acceptAll`.
-    JsonValue Envelope(bool acceptAll, int exitCode) const;
-    // The summary for a person: the source and target, the counts, the issues by severity and code, the notes, and
-    // last "exit N". No line break at the end.
-    std::string Human(bool acceptAll, int exitCode) const;
+    // The report as JSON: each accepted loss marked "accepted" (and with a file "accepted_entry", its first covering
+    // entry from 0); with a file, "accepted_by" and, when it leaves a loss out, "uncovered".
+    JsonValue Envelope(const Acceptance& accept, int exitCode) const;
+    // The summary for a person: the source and target, the counts, the issues by severity and code, the notes, what
+    // is still to accept, and last "exit N". No line break at the end.
+    std::string Human(const Acceptance& accept, int exitCode) const;
 
     const std::string& Tool() const { return tool_; }
     const std::string& Version() const { return version_; }
