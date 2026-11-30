@@ -20,9 +20,10 @@
 //                                              macos-clang-release), with the Linux tarball's files but Docker's
 //   eo-verity-VERSION-tools-macos-arm64.tar.gz  the tools package's programs and files; its faces are drawn on Windows
 //                                              (verity_fontgen, GDI), so they come from a folder of faces
-//                                              (--faces-from: the workflow's Windows job draws them) or a tools
-//                                              package (--fonts-from, checked by --verify first); without either it
-//                                              is not made
+//                                              (--faces-from: `verity-release fonts OUT --faces DIR` writes it from a
+//                                              published Windows tools package's faces, each checked against
+//                                              tools/release/faces.sha256) or a tools package (--fonts-from, checked
+//                                              by --verify first); without either it is not made
 //   SHA256SUMS                                 the SHA-256 of the packages made
 // A program that is not built (or has no CMake target yet) stops the release, named; nothing stands in for it.
 // Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
@@ -200,8 +201,9 @@ std::map<std::string, fs::path> BuiltProgramsUnder(const fs::path& root, const s
 // The faces of a tools package made by a release on Windows (fonts/: the .eofont files, their licences, README and
 // source), after --verify's checks of that package as the version its name gives.
 Files FacesFrom(const fs::path& package);
-// The faces in a folder `verity-release fonts OUT` drew (the CI's faces job), as the tools package's fonts/; throws
-// ReleaseError for a missing folder or one without a face. Pack then checks them as it checks faces drawn in the run.
+// The faces in a folder `verity-release fonts OUT` wrote (in the macOS job, with --faces), as the tools package's
+// fonts/; throws ReleaseError for a missing folder or one without a face. Pack then checks them as it checks faces
+// drawn in the run.
 Files FacesIn(const fs::path& folder);
 // How many faces (fonts/NAME.eofont, not under source/) `files` holds.
 std::size_t FaceCount(const Files& files);

@@ -83,7 +83,18 @@ void WriteSources(const fs::path& folder, const fs::path& repo, const fs::path& 
 void Make(const fs::path& out, const fs::path& fontgen, const fs::path& repo,
           const std::function<void(std::string_view)>& say);
 
-// verity-release fonts OUT [--fontgen EXE]; returns the exit code.
+// What is wrong with the faces in `faces` (its .eofont files) against `list` (tools/release/faces.sha256's text:
+// "SHA-256  NAME" lines, the faces a Windows release draws): a face that is not listed, one that is missing, one whose
+// bytes differ. Empty when they are exactly the listed faces.
+std::vector<std::string> FaceProblems(const fs::path& faces, std::string_view list);
+
+// The faces of `faces` into `out` (its old .eofont files removed) when FaceProblems finds nothing, else an error that
+// names each problem. GDI draws other bytes on another Windows (GitHub's runner), so a build that cannot draw these
+// faces takes them, checked, from one that did: a published Windows tools package.
+void TakeFaces(const fs::path& out, const fs::path& faces, std::string_view list);
+
+// verity-release fonts OUT [--fontgen EXE | --faces DIR]; returns the exit code. --faces takes the faces from DIR
+// (TakeFaces, against tools/release/faces.sha256) instead of drawing them, then writes the rest as Make does.
 int FontsCommand(const std::vector<std::string>& arguments, const fs::path& repo);
 
 } // namespace verity::release::fonts

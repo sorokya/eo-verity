@@ -1277,7 +1277,7 @@ std::string Usage()
 {
     return "usage: verity-release [--out DIR] [--no-build] [--no-linux] [--verify PACKAGE [PACKAGE ...]]\n"
            "       verity-release --macos [--out DIR] [--no-build] [--faces-from DIR | --fonts-from TOOLS-PACKAGE]\n"
-           "       verity-release fonts OUT [--fontgen EXE]\n"
+           "       verity-release fonts OUT [--fontgen EXE | --faces DIR]\n"
            "       verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]\n";
 }
 

@@ -11,6 +11,13 @@ each tarball's programs to Apple's notary service with `xcrun notarytool submit 
 Gatekeeper asks Apple's service online the first time a program runs. Without the secrets the job says so and
 uploads the packages unsigned.
 
+The macOS tools package's faces (`fonts/*.eofont`) come from the Windows release; they are not drawn on macOS or in
+CI, because GDI on GitHub's Windows runner draws other bytes. The job downloads the Windows tools package of this
+version's release, or of the latest release before this one is published, and checks it against that release's
+`SHA256SUMS`. `verity-release fonts OUT --faces DIR` then accepts the faces only if they are exactly the ones
+`tools/release/faces.sha256` lists. With no release published, the job fails; it never skips the tools package. When
+a version changes a face, publish its Windows release first, then run the workflow.
+
 ## 1. The Developer ID Application certificate, on Windows
 
 Only the Apple Developer account's **Account Holder** can create Developer ID certificates. Everything below runs in

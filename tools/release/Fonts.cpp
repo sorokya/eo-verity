@@ -4,8 +4,10 @@
 #include "verity/tools/Process.h"
 #include "verity/tools/Text.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 
@@ -328,6 +330,19 @@ void WriteSources(const fs::path& folder, const fs::path& repo, const fs::path& 
     WriteFile(folder / "README.txt", kSourceReadme);
 }
 
+namespace {
+
+// The fonts folder's files beside the faces: the README, source/ and the two licences.
+void WriteRest(const fs::path& out, const fs::path& repo, const fs::path& cache, const std::vector<Entry>& liberation)
+{
+    WriteFile(out / "README.txt", kReadme);
+    WriteSources(out / "source", repo, cache);
+    WriteFile(out / "LICENSE-Wine-fonts.txt", Fetch(kLgpl, cache));
+    WriteFile(out / "LICENSE-Liberation.txt", Member(liberation, "./usr/share/doc/fonts-liberation/copyright"));
+}
+
+} // namespace
+
 void Make(const fs::path& out, const fs::path& fontgen, const fs::path& repo,
           const std::function<void(std::string_view)>& say)
 {
@@ -373,32 +388,111 @@ void Make(const fs::path& out, const fs::path& fontgen, const fs::path& repo,
         const fs::path path = out / ("Arial-" + std::to_string(size.first) + (size.second ? "-bold" : "") + ".eofont");
         WriteFile(path, InCell(ReadFile(path), cell));
     }
-    WriteFile(out / "README.txt", kReadme);
-    WriteSources(out / "source", repo, cache);
-    WriteFile(out / "LICENSE-Wine-fonts.txt", Fetch(kLgpl, cache));
-    WriteFile(out / "LICENSE-Liberation.txt", Member(liberation, "./usr/share/doc/fonts-liberation/copyright"));
+    WriteRest(out, repo, cache, liberation);
+}
+
+std::vector<std::string> FaceProblems(const fs::path& faces, std::string_view list)
+{
+    std::map<std::string, std::string> listed;
+    for (std::size_t start = 0; start < list.size();) {
+        const std::size_t end = std::min(list.find('\n', start), list.size());
+        std::string line(list.substr(start, end - start));
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            continue;
+        }
+        const std::size_t gap = line.find("  ");
+        if (gap == std::string::npos) {
+            throw std::runtime_error("faces.sha256: not \"SHA-256  NAME\": " + line);
+        }
+        listed[line.substr(gap + 2)] = line.substr(0, gap);
+    }
+    std::error_code error;
+    if (!fs::is_directory(faces, error)) {
+        return {PathText(faces) + ": no such folder"};
+    }
+    std::map<std::string, std::string> found;
+    for (const auto& entry : fs::directory_iterator(faces)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".eofont") {
+            found[PathText(entry.path().filename())] = tools::Sha256Hex(ReadFile(entry.path()));
+        }
+    }
+    std::vector<std::string> problems;
+    for (const auto& [name, digest] : found) {
+        const auto want = listed.find(name);
+        if (want == listed.end()) {
+            problems.push_back(name + ": not a face the list names");
+        } else if (want->second != digest) {
+            problems.push_back(name + ": other bytes than the list's (" + digest + ")");
+        }
+    }
+    for (const auto& [name, digest] : listed) {
+        if (!found.contains(name)) {
+            problems.push_back(name + ": missing");
+        }
+    }
+    return problems;
+}
+
+void TakeFaces(const fs::path& out, const fs::path& faces, std::string_view list)
+{
+    const std::vector<std::string> problems = FaceProblems(faces, list);
+    if (!problems.empty()) {
+        std::string text;
+        for (const std::string& problem : problems) {
+            text += "\n  " + problem;
+        }
+        throw std::runtime_error(PathText(faces) + ": not the faces tools/release/faces.sha256 lists:" + text);
+    }
+    fs::create_directories(out);
+    for (const auto& entry : fs::directory_iterator(out)) {
+        if (entry.path().extension() == ".eofont") {
+            fs::remove(entry.path());
+        }
+    }
+    for (const auto& entry : fs::directory_iterator(faces)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".eofont") {
+            WriteFile(out / entry.path().filename(), ReadFile(entry.path()));
+        }
+    }
 }
 
 int FontsCommand(const std::vector<std::string>& arguments, const fs::path& repo)
 {
+    constexpr const char* kUsage = "usage: verity-release fonts OUT [--fontgen EXE | --faces DIR]";
     fs::path out;
     fs::path fontgen = repo / "build" / "client-native-release" / "verity_fontgen.exe";
+    fs::path taken;
+    bool drawWith = false;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         if (arguments[i] == "--fontgen" && i + 1 < arguments.size()) {
             fontgen = fs::path(reinterpret_cast<const char8_t*>(arguments[++i].c_str()));
+            drawWith = true;
+        } else if (arguments[i] == "--faces" && i + 1 < arguments.size()) {
+            taken = fs::path(reinterpret_cast<const char8_t*>(arguments[++i].c_str()));
         } else if (out.empty() && arguments[i].rfind("-", 0) != 0) {
             out = fs::path(reinterpret_cast<const char8_t*>(arguments[i].c_str()));
         } else {
-            throw std::invalid_argument("usage: verity-release fonts OUT [--fontgen EXE]");
+            throw std::invalid_argument(kUsage);
         }
     }
-    if (out.empty()) {
-        throw std::invalid_argument("usage: verity-release fonts OUT [--fontgen EXE]");
+    if (out.empty() || (drawWith && !taken.empty())) {
+        throw std::invalid_argument(kUsage);
     }
-    Make(out, fontgen, repo, [](std::string_view piece) {
-        std::fwrite(piece.data(), 1, piece.size(), stdout);
-        std::fflush(stdout);
-    });
+    if (taken.empty()) {
+        Make(out, fontgen, repo, [](std::string_view piece) {
+            std::fwrite(piece.data(), 1, piece.size(), stdout);
+            std::fflush(stdout);
+        });
+    } else {
+        TakeFaces(out, taken, ReadFile(repo / "tools" / "release" / "faces.sha256"));
+        const fs::path cache = repo / "out" / "release-cache";
+        WriteRest(out, repo, cache, DebFiles(Fetch(kLiberation, cache)));
+        std::printf("fonts: the faces of %s, each as tools/release/faces.sha256 lists it\n", PathText(taken).c_str());
+    }
     std::size_t faces = 0;
     for (const auto& entry : fs::directory_iterator(out)) {
         if (entry.path().extension() == ".eofont") {

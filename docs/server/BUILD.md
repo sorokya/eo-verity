@@ -23,9 +23,11 @@ command that installs a missing one on this system.
   autoconf autoconf-archive automake libtool perl`. Arch: `sudo pacman -S --needed cmake ninja gcc clang pkgconf git
   curl zip unzip tar make autoconf autoconf-archive automake libtool perl`. The server links gcc's libquadmath where
   the compiler has it (x86-64; Boost.MySQL's charconv), and the release's Linux server needs `libquadmath0` to run.
-- **macOS:** builds from source only, checked by CI (`.github/workflows/macos.yml`, arm64); there is no macOS
-  package. `xcode-select --install` (AppleClang 16 or newer, git, make), then `brew install cmake ninja pkg-config
-  autoconf autoconf-archive automake libtool`. The presets are `macos-clang` and `macos-clang-release`.
+- **macOS:** builds from source, checked by CI (`.github/workflows/macos.yml`, arm64). The arm64 packages are built,
+  signed and notarized in CI only (`.github/workflows/release-macos.yml`, docs/RELEASE_SIGNING.md); the tools
+  package's faces come from the Windows release. `xcode-select --install` (AppleClang 16 or newer, git, make), then
+  `brew install cmake ninja pkg-config autoconf autoconf-archive automake libtool`. The presets are `macos-clang` and
+  `macos-clang-release`.
 - No Python for the server, its tests or the developer tools. The migration test's sandbox writes its worlds with
   the world tool's fixtures (`tests/tools/cpp/world_fixture.h`, which `verity-worldfixture` also writes as folders).
 

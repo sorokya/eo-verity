@@ -2,7 +2,7 @@
 // with the original's (FontCompare.h). Run from the repository's root:
 //
 //   verity-release [--out DIR] [--no-build] [--no-linux] [--verify PACKAGE [PACKAGE ...]]
-//   verity-release fonts OUT [--fontgen EXE]
+//   verity-release fonts OUT [--fontgen EXE | --faces DIR]
 //   verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]
 //
 // --no-build packs what is already built (build/windows-clang-release/server, build/client-web-release-operator,

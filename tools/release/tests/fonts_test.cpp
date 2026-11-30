@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 
 namespace verity::release::fonts {
 namespace {
@@ -116,6 +117,60 @@ TEST(ReleaseFonts, AFetchUsesTheCacheWhenItsHashMatches)
     const Source source{"https://example.invalid/never", "pinned.txt",
                         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"};
     EXPECT_EQ(Fetch(source, cache.path()), "abc");
+}
+
+// The SHA-256 of "abc" and of "def": two made-up faces' bytes.
+constexpr const char* kAbc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+constexpr const char* kDef = "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
+
+TEST(ReleaseFonts, TakenFacesAreExactlyTheListedOnes)
+{
+    Folder folder;
+    folder.write("faces/A-7.eofont", "abc");
+    folder.write("faces/B-7.eofont", "def");
+    folder.write("faces/README.txt", "not a face");
+    const fs::path faces = folder.path() / "faces";
+    const std::string list = std::string(kAbc) + "  A-7.eofont\r\n" + kDef + "  B-7.eofont\n";
+    EXPECT_TRUE(FaceProblems(faces, list).empty());
+
+    folder.write("out/Old-9.eofont", "stale");
+    folder.write("out/README.txt", "kept");
+    const fs::path out = folder.path() / "out";
+    TakeFaces(out, faces, list);
+    EXPECT_EQ(tools::ReadFile(out / "A-7.eofont"), "abc");
+    EXPECT_EQ(tools::ReadFile(out / "B-7.eofont"), "def");
+    EXPECT_FALSE(fs::exists(out / "Old-9.eofont"));
+    EXPECT_EQ(tools::ReadFile(out / "README.txt"), "kept");
+}
+
+TEST(ReleaseFonts, AFaceOfOtherBytesAMissingOneOrAnUnlistedOneIsRefused)
+{
+    Folder folder;
+    folder.write("faces/A-7.eofont", "abd");
+    folder.write("faces/C-7.eofont", "abc");
+    const fs::path faces = folder.path() / "faces";
+    const std::string list = std::string(kAbc) + "  A-7.eofont\n" + kDef + "  B-7.eofont\n";
+    const std::vector<std::string> problems = FaceProblems(faces, list);
+    ASSERT_EQ(problems.size(), 3U);
+    EXPECT_NE(problems[0].find("A-7.eofont: other bytes"), std::string::npos);
+    EXPECT_NE(problems[1].find("C-7.eofont: not a face the list names"), std::string::npos);
+    EXPECT_NE(problems[2].find("B-7.eofont: missing"), std::string::npos);
+
+    EXPECT_THROW(TakeFaces(folder.path() / "out", faces, list), std::runtime_error);
+    EXPECT_FALSE(fs::exists(folder.path() / "out"));
+    EXPECT_FALSE(FaceProblems(folder.path() / "nowhere", list).empty());
+}
+
+TEST(ReleaseFonts, TheFacesListIsTheWindowsReleasesFiftySixFaces)
+{
+    const std::string list = tools::ReadFile(Repo() / "tools" / "release" / "faces.sha256");
+    std::size_t lines = 0;
+    for (const char c : list) {
+        lines += c == '\n' ? 1 : 0;
+    }
+    EXPECT_EQ(lines, 56U);
+    EXPECT_NE(list.find("  MS_Sans_Serif-8.eofont\n"), std::string::npos);
+    EXPECT_NE(list.find("  Arial-20-bold.eofont\n"), std::string::npos);
 }
 
 // --- the drawn fonts ----------------------------------------------------------------------------------------------
