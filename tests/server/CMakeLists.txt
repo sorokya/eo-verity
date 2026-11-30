@@ -123,3 +123,19 @@ if(TARGET verity_vcl)
     # One World at a time per process (the units' globals); ctest runs each test in its own process anyway.
     gtest_discover_tests(world_tests DISCOVERY_TIMEOUT 60 PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 endif()
+
+# The two programs' own start-up work, run as processes on temporary folders (app/programs_test.cpp): verity-dbtool's
+# commands and their exit lines, and verity-server's logs/ and cache/ folders, with no port or game data.
+if(TARGET verity-server AND TARGET verity-dbtool AND TARGET verity-flow)
+    add_executable(programs_tests app/programs_test.cpp $<TARGET_OBJECTS:verity_test_no_dialogs>)
+    target_link_libraries(programs_tests PRIVATE verity_flowlib GTest::gtest GTest::gtest_main)
+    target_compile_definitions(programs_tests PRIVATE
+        VERITY_DBTOOL_PROGRAM="$<TARGET_FILE:verity-dbtool>"
+        VERITY_SERVER_PROGRAM="$<TARGET_FILE:verity-server>"
+        VERITY_FLOW_PROGRAM="$<TARGET_FILE:verity-flow>"
+        VERITY_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_dependencies(programs_tests verity-server verity-dbtool verity-flow)
+    verity_strict_warnings(programs_tests)
+    verity_semantics(programs_tests)
+    gtest_discover_tests(programs_tests DISCOVERY_TIMEOUT 60)
+endif()

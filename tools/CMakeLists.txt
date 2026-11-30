@@ -43,7 +43,8 @@ if(VERITY_BUILD_TESTS)
         release/tests/release_test.cpp
         flows/tests/eoclient_test.cpp
         flows/tests/importsource_test.cpp
-        flows/tests/seededrandom_test.cpp)
+        flows/tests/seededrandom_test.cpp
+        flows/tests/server_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
     # liblzma: the archive tests make an xz to read
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check
@@ -51,8 +52,10 @@ if(VERITY_BUILD_TESTS)
         GTest::gtest_main)
     # the suite's tests run CMake's command mode as their halves; the release's read the repository (its presets,
     # VERSION, CHANGELOG.md and the cached free fonts)
+    # and the flows' server tests run toollib's child_echo as their server
     target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}"
-        VERITY_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+        VERITY_SOURCE_ROOT="${PROJECT_SOURCE_DIR}" VERITY_CHILD_ECHO="$<TARGET_FILE:child_echo>")
+    add_dependencies(devtools_tests child_echo)
     verity_strict_warnings(devtools_tests)
     verity_semantics(devtools_tests)
     gtest_discover_tests(devtools_tests DISCOVERY_TIMEOUT 60)

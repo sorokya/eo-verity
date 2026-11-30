@@ -270,7 +270,7 @@ int ListenersFlow(const std::vector<std::string>& args)
                 Server server(exe, root, env);
                 Finally(
                     [&] {
-                        const bool up = server.WaitFor("listening:");
+                        const bool up = server.WaitForListening();
                         check(name + ": starts", up, Joined(server.log()));
                         if (!up) {
                             return;

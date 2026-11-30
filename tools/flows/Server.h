@@ -7,6 +7,11 @@
 //
 // Its stderr is its log (WaitFor reads it), its stdin and stdout its console (Command). Stop ends it through the
 // console (shutdown), or kills it by its own handle when it does not end within a minute.
+//
+// BelowNormal is still starved when programs at Normal and above take every core (a game, a browser): the start-up
+// (about 1.5 s of CPU in a Debug build, nearly all of it in FormCreate, which logs nothing) then gets a few ms a
+// second and takes minutes. WaitForListening waits for it while it works, so only a start-up that stops working, or
+// one that runs too long, fails.
 #pragma once
 
 #include "Net.h"
@@ -31,6 +36,10 @@ public:
 
     // Reads its log until a line holds `text`: true then, false when the log ends or `timeout` passes first.
     bool WaitFor(std::string_view text, Seconds timeout = Seconds(60));
+    // WaitFor("listening:"), but past each `slice` without it the wait goes on while the server used a 600th of it
+    // in CPU time (0.1 s a minute: it is starved, not stuck), up to ten slices in all. Where its CPU time cannot be
+    // read, one slice.
+    bool WaitForListening(Seconds slice = Seconds(60));
     // One console command and the line it answers (empty when it answers nothing within `timeout`).
     std::string Command(std::string_view line, Seconds timeout = Seconds(60));
     // "shutdown" on the console, its stdin closed; its exit code (killed after `timeout`). log() then holds every
@@ -52,6 +61,8 @@ public:
     long long pid() const { return child_.pid(); }
 
 private:
+    enum class Found { Line, Ended, Timeout };
+    Found ReadUntil(std::string_view text, Seconds timeout);
     std::pair<int, std::string> Ended(Seconds timeout);
 
     tools::ChildProcess child_;

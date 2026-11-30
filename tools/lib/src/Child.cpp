@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <fstream>
+#include <iterator>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -232,6 +235,21 @@ long long ChildProcess::pid() const
     return static_cast<long long>(GetProcessId(state_->process.get()));
 }
 
+std::optional<Duration> ChildProcess::CpuTime() const
+{
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (!GetProcessTimes(state_->process.get(), &created, &exited, &kernel, &user)) {
+        return std::nullopt;
+    }
+    const auto ticks = [](const FILETIME& t) {
+        return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    return Duration(static_cast<double>(ticks(kernel) + ticks(user)) / 1e7); // 100 ns ticks
+}
+
 #else
 
 namespace {
@@ -390,6 +408,32 @@ void ChildProcess::Kill()
 long long ChildProcess::pid() const
 {
     return static_cast<long long>(state_->pid);
+}
+
+// /proc/PID/stat: utime and stime, the 14th and 15th fields, in clock ticks; the 2nd field, the program's name in
+// parentheses, may hold blanks, so the count starts after its closing parenthesis.
+std::optional<Duration> ChildProcess::CpuTime() const
+{
+    if (state_->exitCode) {
+        return std::nullopt;
+    }
+    std::ifstream in("/proc/" + std::to_string(state_->pid) + "/stat");
+    const std::string stat{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::size_t name = stat.rfind(')');
+    const long hz = sysconf(_SC_CLK_TCK);
+    if (name == std::string::npos || hz <= 0) {
+        return std::nullopt;
+    }
+    std::istringstream fields(stat.substr(name + 1));
+    std::string field;
+    for (int i = 3; i < 14 && fields >> field; ++i) {
+    }
+    unsigned long long user = 0;
+    unsigned long long system = 0;
+    if (!(fields >> user >> system)) {
+        return std::nullopt;
+    }
+    return Duration(static_cast<double>(user + system) / static_cast<double>(hz));
 }
 
 #endif

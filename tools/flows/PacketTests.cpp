@@ -429,7 +429,7 @@ std::string RunTest(const Options& o, const fs::path& path)
     std::string result;
     Finally(
         [&] {
-            if (!server.WaitFor("listening:")) {
+            if (!server.WaitForListening()) {
                 // its log on stderr, the result line on stdout
                 server.Drain();
                 const std::optional<int> code = server.Exited();

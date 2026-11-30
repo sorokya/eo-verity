@@ -52,6 +52,9 @@ public:
     std::vector<Row> Rows(const std::string& sql, const std::vector<Value>& params = {});
     // The column names of `table`, in order (PRAGMA table_info).
     std::vector<std::string> Columns(const std::string& table);
+    // MYSQL_INT(x, lo, hi), MYSQL_CHAR(x, n) and MYSQL_DATE(x), which the schema's triggers call (the server registers
+    // its checks), each giving back x: for rows whose values are known to be in range (an oracle client's changes).
+    void PassMysqlFunctionsThrough();
 
 private:
     sqlite3* db_ = nullptr;

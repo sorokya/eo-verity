@@ -29,8 +29,10 @@ using Seconds = std::chrono::duration<double>;
 
 class Socket {
 public:
-    // Connects to host:port (a numeric address or a name), within `timeout`; throws ConnectionError.
-    static Socket Connect(const std::string& host, int port, Seconds timeout = Seconds(10));
+    // Connects to host:port (a numeric address or a name), within `timeout`; throws ConnectionError. A `source` (a
+    // numeric IPv4 address, such as another loopback address than 127.0.0.1) is the local end's address.
+    static Socket Connect(const std::string& host, int port, Seconds timeout = Seconds(10),
+                          const std::string& source = {});
 
     Socket() = default;
     Socket(Socket&& other) noexcept;

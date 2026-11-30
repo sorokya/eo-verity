@@ -76,6 +76,7 @@ struct ToolRun {
 struct ToolOptions {
     std::string input;                               // written to its stdin, which is then closed
     const tools::Environment* environment = nullptr; // null: this process's
+    std::filesystem::path folder;                    // where it runs; empty: this process's folder
     Seconds timeout = Seconds(600);                  // then it is killed and the run is a FlowError
 };
 // Runs `args` (the program, then its arguments) at Idle priority with no console window.

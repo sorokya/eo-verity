@@ -1,4 +1,4 @@
-// Test-only hooks for lockstep replays of the original server's traces (server/tools/oracle_replay.py).
+// Test-only hooks for lockstep replays of the original server's traces (verity-flow replay, tools/flows/ReplayFlow.h).
 //
 // They exist only in a build configured with -DVERITY_TEST_HOOKS=ON (the *-hooks presets): never in a normal build,
 // never reachable from a setting or a packet. kHooks says which kind of build this is.
