@@ -20,7 +20,8 @@ endforeach()
 
 add_library(verity_assets STATIC Files.cpp Compress.cpp Egf.cpp SoundFont.cpp Assets.cpp Cli.cpp)
 target_include_directories(verity_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(verity_assets PUBLIC verity_toollib PRIVATE ZLIB::ZLIB unofficial::brotli::brotlienc)
+target_link_libraries(verity_assets PUBLIC verity_toollib PRIVATE ZLIB::ZLIB unofficial::brotli::brotlienc
+    unofficial::brotli::brotlidec)
 target_compile_definitions(verity_assets PRIVATE ${_pin_definitions})
 if(WIN32)
     target_link_libraries(verity_assets PRIVATE shell32) # CommandLineToArgvW: the arguments as UTF-8

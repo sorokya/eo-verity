@@ -2,12 +2,11 @@
 // by side), run on stand-in data for 0.3.29K; and its command line. The packages' own checks are verity-release's
 // (tools/release/tests).
 #include "Fixtures.h"
+#include "SoundFont.h"
 
 #include "verity/tools/Process.h"
 
 #include <gtest/gtest.h>
-
-#include <chrono>
 
 namespace fs = std::filesystem;
 
@@ -49,6 +48,19 @@ void StandInData(const Folder& root)
     root.write("data-0.0.28/config/setup.ini", "Host=eo.example.org\nPort=443\n");
 }
 
+// A music bank the step keeps (no download in a test): a stand-in bank and licence in `out`, with the record of the
+// stand-in data's music they would have been cut for.
+void KeptBank(const Folder& root, const fs::path& out)
+{
+    fs::create_directories(out / "verity" / "music");
+    WriteBytes(out / "verity/music/GeneralUser-GS.sf2", "bank");
+    WriteBytes(out / "verity/music/LICENSE-GeneralUser-GS.txt", "licence");
+    BankStep step;
+    step.assets = root.path() / "data-0.0.28";
+    step.out = out / "verity" / "music";
+    RecordBank(step);
+}
+
 TEST(ToolsPackageTest, Version0329kRunsFromThePackage)
 {
     Folder root;
@@ -60,13 +72,9 @@ TEST(ToolsPackageTest, Version0329kRunsFromThePackage)
     root.write("Endless03X-K/data/dat013.edf", "captcha");
     root.write("Endless03X-K/Endless.exe", "MZ never run");
     root.write("Endless03X-K/gfx/EgfUpdater.EXE", "MZ never run");
-    // The music bank is made once per data set; a fresh one is kept (no download in a test).
+    // The music bank is made once per data set; a current one is kept.
     const fs::path out = root.path() / "assets-0.3.29k";
-    const fs::path bank = root.write("assets-0.3.29k/verity/music/GeneralUser-GS.sf2", "bank");
-    const fs::path licence = root.write("assets-0.3.29k/verity/music/LICENSE-GeneralUser-GS.txt", "licence");
-    for (const fs::path& path : {bank, licence}) {
-        fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::hours(1));
-    }
+    KeptBank(root, out);
     const tools::ProcessOutput done =
         RunTool(program, {"--version", "0.3.29k", "--from", Shown(root.path() / "data-0.0.28"), "--update",
                           Shown(root.path() / "Endless03X-K"), "--out", Shown(out)});
@@ -92,11 +100,7 @@ TEST(ToolsPackageTest, The0028StepWithASiteServer)
     const fs::path program = Package(root);
     StandInData(root);
     const fs::path out = root.path() / "site" / "assets";
-    root.write("site/assets/verity/music/GeneralUser-GS.sf2", "bank");
-    root.write("site/assets/verity/music/LICENSE-GeneralUser-GS.txt", "licence");
-    for (const char* name : {"GeneralUser-GS.sf2", "LICENSE-GeneralUser-GS.txt"}) {
-        fs::last_write_time(out / "verity" / "music" / name, fs::file_time_type::clock::now() + std::chrono::hours(1));
-    }
+    KeptBank(root, out);
     const tools::ProcessOutput done = RunTool(program, {"--from", Shown(root.path() / "data-0.0.28"), "--out",
                                                         Shown(out), "--site-server=play.example.org:8079"});
     ASSERT_EQ(done.code, 0) << done.output;

@@ -14,7 +14,9 @@ namespace verity::tools {
 std::string ReadFile(const std::filesystem::path& path);
 
 // Replaces the file at `path` with `bytes`, as they are (no line-break translation); throws
-// std::runtime_error("cannot write PATH") when it cannot be written.
+// std::runtime_error("cannot write PATH") when it cannot be written. The bytes go to a new file in the same folder,
+// which then takes the old file's place: the file is the old one or the new one, never part of either, and a write
+// that fails removes its new file and leaves the old one as it was.
 void WriteFile(const std::filesystem::path& path, std::string_view bytes);
 
 // A path from UTF-8 text (an argument, a JSON or TOML value), and a path as UTF-8 text, its separators as the system

@@ -33,6 +33,26 @@ TEST(Text, ReadFileGivesTheBytes)
     EXPECT_EQ(ReadFile(written), std::string("a\r\n\0b", 5));
 }
 
+// WriteFile makes the new file beside the old one and puts it in the old one's place: the old file is never cut short
+// and written again in place, so a crash or a failed write cannot leave half of either. A second name (a hard link)
+// for the old file keeps the old bytes; no temporary file stays.
+TEST(Text, WriteFileReplacesTheFileWhole)
+{
+    const test::Folder f;
+    const auto file = f.write("out.bin", "old bytes");
+    std::filesystem::create_hard_link(file, f.path() / "other-name.bin");
+    WriteFile(file, "new");
+    EXPECT_EQ(ReadFile(file), "new");
+    EXPECT_EQ(ReadFile(f.path() / "other-name.bin"), "old bytes");
+    std::size_t names = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(f.path())) {
+        ++names;
+    }
+    EXPECT_EQ(names, 2U);
+    EXPECT_THROW(WriteFile(f.path() / "no-folder" / "x.bin", "x"), std::runtime_error);
+    EXPECT_FALSE(std::filesystem::exists(f.path() / "no-folder"));
+}
+
 // A path and its UTF-8 text, both ways, whatever the narrow encoding: a name no code page holds survives.
 TEST(Text, PathsFromAndToUtf8)
 {
