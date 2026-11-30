@@ -12,6 +12,12 @@
 #include <set>
 #include <system_error>
 
+// gcc 13 warns on JsonArray(value, "key", ...) but has no [[gnu::no_dangling]] to say the array is part of `value`
+// (ReoservJson.h marks it for gcc 14 and later), so the warning is off for this file on gcc 13 only.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ == 13
+#pragma GCC diagnostic ignored "-Wdangling-reference"
+#endif
+
 namespace verity::tools::world {
 
 namespace fs = std::filesystem;

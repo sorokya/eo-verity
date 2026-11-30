@@ -33,8 +33,11 @@ const std::map<std::pair<std::string, std::string>, std::string> kModel = {
     {{"intro", "sleep10"}, "10 to 11 (10.742 typical: 11 interrupts)"},
 };
 
-// printf formatting into a string (the summary's columns are printf's).
-#if defined(__GNUC__) || defined(__clang__)
+// printf formatting into a string (the summary's columns are printf's). MinGW's "printf" archetype is the Microsoft
+// runtime's, which has no %zu; its libstdc++ builds with __USE_MINGW_ANSI_STDIO, whose vsnprintf is C99's (gnu_printf).
+#if defined(__MINGW32__)
+__attribute__((format(gnu_printf, 1, 2)))
+#elif defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 1, 2)))
 #endif
 std::string Format(const char* format, ...)
