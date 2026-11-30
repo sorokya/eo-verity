@@ -1,7 +1,18 @@
 #!/bin/bash
 # render_all.sh [icons|client|tools|social|frames|overview]... : every PNG/ICO deliverable (default: all)
-# One headless Chrome at a time. Needs: python -I tools/build.py has been run.
+# One headless Chrome at a time. Needs: verity-branding svg has been run. The windows-tools, linux-tools or
+# macos-tools preset builds verity-branding; VERITY_BRANDING names another build of it.
 cd "$(dirname "$0")/.." || exit 1
+branding() {
+  local exe=${VERITY_BRANDING:-}
+  if [ -z "$exe" ]; then
+    for c in ../build/{windows,linux,macos}-tools/tools/branding/verity-branding{.exe,}; do
+      [ -x "$c" ] && exe=$c && break
+    done
+  fi
+  [ -n "$exe" ] || { echo "no verity-branding: build the windows-tools preset or set VERITY_BRANDING" >&2; return 1; }
+  "$exe" --root . "$@"
+}
 want() { [ $# -eq 0 ] && return 0; for a in $ALL; do [ "$a" = "$1" ] && return 0; done; return 1; }
 ALL="$*"; [ -z "$ALL" ] && ALL="icons client tools social overview"
 # frames: the screenshots to frame live outside the repository; SHOTS names their folder.
@@ -21,7 +32,7 @@ if want client; then
   mkdir -p $d
   bash tools/render.sh favicon.svg $d/$t-16.png 16 16 favicon.svg $d/$t-24.png 24 24 favicon.svg $d/$t-32.png 32 32 \
     mark-on-navy.svg $d/$t-48.png 48 48 mark-on-navy.svg $d/$t-256.png 256 256
-  python -I tools/make_ico.py $d/$t.ico $d/$t-16.png $d/$t-24.png $d/$t-32.png $d/$t-48.png $d/$t-256.png
+  branding ico $d/$t.ico $d/$t-16.png $d/$t-24.png $d/$t-32.png $d/$t-48.png $d/$t-256.png
 fi
 
 if want tools; then
@@ -29,7 +40,7 @@ if want tools; then
     d=icons/$t
     bash tools/render.sh $d/$t-16.svg $d/$t-16.png 16 16 $d/$t-16.svg $d/$t-24.png 24 24 \
       $d/$t-32.svg $d/$t-32.png 32 32 $d/$t.svg $d/$t-48.png 48 48 $d/$t.svg $d/$t-256.png 256 256
-    python -I tools/make_ico.py $d/$t.ico $d/$t-16.png $d/$t-24.png $d/$t-32.png $d/$t-48.png $d/$t-256.png
+    branding ico $d/$t.ico $d/$t-16.png $d/$t-24.png $d/$t-32.png $d/$t-48.png $d/$t-256.png
   done
 fi
 
@@ -43,7 +54,7 @@ if want frames; then
          "5b-terminal-verity-server-status.png|verity-server &middot; status"
   for spec in "$@"; do
     src=${spec%%|*}; cap=${spec#*|}
-    read -r W H < <(python -I tools/frame.py "$SHOTS/$src" x "$cap")
+    read -r W H < <(branding frame "$SHOTS/$src" x "$cap")
     bash tools/shot.sh work/_frame.html "release/framed-$src" "$W" "$H"
     rm -f work/_frame.html
   done
