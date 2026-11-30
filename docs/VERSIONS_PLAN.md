@@ -500,7 +500,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
 - **`presets/*/verity.ini.fragment`.**
 - **`client/web/verity-loader.js` and `verity-sw.js`:** the version table and the cache names (3.3).
 - **`tests/server/`** and **`server/tools/`:**
-  - packet_tests.py with a 0.3 init;
+  - the packet tests with a 0.3 init;
   - eoproto.py with the new pairs.
 
 ### 4.3 Repository files

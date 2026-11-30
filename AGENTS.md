@@ -196,8 +196,8 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
     is a live stage's job, which is a release gate.
 - **A 0.3 server packet pair.**
   - The handler goes in `server/src/v03/V03Packets.cpp`, reached from the one A-V03-PAIRS hunk in `Packets.cpp`.
-  - The script goes in `tests/server/packets/v03_pairs.json` (`server/tools/packet_tests.py`).
-  - Add the pair to the fuzzer (`server/tools/fuzz_packets.py`) and to `docs/VERSIONS_PLAN.md`, section 2.
+  - The script goes in `tests/server/packets/v03_pairs.json` (`verity-flow packets`, tools/flows/PacketTests.cpp).
+  - Add the pair to the fuzzer (`verity-flow fuzz`, tools/flows/FuzzFlow.cpp) and to `docs/VERSIONS_PLAN.md`, section 2.
 - **A client adaptation.** Follow A029:
   - one added line in `client/game-0.3.29k/Ctrl_game.cpp`, recorded with `source_diff.py --record`;
   - its row in `docs/client/ADAPTATIONS.md`;

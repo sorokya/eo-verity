@@ -39,6 +39,23 @@ int Byte(const std::string& bytes, std::size_t at)
     return static_cast<unsigned char>(bytes[at]);
 }
 
+Seconds Left(Clock::time_point end)
+{
+    return std::chrono::duration_cast<Seconds>(end - Clock::now());
+}
+
+Seconds AtLeastATenth(Seconds s)
+{
+    return std::max(s, Seconds(0.1));
+}
+
+Clock::time_point After(Seconds s)
+{
+    return Clock::now() + std::chrono::duration_cast<Clock::duration>(s);
+}
+
+} // namespace
+
 std::string RandomBytes(std::size_t n)
 {
     static std::random_device device;
@@ -69,23 +86,6 @@ std::string Base64(std::string_view bytes)
     }
     return out;
 }
-
-Seconds Left(Clock::time_point end)
-{
-    return std::chrono::duration_cast<Seconds>(end - Clock::now());
-}
-
-Seconds AtLeastATenth(Seconds s)
-{
-    return std::max(s, Seconds(0.1));
-}
-
-Clock::time_point After(Seconds s)
-{
-    return Clock::now() + std::chrono::duration_cast<Clock::duration>(s);
-}
-
-} // namespace
 
 std::string InitPacket(int challenge, std::string_view hdid, Version version)
 {

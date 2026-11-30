@@ -8,7 +8,10 @@
 #include "DbtoolFlow.h"
 #include "Flow.h"
 #include "FolderFlow.h"
+#include "FuzzFlow.h"
 #include "ImportSource.h"
+#include "ListenersFlow.h"
+#include "PacketTests.h"
 #include "ProxyFlow.h"
 #include "ResumeFlow.h"
 #include "SqlFlow.h"
@@ -52,6 +55,11 @@ const std::vector<FlowCommand>& Flows()
          verity::flows::walk::WalkFlow},
         {"v03", "the 0.3.29K client's own requests in the game: item types, boss bars, the barber, lookups",
          verity::flows::v03::V03Flow},
+        {"packets", "the packet tests of tests/server/packets, derived and trace-confirmed (run from the repository)",
+         verity::flows::packets::PacketTests},
+        {"fuzz", "the packet fuzzer: every family and action, for a sanitizer build", verity::flows::fuzz::FuzzFlow},
+        {"listeners", "each listener combination's init reply, the status line, and bad settings' messages",
+         verity::flows::listeners::ListenersFlow},
         {"import-source", "write the import tests' EOSERV and etheos source databases (run from the repository)",
          verity::flows::importsource::ImportSourceCommand},
     };

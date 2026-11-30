@@ -121,7 +121,7 @@ std::string Tool(const std::string& name, const Environment& env)
     return Utf8(*found);
 }
 
-// The Python that runs the live flows (server/tools/*_flow.py and the rest, until they are ported): FindPython's.
+// The Python that runs the lockstep replays (server/tools/oracle_replay.py): FindPython's.
 std::string Python(const Environment& env)
 {
     if (const auto found = tools::FindPython(env)) {
@@ -356,18 +356,10 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
 
     if (options.root) {
         const std::string root = Utf8(*options.root);
-        const std::string python = Python(env);
         const fs::path build = repo / "build" / primary / "server";
         const std::string server = Utf8(build / ("verity-server" + std::string(kExe)));
         const std::string dbtool = Utf8(build / ("verity-dbtool" + std::string(kExe)));
-        auto flow = [&](const std::string& script, std::vector<std::string> extra = {}) {
-            std::vector<std::string> command{python,  "-I",     Utf8(repo / "server" / "tools" / script),
-                                             "--exe", server,   "--dbtool",
-                                             dbtool,  "--root", root};
-            command.insert(command.end(), extra.begin(), extra.end());
-            Run(command, env, repo);
-        };
-        // The flows already in verity-flow (tools/flows), from the same build.
+        // The live flows (tools/flows), from the same build.
         const std::string verityFlow =
             Utf8(repo / "build" / primary / "tools" / "flows" / ("verity-flow" + std::string(kExe)));
         auto live = [&](const std::string& name, std::vector<std::string> extra = {}) {
@@ -390,7 +382,9 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
         live("sql");
         Line("== folder flow");
         live("folder");
-        flow("packet_tests.py", {"--oracle", Utf8(options.oracle)});
+        live("packets", {"--oracle", Utf8(options.oracle)});
+        Line("== listeners");
+        live("listeners");
         Line("== proxy flow");
         live("proxy");
         Line("== resume flow");
@@ -409,8 +403,7 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
             // quoted: a Windows path's drive colon would end the option, and ASan then refuses to start every child
             // ("expected '=' in ASAN_OPTIONS"), the dbtool included
             fuzzEnv["ASAN_OPTIONS"] = "log_path=\"" + Utf8(out / "asan") + "\":detect_leaks=0";
-            Run({python, "-I", Utf8(repo / "server" / "tools" / "fuzz_packets.py"), "--exe",
-                 Utf8(fuzzed / ("verity-server" + std::string(kExe))), "--dbtool",
+            Run({verityFlow, "fuzz", "--exe", Utf8(fuzzed / ("verity-server" + std::string(kExe))), "--dbtool",
                  Utf8(fuzzed / ("verity-dbtool" + std::string(kExe))), "--root", root, "--out", Utf8(out), "--short"},
                 fuzzEnv, repo);
         }
