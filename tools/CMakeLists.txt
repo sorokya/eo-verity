@@ -24,6 +24,7 @@ add_subdirectory(check)
 add_subdirectory(coverage)
 add_subdirectory(release)
 add_subdirectory(flows)
+add_subdirectory(branding)
 
 if(VERITY_BUILD_TESTS)
     find_package(GTest CONFIG REQUIRED)
@@ -44,15 +45,16 @@ if(VERITY_BUILD_TESTS)
         flows/tests/eoclient_test.cpp
         flows/tests/importsource_test.cpp
         flows/tests/seededrandom_test.cpp
-        flows/tests/server_test.cpp)
+        flows/tests/server_test.cpp
+        branding/tests/branding_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
     # liblzma: the archive tests make an xz to read
     target_link_libraries(devtools_tests PRIVATE verity_gen_schema verity_inventory verity_ledger verity_check
-        verity_replay_coverage verity_suite verity_release verity_flowlib LibLZMA::LibLZMA GTest::gtest
+        verity_replay_coverage verity_suite verity_release verity_flowlib verity_branding LibLZMA::LibLZMA GTest::gtest
         GTest::gtest_main)
     # the suite's tests run CMake's command mode as their halves; the release's read the repository (its presets,
-    # VERSION, CHANGELOG.md and the cached free fonts)
-    # and the flows' server tests run toollib's child_echo as their server
+    # VERSION, CHANGELOG.md and the cached free fonts), the branding's the committed SVGs, and the flows' server tests
+    # run toollib's child_echo as their server
     target_compile_definitions(devtools_tests PRIVATE VERITY_CMAKE_COMMAND="${CMAKE_COMMAND}"
         VERITY_SOURCE_ROOT="${PROJECT_SOURCE_DIR}" VERITY_CHILD_ECHO="$<TARGET_FILE:child_echo>")
     add_dependencies(devtools_tests child_echo)

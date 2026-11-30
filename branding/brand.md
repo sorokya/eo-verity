@@ -32,8 +32,8 @@ never add glows, bevels or drop shadows to the mark itself.
 | `wordmark-stacked-on-dark/light.svg` | square-ish spaces: splash, title screen, posters |
 | `readme-banner.svg` | top of README; a self-contained navy card, fine in GitHub light and dark themes |
 | `social-1280x640.png` | GitHub social preview, Discord/OG image (source: `tools/social.html`) |
-| `release/release-header-template.svg` | 1600x900 release-notes header; `python -I tools/release_header.py 1.4.0` writes a new one |
-| `release/framed-*.png` | screenshot frame examples (`tools/frame.py`, see below) |
+| `release/release-header-template.svg` | 1600x900 release-notes header (`verity-branding release-header 1.4.0`) |
+| `release/framed-*.png` | screenshot frame examples (`verity-branding frame`, see below) |
 | `icons/<tool>/` | product icons: SVG, PNG 16/24/32/48/256, Windows `.ico` |
 
 ```html
@@ -80,10 +80,10 @@ hue pair from the same lightness band, never navy or gold.
 
 Navy mat (2.2% of the width, at least 24 px), 1 px moon-gold hairline at 32% opacity, and a footer
 strip with a caption on the left and the horizontal wordmark on the right. The screenshot is never
-scaled, cropped or covered. `python -I tools/frame.py shot.png x "caption"` writes the page, and
+scaled, cropped or covered. `verity-branding frame shot.png x "caption"` writes the page, and
 `tools/render_all.sh frames` shows the render call.
 
 ## Rebuilding
 
-`python -I tools/build.py` writes every SVG from `tools/geo.py`. Then `bash tools/render_all.sh`
-renders the PNGs and ICOs with headless Chrome, and packs the ICOs with `tools/make_ico.py`.
+`verity-branding svg` (the repository's `tools/branding/`) writes every SVG from its geometry. Then
+`bash tools/render_all.sh` renders the PNGs with headless Chrome, and packs the ICOs with `verity-branding ico`.
