@@ -432,7 +432,8 @@ protected:
     void TearDown() override { verity::flows::Remove(root_); }
 
     // Only these settings: none of the caller's VERITY_ variables (a port, a database) reaches the run.
-    ToolRun Start() const
+    ToolRun Start() const { return Start(root_, {}); }
+    ToolRun Start(const fs::path& root, const std::vector<std::string>& more) const
     {
         verity::tools::Environment env;
         for (const auto& [name, value] : verity::tools::CurrentEnvironment()) {
@@ -442,7 +443,9 @@ protected:
         }
         env["VERITY_NETWORK_TCP_ENABLED"] = "off";
         env["VERITY_NETWORK_WS_ENABLED"] = "off";
-        return RunProgram({Utf8(kServer), "--root", Utf8(root_)}, &env, root_);
+        std::vector<std::string> command{Utf8(kServer), "--root", Utf8(root)};
+        command.insert(command.end(), more.begin(), more.end());
+        return RunProgram(command, &env, root_);
     }
 
     std::vector<std::string> Names() const
@@ -466,6 +469,21 @@ TEST_F(ServerFolder, AFolderWithoutLogsOrCacheGetsBothBeforeTheSettings)
     EXPECT_TRUE(fs::is_directory(root_ / "logs")) << "logs/ was made";
     EXPECT_TRUE(fs::is_directory(root_ / "cache")) << "cache/ was made";
     EXPECT_EQ(Names(), (std::vector<std::string>{"cache", "logs"})) << "and nothing else";
+}
+
+// A server folder and a settings file the system's code page cannot spell (Cyrillic and CJK under Windows-1252) reach
+// the server as typed: it runs with UTF-8 as its code page on Windows, as on Linux.
+TEST_F(ServerFolder, AFolderAndSettingsOutsideTheCodePage)
+{
+    const fs::path far = root_ / fs::path(u8"Сервер 中");
+    fs::create_directories(far);
+    const fs::path settings = far / fs::path(u8"настройки.ini");
+    verity::tools::WriteFile(settings, "; nothing set\n");
+    const ToolRun done = Start(far, {"--config", Utf8(settings)});
+    EXPECT_EQ(done.code, 2) << done.err;
+    EXPECT_TRUE(Contains(done.err, "nothing to listen on")) << done.err;
+    EXPECT_TRUE(fs::is_directory(far / "logs")) << done.err;
+    EXPECT_TRUE(fs::is_directory(far / "cache")) << done.err;
 }
 
 TEST_F(ServerFolder, AFileNamedLogsStopsItWithAMessage)

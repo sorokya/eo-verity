@@ -99,6 +99,8 @@ target_include_directories(verity-server SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_
 target_include_directories(verity-server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(verity-server PRIVATE verity_vcl)
 target_compile_definitions(verity-server PRIVATE VERITY_VERSION="${VERITY_VERSION}")
+# --root and --config arrive as main's narrow argv: under UTF-8 as the code page a folder of any name reaches them.
+verity_utf8_code_page(verity-server)
 verity_strict_warnings(verity-server)
 verity_semantics(verity-server)
 
