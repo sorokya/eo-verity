@@ -215,6 +215,22 @@ std::vector<Package> MakePackages()
                             Joined({kCommonRequired, kToolsFiles, programs, requiredFaces}),
                             {}});
     }
+    // The macOS packages (1.3.0 on): the Linux tarballs' files but Docker's, with the programs built for macOS.
+    packages.push_back(
+        {"macos",
+         "server-macos-arm64",
+         "tar.gz",
+         Joined({kCommonAllowed, kServerExtras, Names{"verity-server", "verity-dbtool", kWorldTool}, serverAllowed}),
+         Joined({kCommonRequired, kServerExtras, kServerPresets1_2, kGuideSince1_3,
+                 Names{"verity-server", "verity-dbtool", kWorldTool}}),
+         {}});
+    const Names programs = ToolPrograms(false);
+    packages.push_back({"tools-macos",
+                        "tools-macos-arm64",
+                        "tar.gz",
+                        Joined({kCommonAllowed, kToolsFiles, programs, faces}),
+                        Joined({kCommonRequired, kToolsFiles, programs, requiredFaces}),
+                        {}});
     return packages;
 }
 
@@ -415,6 +431,70 @@ void CheckWindowsVersion(const Layout& layout, const std::string& version)
     }
 }
 
+void BuildMacos(const Layout& layout, const std::function<void(const std::string&)>& say)
+{
+    const tools::Environment env = tools::CurrentEnvironment();
+    Run(layout, {"cmake", "--preset", "macos-clang-release"}, env, say);
+    std::vector<std::string> build = {"cmake",    "--build",       "--preset",     "macos-clang-release",
+                                      "--target", "verity-server", "verity-dbtool"};
+    build.insert(build.end(), kToolPrograms.begin(), kToolPrograms.end());
+    Run(layout, build, env, say);
+}
+
+void CheckMacosVersion(const Layout& layout, const std::string& version)
+{
+    for (const std::string program : {"verity-server", "verity-dbtool"}) {
+        tools::ProcessOutput result;
+        try {
+            result = tools::CaptureProcess({PathText(layout.macosBuild / program), "--version"});
+        } catch (const std::runtime_error& e) {
+            throw ReleaseError(e.what());
+        }
+        const std::string printed = tools::StripBlanks(result.output);
+        if (printed != program + " " + version) {
+            throw ReleaseError(program + " --version printed '" + printed + "', not " + program + " " + version +
+                               ": rebuild it");
+        }
+    }
+}
+
+// The macOS packages alone (--macos): built on macOS, into out/release-macos unless --out says otherwise.
+int ReleaseMacos(const Options& options, const Layout& layout, const std::string& version,
+                 const std::function<void(const std::string&)>& say)
+{
+    if (!options.noBuild) {
+        BuildMacos(layout, say);
+    }
+    CheckMacosVersion(layout, version);
+    const auto programs = BuiltProgramsUnder(layout.macosRoot, ToolPrograms(false));
+    const Files drawn = options.fontsFrom.empty() ? Files{} : FacesFrom(options.fontsFrom);
+    const std::int64_t when = SourceDate(layout, tools::CurrentEnvironment());
+    const fs::path out = options.out.empty() ? layout.repo / "out" / "release-macos" : options.out;
+    fs::create_directories(out);
+    for (const std::string& stale : Glob(out, std::string(kProject) + "-*")) {
+        fs::remove(out / stale);
+    }
+    std::vector<fs::path> targets;
+    targets.push_back(Pack(out, version, "macos",
+                           ServerFiles(layout, version,
+                                       {{"verity-server", layout.macosBuild / "verity-server"},
+                                        {"verity-dbtool", layout.macosBuild / "verity-dbtool"},
+                                        {kWorldTool, programs.at(kWorldTool)}}),
+                           when, {}, say));
+    if (options.fontsFrom.empty()) {
+        Say(say, "tools-macos: not packed: its faces are drawn on Windows (verity_fontgen); give a tools package of "
+                 "a release with --fonts-from");
+    } else {
+        Say(say, "tools-macos: faces from " + PathText(options.fontsFrom.filename()));
+        targets.push_back(Pack(out, version, "tools-macos",
+                               ToolsPackageFiles(layout, version, programs, drawn, MusicLicence(layout)), when, drawn,
+                               say));
+    }
+    WriteSums(out, targets);
+    Say(say, "release: " + version + " (macOS) in " + PathText(out));
+    return 0;
+}
+
 void CheckLinuxVersion(const Layout& layout, const std::string& version)
 {
     for (const std::string name : {"verity-server", "verity-dbtool"}) {
@@ -527,7 +607,8 @@ Layout::Layout(fs::path root)
       linuxBuild(repo / "out" / "release-linux-bin"),
       fontgen(repo / "build" / "client-native-release" / "verity_fontgen.exe"),
       freeFonts(repo / "out" / "release-fonts"), cache(repo / "out" / "release-cache"),
-      dockerSource(repo / "server" / "docker"), presets(repo / "presets")
+      dockerSource(repo / "server" / "docker"), presets(repo / "presets"),
+      macosRoot(repo / "build" / "macos-clang-release"), macosBuild(macosRoot / "server")
 {
 }
 
@@ -1012,17 +1093,35 @@ Files ToolsPackageFiles(const Layout& layout, const std::string& version,
 
 std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows, const std::vector<std::string>& names)
 {
+    if (windows) {
+        return BuiltProgramsUnder(layout.windowsRoot, names);
+    }
+    std::map<std::string, fs::path> found;
+    Names missing;
+    for (const std::string& name : names) {
+        std::error_code error;
+        if (fs::is_regular_file(layout.linuxBuild / name, error)) {
+            found[name] = layout.linuxBuild / name;
+        } else {
+            missing.push_back(name);
+        }
+    }
+    if (!missing.empty()) {
+        throw ReleaseError("not built: " + JoinedNames(missing) + " (in " + PathText(layout.linuxBuild) +
+                           "; run without --no-build)");
+    }
+    return found;
+}
+
+std::map<std::string, fs::path> BuiltProgramsUnder(const fs::path& root, const std::vector<std::string>& names)
+{
     std::map<std::string, fs::path> found;
     Names missing;
     for (const std::string& name : names) {
         std::vector<fs::path> matches;
         std::error_code error;
-        if (!windows) {
-            if (fs::is_regular_file(layout.linuxBuild / name, error)) {
-                matches.push_back(layout.linuxBuild / name);
-            }
-        } else if (fs::is_directory(layout.windowsRoot, error)) {
-            for (auto entry = fs::recursive_directory_iterator(layout.windowsRoot, error);
+        if (fs::is_directory(root, error)) {
+            for (auto entry = fs::recursive_directory_iterator(root, error);
                  entry != fs::recursive_directory_iterator(); entry.increment(error)) {
                 if (entry->path().filename() == "CMakeFiles" || entry->path().filename() == "vcpkg_installed") {
                     entry.disable_recursion_pending();
@@ -1032,8 +1131,8 @@ std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows
             }
         }
         if (matches.size() > 1) {
-            throw ReleaseError(name + ": built more than once under " + PathText(layout.windowsRoot) + " (" +
-                               PathText(matches[0]) + ", " + PathText(matches[1]) + ")");
+            throw ReleaseError(name + ": built more than once under " + PathText(root) + " (" + PathText(matches[0]) +
+                               ", " + PathText(matches[1]) + ")");
         }
         if (matches.empty()) {
             missing.push_back(name);
@@ -1042,10 +1141,40 @@ std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows
         }
     }
     if (!missing.empty()) {
-        throw ReleaseError("not built: " + JoinedNames(missing) + " (in " +
-                           PathText(windows ? layout.windowsRoot : layout.linuxBuild) + "; run without --no-build)");
+        throw ReleaseError("not built: " + JoinedNames(missing) + " (in " + PathText(root) +
+                           "; run without --no-build)");
     }
     return found;
+}
+
+Files FacesFrom(const fs::path& package)
+{
+    const std::string name = PathText(package.filename());
+    const std::string head = std::string(kProject) + "-";
+    const std::size_t dash = name.find('-', head.size());
+    if (name.rfind(head, 0) != 0 || dash == std::string::npos) {
+        throw ReleaseError(name + ": not a " + kProject + " package name");
+    }
+    const std::string version = name.substr(head.size(), dash - head.size());
+    const Package& from = PackageFor(package, version);
+    if (from.key != "tools-windows" && from.key != "tools-linux" && from.key != "tools-macos") {
+        throw ReleaseError(name + ": not a tools package (--fonts-from takes one)");
+    }
+    std::vector<std::string> problems = Verify(package, from, version);
+    if (!problems.empty()) {
+        std::string text;
+        for (const std::string& problem : problems) {
+            text += "\n  " + problem;
+        }
+        throw ReleaseError(name + ": failed its check:" + text);
+    }
+    Files faces;
+    for (auto& [path, data] : ReadArchive(package, PackageStem(version, from))) {
+        if (path.rfind("fonts/", 0) == 0) {
+            faces[path] = std::move(data);
+        }
+    }
+    return faces;
 }
 
 MusicPins LicencePins(const Layout& layout)
@@ -1126,6 +1255,7 @@ void WriteSums(const fs::path& out, std::vector<fs::path> targets)
 std::string Usage()
 {
     return "usage: verity-release [--out DIR] [--no-build] [--no-linux] [--verify PACKAGE [PACKAGE ...]]\n"
+           "       verity-release --macos [--out DIR] [--no-build] [--fonts-from TOOLS-PACKAGE]   (on macOS)\n"
            "       verity-release fonts OUT [--fontgen EXE]\n"
            "       verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]\n";
 }
@@ -1141,6 +1271,14 @@ Options ParseOptions(const std::vector<std::string>& arguments)
             options.noBuild = true;
         } else if (argument == "--no-linux") {
             options.noLinux = true;
+        } else if (argument == "--macos") {
+            options.macos = true;
+        } else if (argument == "--fonts-from" || argument.rfind("--fonts-from=", 0) == 0) {
+            if (argument == "--fonts-from" && i + 1 == arguments.size()) {
+                throw std::invalid_argument("--fonts-from: expected one argument");
+            }
+            const std::string value = argument == "--fonts-from" ? arguments[++i] : argument.substr(13);
+            options.fontsFrom = fs::path(reinterpret_cast<const char8_t*>(value.c_str()));
         } else if (argument == "--out" || argument.rfind("--out=", 0) == 0) {
             if (argument == "--out" && i + 1 == arguments.size()) {
                 throw std::invalid_argument("--out: expected one argument");
@@ -1158,6 +1296,9 @@ Options ParseOptions(const std::vector<std::string>& arguments)
         } else {
             throw std::invalid_argument("unrecognized arguments: " + argument);
         }
+    }
+    if (!options.fontsFrom.empty() && !options.macos) {
+        throw std::invalid_argument("--fonts-from: only with --macos");
     }
     return options;
 }
@@ -1181,6 +1322,9 @@ int Release(const Options& options, const Layout& layout, const std::function<vo
     }
     if (!ChangelogHas(layout, version)) {
         throw ReleaseError("CHANGELOG.md has no '## " + version + "' entry");
+    }
+    if (options.macos) {
+        return ReleaseMacos(options, layout, version, say);
     }
     if (!options.noBuild) {
         BuildWindows(layout, say);

@@ -14,6 +14,14 @@
 //                                              client's faces drawn from freely licensed fonts (Fonts.h) and the
 //                                              migration guide
 //   SHA256SUMS                                 the packages' SHA-256
+// On macOS, `verity-release --macos` makes the macOS packages alone, into out/release-macos (the release workflow,
+// .github/workflows/release-macos.yml, signs and notarizes their programs between the build and the packing):
+//   eo-verity-VERSION-server-macos-arm64.tar.gz verity-server, verity-dbtool, verity-worldtool (preset
+//                                              macos-clang-release), with the Linux tarball's files but Docker's
+//   eo-verity-VERSION-tools-macos-arm64.tar.gz  the tools package's programs and files; its faces are drawn on Windows
+//                                              (verity_fontgen, GDI), so they come from a tools package given with
+//                                              --fonts-from, checked by --verify first; without one it is not made
+//   SHA256SUMS                                 the SHA-256 of the packages made
 // A program that is not built (or has no CMake target yet) stops the release, named; nothing stands in for it.
 // Each package also holds QUICKSTART.md (tools/release/), CHANGELOG.md, VERSION, its example configs, and every
 // LICENSE*, NOTICE*, THIRD_PARTY_NOTICES* and COPYING* file at the repository's root. The presets/ folder's files go
@@ -65,7 +73,7 @@ struct Since {
 };
 
 struct Package {
-    std::string key;                  // windows, linux, web or tools
+    std::string key;                  // windows, linux, web, tools-windows, tools-linux, macos or tools-macos
     std::string name;                 // after eo-verity-VERSION-
     std::string archive;              // "zip" or "tar.gz"
     std::vector<std::string> allowed; // fnmatch patterns, relative to the package's top folder
@@ -76,7 +84,7 @@ struct Package {
     std::vector<std::string> RequiredFor(const std::optional<std::string>& version) const;
 };
 
-// The four packages, in the order they are packed.
+// The packages, in the order they are packed (the macOS ones last: a run on Windows makes the others).
 const std::vector<Package>& Packages();
 const Package& PackageOf(const std::string& key);
 
@@ -109,6 +117,8 @@ struct Layout {
     fs::path cache;         // out/release-cache
     fs::path dockerSource;  // server/docker
     fs::path presets;       // presets
+    fs::path macosRoot;     // build/macos-clang-release, where the macOS programs are looked for
+    fs::path macosBuild;    // build/macos-clang-release/server
 };
 
 // A version as numbers, for comparing: 1.10.0 is after 1.9.0.
@@ -181,6 +191,13 @@ Files ToolsPackageFiles(const Layout& layout, const std::string& version,
 // that name under build/windows-clang-release. Throws ReleaseError naming every program that is not built.
 std::map<std::string, fs::path> BuiltPrograms(const Layout& layout, bool windows,
                                               const std::vector<std::string>& names);
+// The one file of each name under `root` (CMakeFiles and vcpkg_installed left out); throws ReleaseError naming every
+// program that is not built, or is built more than once.
+std::map<std::string, fs::path> BuiltProgramsUnder(const fs::path& root, const std::vector<std::string>& names);
+
+// The faces of a tools package made by a release on Windows (fonts/: the .eofont files, their licences, README and
+// source), after --verify's checks of that package as the version its name gives.
+Files FacesFrom(const fs::path& package);
 
 // The music bank's pins (client/tools/soundfont-pins.json, which the asset step reads too).
 struct MusicPins {
@@ -205,6 +222,8 @@ struct Options {
     fs::path out; // empty: out/release
     bool noBuild = false;
     bool noLinux = false;
+    bool macos = false; // the macOS packages alone (on macOS)
+    fs::path fontsFrom; // with --macos: the tools package whose faces the macOS tools package takes
     std::vector<fs::path> verify;
     bool help = false;
 };

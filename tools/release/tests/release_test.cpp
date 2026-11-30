@@ -634,6 +634,58 @@ TEST(ReleaseTools, EachToolsPackageHoldsItsOwnOSsPrograms)
     EXPECT_EQ(packed.at("LICENSE-GeneralUser-GS.txt"), "licence");
 }
 
+TEST(ReleaseMacos, ThePackagesAreTheLinuxOnesWithoutDocker)
+{
+    EXPECT_EQ(PackageFile("1.3.0", PackageOf("macos")), "eo-verity-1.3.0-server-macos-arm64.tar.gz");
+    EXPECT_EQ(PackageFile("1.3.0", PackageOf("tools-macos")), "eo-verity-1.3.0-tools-macos-arm64.tar.gz");
+    const Files server = Server({"verity-server", "verity-dbtool", "verity-worldtool"});
+    EXPECT_EQ(Checked(PackageOf("macos"), server, "1.3.0"), Problems{});
+    for (const std::string program : {"verity-server", "verity-dbtool", "verity-worldtool"}) {
+        EXPECT_EQ(
+            Checked(PackageOf("macos"), Without(server, [&](const std::string& p) { return p == program; }), "1.3.0"),
+            Problems{program + ": required and missing"});
+    }
+    // the Compose stack runs the Linux programs: not in the macOS tarball
+    const Problems docker = Checked(PackageOf("macos"), StandIn("linux"), "1.3.0");
+    EXPECT_FALSE(docker.empty());
+    for (const std::string& problem : docker) {
+        EXPECT_NE(problem.find("not on the server-macos-arm64 allow-list"), std::string::npos) << problem;
+    }
+    EXPECT_EQ(Checked(PackageOf("tools-macos"), Tools(false), "1.3.0"), Problems{});
+    EXPECT_TRUE(
+        Contains(Checked(PackageOf("tools-macos"), Merged(Tools(false), {{"verity-assets.exe", "MZ"}}), "1.3.0"),
+                 "verity-assets.exe: not on the tools-macos-arm64 allow-list"));
+    // the Windows run packs what it packed before: the macOS packages come last, after the five
+    std::vector<std::string> keys;
+    for (const Package& package : Packages()) {
+        keys.push_back(package.key);
+    }
+    EXPECT_EQ(keys, (std::vector<std::string>{"windows", "linux", "web", "tools-windows", "tools-linux", "macos",
+                                              "tools-macos"}));
+}
+
+TEST(ReleaseMacos, TheFacesComeFromAVerifiedToolsPackage)
+{
+    Folder folder;
+    const fs::path tools = PackInto(folder, "tools-linux", StandIn("tools-linux"));
+    const Files faces = Without(StandIn("tools-linux"), [](const std::string& p) { return p.rfind("fonts/", 0) != 0; });
+    EXPECT_EQ(FacesFrom(tools), faces);
+    EXPECT_EQ(faces.count("fonts/Arial-7.eofont"), 1U);
+    const fs::path server = PackInto(folder, "linux", StandIn("linux"));
+    EXPECT_NE(ReleaseErrorOf([&] { FacesFrom(server); }).find("not a tools package"), std::string::npos);
+    EXPECT_NE(ReleaseErrorOf([&] { FacesFrom(folder.path() / "fonts.tar.gz"); }).find("not a eo-verity"),
+              std::string::npos);
+
+    EXPECT_TRUE(ParseOptions({"--macos"}).macos);
+    const Options o =
+        ParseOptions({"--macos", "--fonts-from", "a/eo-verity-1.3.0-tools-linux-x64.tar.gz", "--no-build"});
+    EXPECT_EQ(o.fontsFrom, fs::path("a/eo-verity-1.3.0-tools-linux-x64.tar.gz"));
+    EXPECT_TRUE(o.noBuild);
+    EXPECT_EQ(ParseOptions({"--macos", "--fonts-from=x.tar.gz"}).fontsFrom, fs::path("x.tar.gz"));
+    EXPECT_THROW((void)ParseOptions({"--fonts-from", "x.tar.gz"}), std::invalid_argument);
+    EXPECT_THROW((void)ParseOptions({"--macos", "--fonts-from"}), std::invalid_argument);
+}
+
 TEST(ReleaseTools, TheServerPackagesShipTheWorldToolFrom130)
 {
     for (const auto& [key, program] : std::vector<std::pair<std::string, std::string>>{
