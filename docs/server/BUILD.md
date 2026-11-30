@@ -119,8 +119,8 @@ More test runs, all optional:
     `--families`, or fuzz.sh with the same options under ASan.
 - **The lockstep replay of an oracle run.** Build a `*-clang-hooks` preset (`-DVERITY_TEST_HOOKS=ON`; never a
   server for players: it adds `test.*` console commands and the replay's seed, clock and id hooks), then run
-  `python -I server/tools/oracle_replay.py --exe <hooks verity-server> --dbtool <verity-dbtool> --root <server
-  folder> --trace oracle-out/runs/<run>/full_trace.jsonl`. The original's clock seeds, its clock (each map load and
+  `verity-flow replay --exe <hooks verity-server> --dbtool <verity-dbtool> --root <server folder> --trace
+  oracle-out/runs/<run>/full_trace.jsonl`. The original's clock seeds, its clock (each map load and
   each timer firing; with hook v5 traces also each Npc constructor's reading and the readings of the respawn checks
   in every npc tick), its socket handles and the order of its database results are given to our server, which
   then must send every byte the original sent and hold the original's RNG state before every timer firing. The
@@ -183,10 +183,9 @@ Every program it starts runs at the lowest CPU priority (Idle on Windows, nice 1
 Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) run
 `verity-flow` (tools/flows), built by the primary preset: `verity-flow account` is the password flow (the legacy
 golden, argon2id, the upgrade at login), `verity-flow dbtool` the dbtool round trip and imports (with
-`VERITY_TEST_MYSQL` for its MariaDB half), and `verity-flow FLOW --help` gives a flow's options. The flows not yet in it
-are the Python ones under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py`
-(`python3` and `python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with
-them.
+`VERITY_TEST_MYSQL` for its MariaDB half), `verity-flow replay` the lockstep replays (`--replays`, from the hooks
+build), and `verity-flow FLOW --help` gives a flow's options. `--help` prints the options; an option it does not take
+exits 2 with them.
 
 The source ledger needs the 0.0.28 archive's `GameServer` folder: `--archive DIR`, `VERITY_ARCHIVE`, or
 `VERITY_GAME_DATA` naming a folder laid out as the 0.0.28 archive (its `GameServer`). Without one the step is

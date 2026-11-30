@@ -16,6 +16,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -167,12 +168,22 @@ int Milliseconds(Seconds timeout)
 }
 
 // One connection attempt to `address` within `timeout`: the socket, or kInvalid with `error` set.
-Native TryConnect(const addrinfo& address, Seconds timeout, int& error)
+Native TryConnect(const addrinfo& address, Seconds timeout, const std::string& source, int& error)
 {
     const Native s = ::socket(address.ai_family, address.ai_socktype, address.ai_protocol);
     if (s == kInvalid) {
         error = LastError();
         return kInvalid;
+    }
+    if (!source.empty()) {
+        sockaddr_in local{};
+        local.sin_family = AF_INET;
+        if (address.ai_family != AF_INET || inet_pton(AF_INET, source.c_str(), &local.sin_addr) != 1 ||
+            ::bind(s, reinterpret_cast<const sockaddr*>(&local), sizeof local) != 0) {
+            error = address.ai_family != AF_INET ? EAFNOSUPPORT : LastError();
+            CloseNative(s);
+            return kInvalid;
+        }
     }
 #if defined(__APPLE__)
     const int one = 1;
@@ -201,7 +212,7 @@ Native TryConnect(const addrinfo& address, Seconds timeout, int& error)
 
 } // namespace
 
-Socket Socket::Connect(const std::string& host, int port, Seconds timeout)
+Socket Socket::Connect(const std::string& host, int port, Seconds timeout, const std::string& source)
 {
     StartSockets();
     addrinfo hints{};
@@ -215,7 +226,7 @@ Socket Socket::Connect(const std::string& host, int port, Seconds timeout)
     int error = 0;
     Native s = kInvalid;
     for (const addrinfo* a = found; a && s == kInvalid; a = a->ai_next) {
-        s = TryConnect(*a, timeout, error);
+        s = TryConnect(*a, timeout, source, error);
     }
     freeaddrinfo(found);
     if (s == kInvalid) {

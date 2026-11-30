@@ -13,6 +13,7 @@
 #include "ListenersFlow.h"
 #include "PacketTests.h"
 #include "ProxyFlow.h"
+#include "ReplayFlow.h"
 #include "ResumeFlow.h"
 #include "SqlFlow.h"
 #include "V03Flow.h"
@@ -62,6 +63,8 @@ const std::vector<FlowCommand>& Flows()
          verity::flows::listeners::ListenersFlow},
         {"import-source", "write the import tests' EOSERV and etheos source databases (run from the repository)",
          verity::flows::importsource::ImportSourceCommand},
+        {"replay", "the lockstep replay of an oracle run against a hooks build, byte for byte",
+         verity::flows::replay::ReplayFlow},
     };
     return flows;
 }
