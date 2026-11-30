@@ -17,6 +17,12 @@ std::string ReadFile(const std::filesystem::path& path);
 // std::runtime_error("cannot write PATH") when it cannot be written.
 void WriteFile(const std::filesystem::path& path, std::string_view bytes);
 
+// A path from UTF-8 text (an argument, a JSON or TOML value), and a path as UTF-8 text, its separators as the system
+// writes them. std::filesystem::path(std::string) and path::string() take and give the narrow encoding instead (on
+// Windows the ANSI code page, which throws for a character it lacks); these hold every name.
+std::filesystem::path PathFromUtf8(std::string_view text);
+std::string PathToUtf8(const std::filesystem::path& path);
+
 // ASCII letters lowered; every other byte as it is.
 std::string Lower(std::string s);
 // ASCII letters raised; every other byte as it is.

@@ -559,7 +559,10 @@ verity-worldtool verify --server DIR [--site ASSETS_DIR]
 - `--dry-run` writes the whole world into a scratch folder and runs `verify` on it, losses or not, then deletes it,
   so `verify`'s result is known before any loss is accepted. With losses not accepted it ends with exit 3; a world
   that fails `verify` is exit 1. The scratch folder goes in `--work-dir`, else beside `--report-file`, else beside
-  `--to`; never in the system's temporary folder, so a run writes only where its operator pointed it.
+  `--to`; never in the system's temporary folder, so a run writes only where its operator pointed it. It may not be
+  inside `--to` or `--base` (exit 2).
+- `--to` may not be inside `--base` (exit 2): the new folder starts as a copy of the base. Folders are compared as
+  the file system finds them: links followed, and on Windows in any case of their letters.
 - `maxmaps` and `maxquests` are always written into the new folder's `config/server.ini`, since the converted world
   needs them; `--write-config` writes the other proposed keys too, all but `port`. `--write-port` (with
   `--write-config`) adds `port`: unasked, the source's port would become the TCP port should TCP be turned on.
@@ -718,7 +721,7 @@ losses ahead of an unattended run. The file is the operator's, never the tool's 
 | 2 | wrong arguments or settings (as `verity-server`, CONFIG.md "Start-up checks") |
 | 3 | losses found and `--accept-loss` not given; check and dry run return it too, so a script or agent sees it |
 | 4 | the target is not ready: it has rows (without `--replace` or `--merge`), `password_hash` is `legacy`, the column is missing, or the server is MySQL 8; or a `--merge` name clash (`duplicate_name`) |
-| 5 | the source is not recognised, or its schema version is not supported; a source folder's config.ini whose REQUIRE or INCLUDE names a file that is not there, or includes itself (EOSERV's Config::Read refuses it); a REOSERV `config/Config.toml` or `Config.local.toml` that is not valid TOML (a `[board] admin_board` that is not a whole number is exit 1); a dump statement 8.2 refuses |
+| 5 | the source is not recognised, or its schema version is not supported; a source folder's config.ini whose REQUIRE or INCLUDE names a file that is not there, or includes itself by any name, or nests includes more than 64 files deep (EOSERV's Config::Read has no such check, [E] `src/config.cpp:75-84`); a REOSERV `config/Config.toml` or `Config.local.toml` that is not valid TOML (a `[board] admin_board` that is not a whole number is exit 1); a dump statement 8.2 refuses |
 | 6 | an interrupted MariaDB load is waiting: rerun with `--resume` |
 
 ### 8.7 The dry run, as an operator sees it

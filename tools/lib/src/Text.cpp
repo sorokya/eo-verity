@@ -50,6 +50,17 @@ void WriteFile(const std::filesystem::path& path, std::string_view bytes)
     }
 }
 
+std::filesystem::path PathFromUtf8(std::string_view text)
+{
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+std::string PathToUtf8(const std::filesystem::path& path)
+{
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
 std::string Lower(std::string s)
 {
     for (char& c : s) {

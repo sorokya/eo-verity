@@ -18,6 +18,16 @@
 #include <random>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace verity::tools::world {
 
 namespace fs = std::filesystem;
@@ -67,22 +77,33 @@ fs::path workFolder(const ImportArgs& args, const fs::path& to)
     return to.parent_path();
 }
 
-// `path` is `folder` or inside it. Windows finds a file in any case.
+// `path` is `folder` or inside it, as the file system finds them: links and the parts that exist resolved
+// (weakly_canonical), the names in the system's own form (wide on Windows, so no code page stands between), and on
+// Windows in any case of their letters, as it finds a file: CompareStringOrdinal's case folding, which takes every
+// script's letters (Cyrillic too), not only ASCII's.
 bool inside(const fs::path& path, const fs::path& folder)
 {
+    using Text = fs::path::string_type;
     const auto key = [](const fs::path& p) {
-        std::string text = absoluteOf(p).generic_string();
-#ifdef _WIN32
-        text = Lower(text);
-#endif
+        std::error_code error;
+        const fs::path real = fs::weakly_canonical(absoluteOf(p), error);
+        Text text = (error ? absoluteOf(p) : real).generic_string<fs::path::value_type>();
         while (text.size() > 1 && text.back() == '/') {
             text.pop_back();
         }
         return text;
     };
-    const std::string a = key(path);
-    const std::string b = key(folder);
-    return a == b || a.rfind(b + "/", 0) == 0;
+    const auto same = [](const Text& a, const Text& b) {
+#ifdef _WIN32
+        return a.size() == b.size() && CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
+                                                            static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+#else
+        return a == b;
+#endif
+    };
+    const Text a = key(path);
+    const Text b = key(folder);
+    return same(a, b) || (a.size() > b.size() && a[b.size()] == '/' && same(a.substr(0, b.size()), b));
 }
 
 // A new folder in `work` for one dry run.
@@ -233,6 +254,10 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
         return stop(kExitArguments,
                     "--base " + Shown(args.base) + " is not a 0.0.28 GameServer folder (config/server.ini, pub/)");
     }
+    // the new folder starts as a copy of the base: inside it, the copy would copy itself
+    if (inside(to, args.base)) {
+        return stop(kExitArguments, "--to " + Shown(args.to) + " must not be inside --base " + Shown(args.base));
+    }
     if (args.writePort && !args.writeConfig) {
         return stop(kExitArguments, "--write-port goes with --write-config");
     }
@@ -262,6 +287,9 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
         }
         if (inside(work, to)) {
             return stop(kExitArguments, "the dry run's scratch folder must not be inside --to (--work-dir)");
+        }
+        if (inside(work, args.base)) {
+            return stop(kExitArguments, "the dry run's scratch folder must not be inside --base (--work-dir)");
         }
     }
     if (!emptyOrMissing(to)) {
@@ -340,7 +368,7 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
             if (isFolder(file)) {
                 throw FileError(Shown(file) + ": cannot be written (a folder)");
             }
-            WriteOwnerOnlyFile(file.string(), WriteJson(envelope, ReportLayout()) + "\n", false);
+            WriteOwnerOnlyFile(file, WriteJson(envelope, ReportLayout()) + "\n", false);
         } catch (const std::exception& error) {
             err << "verity-worldtool: the report could not be written to " << Shown(*args.reportFile) << ": "
                 << error.what() << "\n";

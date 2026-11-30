@@ -1484,7 +1484,7 @@ void EoservImport::Write(const fs::path& to)
             if (isFolder(path)) {
                 throw FileError(Shown(path) + ": cannot be written (a folder)");
             }
-            WriteOwnerOnlyFile(path.string(), data, false);
+            WriteOwnerOnlyFile(path, data, false);
             continue;
         }
         WriteBytes(path, data);

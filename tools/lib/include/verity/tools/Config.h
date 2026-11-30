@@ -4,6 +4,7 @@
 // a fingerprint and for an issue's `file`.
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <map>
 #include <stdexcept>
@@ -28,9 +29,13 @@ class EoservConfig {
 public:
     explicit EoservConfig(std::filesystem::path root) : root_(std::move(root)) {}
 
-    // Reads `name`; a missing file throws ConfigError when `required`, and is false otherwise. A file that includes
-    // itself, directly or not, throws ConfigError.
-    bool read(const std::string& name, bool required = true);
+    // Reads `name` (from the root); a missing file throws ConfigError when `required`, and is false otherwise. A file
+    // that includes itself, directly or not and by any name (another case of its letters on Windows, a link to it),
+    // throws ConfigError, as do files that include each other more than kMaxIncludeDepth deep (EOSERV has no bound:
+    // it recurses until its stack runs out).
+    bool read(const std::filesystem::path& name, bool required = true);
+
+    static constexpr std::size_t kMaxIncludeDepth = 64;
 
     const std::string* get(const std::string& key) const;
     const std::map<std::string, std::string>& values() const { return values_; }

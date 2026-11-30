@@ -33,6 +33,18 @@ TEST(Text, ReadFileGivesTheBytes)
     EXPECT_EQ(ReadFile(written), std::string("a\r\n\0b", 5));
 }
 
+// A path and its UTF-8 text, both ways, whatever the narrow encoding: a name no code page holds survives.
+TEST(Text, PathsFromAndToUtf8)
+{
+    const std::string utf8 = "\xD0\xA1\xD0\xB5\xD1\x80\xD0\xB2\xD0\xB5\xD1\x80 \xE4\xB8\xAD"; // Сервер 中
+    const std::filesystem::path path = PathFromUtf8(utf8);
+    EXPECT_EQ(path, std::filesystem::path(u8"Сервер 中"));
+    EXPECT_EQ(PathToUtf8(path / "a"), utf8 + (std::filesystem::path::preferred_separator == '\\' ? "\\a" : "/a"));
+    const test::Folder f;
+    WriteFile(f.path() / PathFromUtf8(utf8 + ".txt"), "x");
+    EXPECT_EQ(ReadFile(f.path() / path.filename().concat(".txt")), "x");
+}
+
 // A name that came as UTF-8 (a JSON or TOML value) is read by its path, which holds it whatever the narrow encoding
 TEST(Text, ReadFileTakesAPathOfAnyName)
 {

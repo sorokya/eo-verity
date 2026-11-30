@@ -419,6 +419,51 @@ TEST_F(ImportTest, WrongArgumentsAndSources)
     EXPECT_EQ(run.Report()["issues"][0]["code"].Str(), "schema_unknown");
 }
 
+// A folder whose name the system's code page cannot spell (Cyrillic and CJK under Windows-1252): --to, --report-file
+// and --dry-run each take it, and the world written there verifies.
+TEST_F(ImportTest, AFolderOutsideTheCodePage)
+{
+    Source();
+    const fs::path far = tmp / fs::path(u8"Сервер 中");
+    to = far / "new";
+    ImportRun run = RunImport({"--accept-loss", "--report-file", Text(far / "report.json")});
+    EXPECT_EQ(run.code, 0) << run.err;
+    EXPECT_TRUE(fs::is_regular_file(to / "import" / "server.ini.proposed"));
+    EXPECT_TRUE(fs::is_regular_file(far / "report.json"));
+    EXPECT_TRUE(VerifyProblems(to).empty());
+    to = far / "dry";
+    run = RunImport({"--accept-loss", "--dry-run", "--report-file", Text(far / "dry.json")});
+    EXPECT_EQ(run.code, 0) << run.err;
+    EXPECT_TRUE(Contains(run.err, "written to a scratch folder in " + Text(far) + " and checked")) << run.err;
+    EXPECT_FALSE(fs::exists(to));
+    // the scratch folder is checked against --to in any case of its letters, the Cyrillic ones too
+    fs::create_directories(to);
+#ifdef _WIN32
+    const fs::path work = tmp / fs::path(u8"СЕРВЕР 中") / "DRY";
+#else
+    const fs::path work = to;
+#endif
+    EXPECT_EQ(RunImport({"--dry-run", "--work-dir", Text(work)}).code, 2);
+}
+
+// --to inside --base: the copy of the base would copy itself into itself. Refused before anything is written, as a
+// dry run's scratch folder inside the base is.
+TEST_F(ImportTest, ANewFolderInsideTheBaseIsRefused)
+{
+    Source();
+    const std::vector<std::string> before = Names(base);
+    to = base / "new";
+    ImportRun run = RunImport({"--accept-loss"});
+    EXPECT_EQ(run.code, 2) << run.err;
+    EXPECT_TRUE(Contains(run.err, "inside --base")) << run.err;
+    EXPECT_FALSE(fs::exists(to));
+    to = tmp / "out";
+    run = RunImport({"--accept-loss", "--dry-run", "--work-dir", Text(base / "pub")});
+    EXPECT_EQ(run.code, 2) << run.err;
+    EXPECT_TRUE(Contains(run.err, "inside --base")) << run.err;
+    EXPECT_EQ(Names(base), before);
+}
+
 TEST_F(ImportTest, TheNewFolder)
 {
     Source();

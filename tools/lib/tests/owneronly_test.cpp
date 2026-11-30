@@ -35,6 +35,38 @@ TEST(OwnerOnlyFile, OnlyAFileItWroteIsOwnerOnly)
     EXPECT_FALSE(verity::tools::IsOwnerOnlyFile((dir.path() / "missing").string()));
 }
 
+// A path the system's code page cannot spell (Cyrillic and CJK under Windows-1252) is written, checked and made as
+// any other. A replacement is whole: the file is made beside the old one, then put in its place, so a second name
+// for the old file keeps the old bytes.
+TEST(OwnerOnlyFile, APathOutsideTheCodePage)
+{
+    const verity::tools::test::Folder dir;
+    const fs::path folder = dir.path() / fs::path(u8"Сервер 中");
+    fs::create_directories(folder);
+    const fs::path file = folder / "secret.txt";
+    verity::tools::WriteOwnerOnlyFile(file, "one\n", true);
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(file));
+    fs::create_hard_link(file, folder / "old.txt");
+    verity::tools::WriteOwnerOnlyFile(file, "two\n", false);
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(file));
+    std::ifstream now(file, std::ios::binary);
+    std::ifstream old(folder / "old.txt", std::ios::binary);
+    std::string a;
+    std::string b;
+    std::getline(now, a);
+    std::getline(old, b);
+    EXPECT_EQ(a, "two");
+    EXPECT_EQ(b, "one");
+    EXPECT_THROW(verity::tools::WriteOwnerOnlyFile(file, "three\n", true), std::runtime_error);
+    verity::tools::CreateOwnerOnlyFile(folder / "empty.db");
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(folder / "empty.db"));
+    std::size_t names = 0;
+    for ([[maybe_unused]] const auto& entry : fs::directory_iterator(folder)) {
+        ++names;
+    }
+    EXPECT_EQ(names, 3U); // no temporary file stays
+}
+
 // An empty owner-only file for a program to fill (SQLite, VACUUM INTO, a stream): what it writes keeps the rules.
 TEST(OwnerOnlyFile, AnEmptyOneKeepsItsRulesAsItIsFilled)
 {
