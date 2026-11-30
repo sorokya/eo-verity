@@ -73,7 +73,7 @@ the DirectMusic loader and the font library. Natively they read the file. On the
 (`Module.verityAssets`, `client/web/verity-loader.js`) and the game's call waits for the bytes with JSPI, as it
 waited for the disk; no game code changed.
 
-- **Manifest.** `client/tools/assets.py` writes `assets/verity/manifest.json`: every file with its size and a content
+- **Manifest.** `verity-assets` (`client/tools/assets/`) writes `assets/verity/manifest.json`: every file with its size and a content
   hash. The small files are downloaded before `main`; the large ones (`gfx/`, `sfx/`, `mfx/`, `jbox/`) are 0-byte
   placeholders in `/game` (the start-up check only needs them to exist).
 - **Bitmap packs.** Opening a library downloads nothing. Each library has a pack (`assets/verity/egf/gfxNNN.pack`)
@@ -97,7 +97,7 @@ waited for the disk; no game code changed.
   an earlier visit from IndexedDB. The game then draws the map from memory as the original drew it from its disk:
   no black tiles filling in. Then the bitmaps of the maps it warps to come at low priority, one map at a time and
   only while the game asks for nothing, from the map index (`assets/verity/map-index.json`, written by
-  `client/tools/assets.py --map-index` from the server's map files: the client ships only a few maps), so the next
+  `verity-assets --map-index` from the server's map files: the client ships only a few maps), so the next
   warp most likely finds them here.
 - **From page open.** The manifest, the start-up files and the menu set are downloaded as soon as the page opens; the
   click (which browsers require before sound) only starts the game.

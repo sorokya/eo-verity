@@ -88,7 +88,7 @@ Arial-*.eofont
   3. Each .eofont records the face name "Arial", the name the client asks for, and is named after it; none uses the
      Reserved Font Names.
 
-The asset step (assets.py) copies these files into the site's assets/verity/fonts/.
+The asset step (verity-assets) copies these files into the site's assets/verity/fonts/.
 )TEXT";
 
 constexpr std::string_view kSourceReadme =

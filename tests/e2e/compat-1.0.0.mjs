@@ -2,7 +2,7 @@
 // packages, with no edits, runs on this build of the web page and server.
 //
 //   1. The packages: SHA256SUMS checked, the Windows server, web and tools packages unpacked.
-//   2. Assets: 1.0.0's assets.py and this tree's client/tools/assets.py make assets/ from the same 0.0.28 client
+//   2. Assets: 1.0.0's assets.py and this tree's verity-assets make assets/ from the same 0.0.28 client
 //      folder and the same free fonts (the tools package's fonts/, which a tools package of this tree draws again
 //      from the same sources; in the source tree the step would otherwise draw the machine's own faces). The two
 //      folders must be byte-identical (item 5 of the plan). The page is then served 1.0.0's.
@@ -28,7 +28,8 @@
 //   VERITY_GAME_DATA: a folder laid out as the 0.0.28 archive (its GameClient/src is the client folder the asset
 //   step reads, GameServer/src the server's data). VERITY_SERVER_BIN: this tree's server (as client.mjs --server).
 //   VERITY_MUSIC_BANK: a local GeneralUser-GS.sf2 for both asset steps (checked by their pinned hash); without it they
-//   download it.
+//   download it. VERITY_ASSETS_BIN: this tree's verity-assets (default: the windows-clang-release, then the
+//   windows-clang, build's).
 // Prints "COMPAT 1.0.0 ok" when every check passes; otherwise each failure, and exits 1.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -82,18 +83,35 @@ function unpack(release, pkg) {
   return folders;
 }
 
-// Runs an asset step: `script` with the tools folder first on the import path (1.0.0's assets.py imports soundfont
-// beside it, which -I would hide).
-function assetStep(script, out, source, log, extra = []) {
+// Runs an asset step: `command` (1.0.0's assets.py, or this tree's verity-assets) with the step's options.
+function assetStep(command, out, source, log, extra = []) {
   const bank = process.env.VERITY_MUSIC_BANK;
   const args = ['--from', source, '--out', out, '--site-server', '127.0.0.1:443',
     ...(bank ? ['--music-bank', bank] : []), ...extra];
   rmSync(out, { recursive: true, force: true });
-  const run = spawnSync(python(), ['-I', '-c', 'import runpy, sys; sys.path.insert(0, sys.argv[1]); '
-    + 'sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")', dirname(script), script, ...args],
-  { windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  log(`${relative(REPO, script)}: exit ${run.status}`);
-  if (run.status !== 0) throw new Error(`${script} failed: ${run.stderr.slice(-2000)}`);
+  const run = spawnSync(command[0], [...command.slice(1), ...args],
+    { windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: REPO });
+  const name = relative(REPO, command[command.length - 1]);
+  log(`${name}: exit ${run.status}`);
+  if (run.status !== 0) throw new Error(`${name} failed: ${(run.stdout + run.stderr).slice(-2000)}`);
+}
+
+// 1.0.0's assets.py, with the tools folder first on the import path (it imports soundfont beside it, which -I would
+// hide).
+function pythonStep(script) {
+  return [python(), '-I', '-c', 'import runpy, sys; sys.path.insert(0, sys.argv[1]); '
+    + 'sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")', dirname(script), script];
+}
+
+// This tree's verity-assets.
+function assetsProgram() {
+  const exe = process.platform === 'win32' ? 'verity-assets.exe' : 'verity-assets';
+  const candidates = [process.env.VERITY_ASSETS_BIN,
+    ...['windows-clang-release', 'windows-clang', 'linux-gcc-release', 'linux-gcc'].map(
+      (preset) => join(REPO, 'build', preset, 'client', 'tools', 'assets', exe))];
+  const found = candidates.find((path) => path && existsSync(path));
+  if (!found) throw new Error('no verity-assets built: build it, or set VERITY_ASSETS_BIN');
+  return [found];
 }
 
 function filesUnder(root) {
@@ -294,8 +312,8 @@ async function main() {
   const assetsNow = join(outDir, 'assets-now');
   const source = join(gameData, 'GameClient', 'src');
   if (only.includes('assets')) {
-    assetStep(join(pkg.tools, 'assets.py'), assets100, source, log);
-    assetStep(join(REPO, 'client', 'tools', 'assets.py'), assetsNow, source, log,
+    assetStep(pythonStep(join(pkg.tools, 'assets.py')), assets100, source, log);
+    assetStep(assetsProgram(), assetsNow, source, log,
       ['--fonts', join(pkg.tools, 'fonts')]);
     const trees = compareTrees(assets100, assetsNow);
     log(`  ${trees.count} files, ${trees.differences.length} differences`);

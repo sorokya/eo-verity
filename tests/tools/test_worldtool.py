@@ -22,7 +22,6 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "client", "tools"))
 sys.path.insert(0, os.path.join(HERE, "import_fixtures"))
 
-import assets  # noqa: E402
 import verity_worldtool  # noqa: E402
 import world  # noqa: E402
 from worldimport import eo, eqf, pubs, quests, reoserv_json, serverpubs  # noqa: E402
@@ -970,95 +969,6 @@ class ReoservTest(Folder):
         code, report, _ = self.reo()
         self.assertEqual(code, 1)
         self.assertEqual(self.issues(report, "source_unreadable")[0]["file"], "data/pub/dts001.esf")
-
-
-class OverlayTest(Folder):
-    """client-overlay/ and assets.py --overlay (EOSERV_IMPORT.md 4.3): a site built with the overlay carries the
-    server's client pubs and maps byte for byte, which verify --site checks."""
-
-    def client_data(self):
-        client = os.path.join(self.tmp, "client")
-        for folder in assets.DATA_FOLDERS:
-            os.makedirs(os.path.join(client, folder), exist_ok=True)
-        world.write_pub(os.path.join(client, "pub"), "dat001.eif", "eif", [world.record("eif", b"old")] * 2700,
-                        per_file=900)  # three parts: the site keeps none of them
-        with open(os.path.join(client, "pub", "dtn001.enf"), "wb") as handle:
-            handle.write(world.header("enf", 0))
-        with open(os.path.join(client, "maps", "00009.emf"), "wb") as handle:
-            handle.write(world.emf(3, 3))
-        world.write_text(os.path.join(client, "config", "setup.ini"), "[CONNECTION]\r\nHost=eo.example.org\r\n")
-        return client
-
-    def build_site(self, client, overlay):
-        """assets.py's whole run into a site folder, with the overlay (no music download: the bank is not made)."""
-        site = os.path.join(self.tmp, "site")
-        fonts = os.path.join(self.tmp, "fonts")
-        os.makedirs(fonts, exist_ok=True)
-        with open(os.path.join(fonts, "Arial-7.eofont"), "wb") as handle:
-            handle.write(b"EOFN a")
-        saved = (assets.ASSETS, assets.FONT_FOLDER, assets.STARTUP_LIST, assets.soundfont.ASSETS,
-                 assets.soundfont.OUT)
-        argv = ["assets.py", "--from", client, "--out", site, "--fonts", fonts, "--overlay", overlay]
-        try:
-            with mock.patch.object(sys, "argv", argv), mock.patch.object(assets.soundfont, "make_bank"), \
-                    mock.patch.object(assets, "lower_own_priority"), contextlib.redirect_stdout(io.StringIO()):
-                assets.main()
-        finally:
-            (assets.ASSETS, assets.FONT_FOLDER, assets.STARTUP_LIST, assets.soundfont.ASSETS,
-             assets.soundfont.OUT) = saved
-        return site
-
-    def test_the_overlay_is_the_servers_files(self):
-        self.source()
-        self.assertEqual(self.run_import("--accept-loss")[0], 0)
-        overlay = os.path.join(self.to, "client-overlay")
-        self.assertEqual(sorted(os.listdir(os.path.join(overlay, "pub"))),
-                         ["dat001.ecf", "dat001.eif", "dat002.eif", "dsl001.esf", "dtn001.enf"])
-        self.assertEqual(sorted(os.listdir(os.path.join(overlay, "maps"))), ["00001.emf", "00002.emf"])
-        self.assertEqual(self.read("client-overlay/pub/dat002.eif"), self.read("pub/dat002.eif"))
-        with open(os.path.join(overlay, "maps", "00002.emf"), "ab") as handle:
-            handle.write(b"x")
-        code, out, _ = run_tool("verify", "--server", self.to)
-        self.assertEqual(code, 1)
-        self.assertIn("client-overlay: maps/00002.emf: the site's copy differs", out)
-
-    def test_a_site_built_with_the_overlay_equals_the_servers_world(self):
-        for kind, make in (("eoserv", lambda: self.source()), ("reoserv", lambda: world.make_reoserv(self.src))):
-            with self.subTest(source=kind):
-                if kind == "reoserv" and not HAS_TOMLLIB:
-                    self.skipTest(NEEDS_TOMLLIB)
-                for folder in (self.src, self.to, os.path.join(self.tmp, "site")):
-                    shutil.rmtree(folder, ignore_errors=True)
-                make()
-                self.assertEqual(self.run_import("--accept-loss", kind=kind)[0], 0)
-                site = self.build_site(self.client_data(), os.path.join(self.to, "client-overlay"))
-                code, out, _ = run_tool("verify", "--server", self.to, "--site", site)
-                self.assertEqual(code, 0, out)
-                self.assertIn("verify: 0 problem(s)", out)
-                self.assertFalse(os.path.exists(os.path.join(site, "pub", "dat003.eif")))
-                self.assertFalse(os.path.exists(os.path.join(site, "maps", "00009.emf")))
-                with open(os.path.join(site, "verity", "manifest.json"), encoding="utf-8") as handle:
-                    manifest = handle.read()
-                self.assertNotIn("dat003.eif", manifest)
-                self.assertTrue(os.path.isfile(os.path.join(site, "verity", "map-index.json")))
-
-    def test_verify_site_names_each_difference(self):
-        self.source()
-        self.assertEqual(self.run_import("--accept-loss")[0], 0)
-        site = os.path.join(self.tmp, "site")
-        shutil.copytree(os.path.join(self.to, "client-overlay"), site)
-        os.remove(os.path.join(site, "maps", "00001.emf"))
-        with open(os.path.join(site, "pub", "dat001.eif"), "r+b") as handle:
-            handle.seek(12)
-            handle.write(b"Z")
-        with open(os.path.join(site, "pub", "dat003.eif"), "wb") as handle:
-            handle.write(b"EIF")
-        code, out, _ = run_tool("verify", "--server", self.to, "--site", site)
-        self.assertEqual(code, 1)
-        self.assertIn("site: maps/00001.emf: the site does not have it", out)
-        self.assertIn("site: pub/dat001.eif: the site's copy differs", out)
-        self.assertIn("site: pub/dat003.eif: on the site but not on the server", out)
-        self.assertEqual(run_tool("verify", "--server", self.to, "--site", os.path.join(self.tmp, "nowhere"))[0], 2)
 
 
 @needs_tomllib

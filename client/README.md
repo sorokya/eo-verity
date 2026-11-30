@@ -49,13 +49,14 @@ at the repository root (gitignored), and takes the fonts from GDI on your machin
 
 ```
 python -I client/tools/build.py native --target verity_fontgen
-python -I client/tools/assets.py --from <your 0.0.28 client folder> [--text-quality nonantialiased]
-python -I client/tools/assets.py --fonts-only --server 127.0.0.1:<port>   # point setup.ini at a local server
+verity-assets --from <your 0.0.28 client folder> [--text-quality nonantialiased]
+verity-assets --fonts-only --server 127.0.0.1:<port>   # point setup.ini at a local server
 ```
 
-`verity_fontgen` needs the LLVM above. `assets.py` fills the gitignored `assets/` folder: the data files unchanged, a
-manifest with a content hash for each file, the bitmap and start-up packs, `.br` and `.gz` copies, the fonts and the
-music bank. `--server` writes a game server on this machine (`127.0.0.1` or `localhost`) into
+`verity_fontgen` needs the LLVM above. `verity-assets` is built with the host tools
+(`build/<preset>/client/tools/assets/`) and runs from the repository's root. It fills the gitignored `assets/`
+folder: the data files unchanged, a manifest with a content hash for each file, the bitmap and start-up packs, `.br`
+and `.gz` copies, the fonts and the music bank. `--server` writes a game server on this machine (`127.0.0.1` or `localhost`) into
 `assets/config/setup.ini`, changing only its `Host=` and `Port=` lines; `--site-server HOST:PORT` writes any other
 host (a DNS name or an IPv4 address). Run the asset step again when the data changes (`--manifest-only` when only the
 manifest and the compressed copies need it). The release's tools package runs the same step on any OS, with fonts

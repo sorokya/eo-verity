@@ -108,7 +108,7 @@ official client allow. 0.0.28 stays the default: a 1.0.x install upgraded with i
 
 ### Tools
 
-- `assets.py --version 0.3.29k` prepares 0.3.29K game data from your own copies, without running any of their
+- `verity-assets --version 0.3.29k` prepares 0.3.29K game data from your own copies, without running any of their
   programs.
 
 ### Packages
@@ -185,7 +185,7 @@ listed with its reason in `docs/server/ADAPTATIONS.md` and `docs/client/ADAPTATI
 ### Asset tools
 
 - The `tools` package turns an operator's own copy of the 0.0.28 client into the site's `assets/` folder, on
-  Windows, Linux or macOS with Python alone: `python3 assets.py --from <client> --out <site>/assets
+  Windows, Linux or macOS with nothing else installed: `verity-assets --from <client> --out <site>/assets
   --site-server HOST:PORT`.
 - The page draws its text with the original's two faces, MS Sans Serif and Arial, made from freely licensed fonts
   (Wine's MS Sans Serif replacement, LGPL 2.1+; Liberation Sans, SIL OFL 1.1) with their licences, a dated notice

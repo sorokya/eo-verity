@@ -404,7 +404,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
 
 ### 3.5 Asset tools for 0.3-era files
 
-- **`assets.py --from DIR --version 0.3.29k --update K`** (default 0.0.28):
+- **`verity-assets --from DIR --version 0.3.29k --update K`** (default 0.0.28):
   - `--from` is the 0.0.28 data; `--update` is the 0.3.29K release folder (or `VERITY_GAME_DATA_03`);
   - writes `assets-0.3.29k/`.
 - **Why two folders.** No 0.3 release shipped the graphics libraries. Endless03X, J and K hold only gfx026, the
@@ -413,7 +413,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
     32 bitmaps) is wholly inside K's (0.3F, 46), with 4 redrawn; J's set is byte-identical to K's.
   - **Proof:** 0.0.28 patched with X then K equals 0.0.28 patched with K alone, bitmap by bitmap, in gfx001, 002, 008
     and 025. None of K's 38 replacements equals the 0.0.28 bitmap. K adds 002:170-177, 008:109 and 025:115.
-  - **The tool does the updater's work itself** (`client/tools/egfpatch.py`), and never runs any program of the
+  - **The tool does the updater's work itself** (`verity-egfpatch`, `client/tools/assets/Egf.cpp`), and never runs any program of the
     release. `--update` may be given more than once, applied in order.
 - **What it handles for 0.3:**
   - patches gfx001, 002, 008 and 025 with the gfx-update bitmaps;
@@ -478,7 +478,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
 - **`client/game-0.3.29k/`** (new; copy, ledger and adaptations) and its section in docs/client/ADAPTATIONS.md.
 - **`client/tools/`:**
   - source_diff.py and inventory.py, per tree;
-  - assets.py, with `--version` and the per-version start-up lists;
+  - verity-assets, with `--version` and the per-version start-up lists;
   - build.py and `client/CMakeLists.txt`: the second target.
 - **`platform/`:** the API gaps from 3.2. These are shared, so they must leave the 0.0.28 tree's behaviour exactly as
   it is, proved by the unit tests and e2e flows.
@@ -512,7 +512,7 @@ client in the web package), README and CHANGELOG.
 
 1. **1.0.0 config set on 1.1.0, no edits (the compatibility gate).**
    - Take the 1.0.0 release's packages: `verity.example.ini` as `verity.ini`, the shipped `verity-site.json` and
-     `setup.ini`, and an `assets/` folder converted by 1.0.0's `assets.py`.
+     `setup.ini`, and an `assets/` folder converted by 1.0.0's asset step.
    - Run them on 1.1.0's server and web unchanged. Pass when all of these hold:
      - the server starts with the same effective settings (its settings dump is equal);
      - the page loads `verity_client.wasm` from `assets/`;
@@ -548,8 +548,8 @@ client in the web package), README and CHANGELOG.
    - captcha, when enabled (S9);
    - a mixed server with one 0.0.28 and one 0.3 player on the same map (duo.mjs).
 5. **Assets:**
-   - `assets.py --version 0.3.29k` against the author's 0.3.29K data: K's start-up list passes;
-   - `assets.py` with no `--version` gives byte-identical output to 1.0.0's for the 0.0.28 archive.
+   - `verity-assets --version 0.3.29k` against the author's 0.3.29K data: K's start-up list passes;
+   - `verity-assets` with no `--version` gives byte-identical output to 1.0.0's for the 0.0.28 archive.
 6. **Presets:**
    - applying `presets/0.0.28` to a 1.0.0 install changes nothing (a byte-identical diff);
    - `presets/0.3.29k` brings up a working 0.3 server and site.

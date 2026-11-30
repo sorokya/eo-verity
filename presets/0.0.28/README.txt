@@ -19,4 +19,4 @@ How to apply it:
   1. Server: merge verity.ini.fragment into config/verity.ini and restart the server. Its start-up log
      says "clients: 0.0.28".
   2. Site: copy verity-site.json beside index.html, and setup.ini into assets/config/ (with Host= and
-     Port= set). Then run assets.py --manifest-only, as README.md says, so the compressed copies match.
+     Port= set). Then run verity-assets --manifest-only, as README.md says, so the compressed copies match.

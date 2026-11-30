@@ -75,6 +75,8 @@ if(VERITY_BUILD_TOOLS)
     add_subdirectory(tools)
     # verity-worldtool, the world tool the server packages ship (docs/server/EOSERV_IMPORT.md), and its tests.
     add_subdirectory(server/src/tools/world)
+    # verity-assets, verity-soundfont and verity-egfpatch: the asset step the tools packages ship, and its tests.
+    add_subdirectory(client/tools/assets)
     if(VERITY_BUILD_TESTS)
         add_subdirectory(tests/tools/cpp)
     endif()

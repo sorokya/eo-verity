@@ -2,7 +2,7 @@
 // /persist (IndexedDB) for settings, then the program's main, as soon as the page has them (no click first). The
 // browser holds sound back until the first input on the page; that input also reaches the game (see unlockSound).
 //
-// assets/verity/manifest.json (client/tools/assets.py) lists every file with its size and content hash. The small
+// assets/verity/manifest.json (verity-assets: client/tools/assets/) lists every file with its size and content hash. The small
 // files the game reads itself with the C library are downloaded before main starts. The large ones ("lazy":
 // graphics libraries, sounds, music, fonts) are only placeholders in /game (the start-up file check looks for them
 // with access()); the platform asks Module.verityAssets for their bytes when the game opens one, and the game's call
@@ -620,7 +620,7 @@
       await Promise.all(Array.from({ length: Math.min(SPANS_AT_ONCE, spans.length) }, worker));
     }
 
-    // The maps the current one warps to: their bitmaps by library from the map index (client/tools/assets.py
+    // The maps the current one warps to: their bitmaps by library from the map index (verity-assets
     // --map-index; none without it), one map after another at low priority, each only while the game is not waiting
     // for a read of its own. The npcs and items there are the server's and not known until the player arrives.
     const indexEntry = manifest.files.find((file) => file.index);

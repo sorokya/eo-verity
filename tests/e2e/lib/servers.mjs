@@ -70,7 +70,7 @@ export function listen(server, wanted = 0, host = LOOPBACK) {
 // A URL that names its content (?v=HASH) never changes.
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-// The compressed copies the asset step writes beside a file (client/tools/assets.py), in order of preference.
+// The compressed copies the asset step writes beside a file (verity-assets), in order of preference.
 const ENCODINGS = [['br', '.br'], ['gzip', '.gz']];
 
 // The build's own files (page, scripts, wasm) have no copies beside them: compressed once here (brotli at its best

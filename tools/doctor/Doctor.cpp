@@ -434,12 +434,12 @@ const std::vector<Input>& Inputs()
         {"VERITY_GAME_DATA",
          "a folder laid out as the 0.0.28 archive: GameClient/src (the client's data and source) and GameServer/src "
          "(the server's data and source), your own copy",
-         "the client and server source ledgers and the inventory are skipped by the gates; assets.py needs --from; the "
+         "the client and server source ledgers and the inventory are skipped by the gates; verity-assets needs --from; the "
          "browser flows and the server's live stages need the game data"},
         {"VERITY_ARCHIVE_03", "the archived 0.3.29K client's GameClient/src, your own copy",
          "the 0.3.29K halves of the client's inventory and ledger stages are skipped"},
-        {"VERITY_GAME_DATA_03", "the 0.3.29K release's files, your own copy (assets.py --update)",
-         "no 0.3.29K site can be built: assets.py --version 0.3.29k needs --update"},
+        {"VERITY_GAME_DATA_03", "the 0.3.29K release's files, your own copy (verity-assets --update)",
+         "no 0.3.29K site can be built: verity-assets --version 0.3.29k needs --update"},
         {"VERITY_RELEASE_1_0_0", "the folder holding the EO Verity 1.0.0 release's packages and SHA256SUMS",
          "the client gate's compat stage is skipped"},
         {"VERITY_TEST_MYSQL",

@@ -126,7 +126,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | Site settings file | U/site-settings, the first six cases, "the fixes: each true or false..." and "no choice kept: the shipped Modern..." |
 | Fixes from the page (`Module.verityFixes`) | gate: read by Fixes.cpp's EM_JS in the loaded page; the setting itself: as A030-A034 |
 | Browser can't run it | gate: `canRunGame` is inside verity-loader.js's start-up (unsupported.mjs) |
-| Release fonts | T/test_assets.py (`--fonts`, `--out`); tools/release/tests/release_test.cpp, fonts_test.cpp |
+| Release fonts | client/tools/assets/tests (assets_tests: `--fonts`, `--out`); tools/release/tests/release_test.cpp, fonts_test.cpp |
 
 ## CHANGELOG.md, client
 
@@ -146,7 +146,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | 1.1.0 and 1.0.1 repeated letters | U/touch-timing "a page that stalls after a keydown..." |
 | 1.1.0, 1.0.1 stalled tap or drag | U/touch-timing "a tap lifted at 120 ms...", "...moved away at 150 ms..." |
 | 1.0.0 0.0.28 in the browser | gate: the whole page |
-| 1.0.0 data on demand, kept | T/test_assets.py ManifestTest; the cache: gate (revisit.mjs) |
+| 1.0.0 data on demand, kept | assets_tests ManifestTest; the cache: gate (revisit.mjs) |
 | 1.0.0 scaled 640 x 480, smooth walking | G/DrawRateTest.cpp (g); U/site-settings rate cases; scaling: gate |
 | 1.0.0 touch controls, layout | U/touch-timing; controls and layout: gate |
 | 1.0.0 operator release, `wss://` | N/WebSocketUrlTest.cpp (c); U/site-settings "a WebSocket path..." |
