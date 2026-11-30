@@ -158,6 +158,7 @@ ToolRun RunTool(const std::vector<std::string>& args, const ToolOptions& options
 {
     tools::ChildOptions childOptions;
     childOptions.environment = options.environment;
+    childOptions.folder = options.folder;
     tools::ChildProcess child(args, childOptions);
     if (!options.input.empty()) {
         child.Write(options.input);

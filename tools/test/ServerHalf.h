@@ -4,11 +4,10 @@
 //   verity-test --only server [-- --preset NAME --jobs N --list]
 //
 //   1. cmake configure and build of one preset (windows-clang on Windows, linux-clang elsewhere).
-//   2. ctest on that build, without the suites that open a socket or start a process (kExcluded; verity-check's gate
+//   2. ctest on that build, without the suites that open a socket or start a server (kExcluded; verity-check's gate
 //      runs them on every preset): the compat runtime against the C++Builder 5 measurements, the server's new code,
-//      the original units' rules, and world_tests, the whole server in the test process driven through its packets.
-//   3. the remaining Python tests next to the tools (server/tools/test_*.py), with VERITY_DBTOOL and VERITY_SERVER
-//      naming the build's programs.
+//      the original units' rules, world_tests, the whole server in the test process driven through its packets, and
+//      programs_tests, verity-dbtool's and verity-server's own start-up work on temporary folders.
 // Nothing here needs the game data, the archive, a network or a port. A gtest test that skipped is printed as
 // "SKIPPED: <test>: needs <input>", those that need the same input on one line. The last line is
 // "server: OK (<seconds> s)" (exit 0) or "server: FAILED: <step>" (exit 1).
@@ -51,7 +50,7 @@ struct ServerOptions {
 ServerOptions ParseServerOptions(const std::vector<std::string>& args);
 std::string ServerUsage();
 
-// The half, its Python tests run on `python`.
-int RunServerHalf(const HalfRun& run, const std::string& python);
+// The half.
+int RunServerHalf(const HalfRun& run);
 
 } // namespace verity::suite::server

@@ -7,20 +7,15 @@
 #include <chrono>
 #include <map>
 #include <stdexcept>
-#include <system_error>
 
 namespace verity::suite::server {
-
-namespace fs = std::filesystem;
 
 namespace {
 
 #ifdef _WIN32
 constexpr bool kWindows = true;
-constexpr const char* kExe = ".exe";
 #else
 constexpr bool kWindows = false;
-constexpr const char* kExe = "";
 #endif
 
 constexpr std::size_t kFailureTailLines = 40;
@@ -83,27 +78,6 @@ std::string Step(const std::vector<std::string>& command, const HalfRun& run, co
         throw std::runtime_error(tools::ShownCommand(command) + " (exit " + std::to_string(code) + ")");
     }
     return output;
-}
-
-std::string Utf8(const fs::path& path)
-{
-    const std::u8string text = path.u8string();
-    return std::string(text.begin(), text.end());
-}
-
-// server/tools/test_*.py, in name order: the Python tests that remain.
-std::vector<fs::path> PythonTests(const fs::path& repo)
-{
-    std::vector<fs::path> tests;
-    std::error_code ignored;
-    for (const auto& entry : fs::directory_iterator(repo / "server" / "tools", ignored)) {
-        const std::string name = Utf8(entry.path().filename());
-        if (entry.is_regular_file(ignored) && StartsWith(name, "test_") && EndsWith(name, ".py")) {
-            tests.push_back(fs::path("server") / "tools" / entry.path().filename());
-        }
-    }
-    std::sort(tests.begin(), tests.end());
-    return tests;
 }
 
 std::string Seconds(std::chrono::steady_clock::duration elapsed)
@@ -251,7 +225,7 @@ ServerOptions ParseServerOptions(const std::vector<std::string>& args)
     return options;
 }
 
-int RunServerHalf(const HalfRun& run, const std::string& python)
+int RunServerHalf(const HalfRun& run)
 {
     ServerOptions options;
     try {
@@ -267,13 +241,9 @@ int RunServerHalf(const HalfRun& run, const std::string& python)
     const auto started = std::chrono::steady_clock::now();
     const std::string& preset = options.preset;
     const std::string jobs = std::to_string(options.jobs);
-    const std::vector<fs::path> pythonTests = PythonTests(run.repo);
     if (options.list) {
         run.print("build: cmake --preset " + preset + "; cmake --build --preset " + preset + "\n");
         run.print("ctest --preset " + preset + " -E '" + ExcludedRegex() + "'\n");
-        for (const fs::path& test : pythonTests) {
-            run.print("python -I " + Utf8(test.generic_u8string()) + "\n");
-        }
         return 0;
     }
     try {
@@ -299,17 +269,6 @@ int RunServerHalf(const HalfRun& run, const std::string& python)
         }
         for (const std::string& line : Grouped(SkippedLines(output))) {
             run.print(line + "\n");
-        }
-
-        if (!pythonTests.empty()) {
-            run.print("== python tools\n");
-            const fs::path programs = run.repo / "build" / preset / "server";
-            tools::Environment toolsEnv = env;
-            toolsEnv["VERITY_DBTOOL"] = Utf8((programs / ("verity-dbtool" + std::string(kExe))).make_preferred());
-            toolsEnv["VERITY_SERVER"] = Utf8((programs / ("verity-server" + std::string(kExe))).make_preferred());
-            for (const fs::path& test : pythonTests) {
-                Step({python, "-I", Utf8((run.repo / test).make_preferred())}, run, toolsEnv, true);
-            }
         }
     } catch (const std::exception& failure) {
         run.print(std::string("server: FAILED: ") + failure.what() + "\n");

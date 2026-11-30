@@ -16,7 +16,7 @@ that code runs on Windows, Linux and Docker, from clang, MSVC and gcc, and behav
 | database | `server/src/db/` | The `Db` interface behind `TQuery`: SQLite (default) or MariaDB/MySQL. The game's SQL text is unchanged. On SQLite, `MysqlDialect` translates the MySQL 4/5 text the statements use (S-SQL), and `Sqlite.cpp` registers the MySQL functions and collation they need (`ENCODE`/`DECODE` from `MysqlCrypt`, `MYSQL_CI`, ...). `PasswordStore` and `security/` hold the opt-in password hashing. |
 | resume | `server/src/resume/` | The seamless reconnect for WebSocket clients (A-RESUME, PROTOCOL-EXT.md). WebSocket text frames carry its messages, which the game never sees. It issues and checks tokens (stored as SHA-256 in `endl_resume_tokens`) and the content ids. A valid resume grants one password-free LOGIN to the token's account; the units reach it through `verity::port` (`vcl/PortResume.cpp`). |
 | application | `server/src/app/` | `main.cpp` builds the runtime in the order `Application->CreateForm` did, then runs the loop. `Settings` reads `config/verity.ini` (CONFIG.md). `Timers` is the `TTimer` stand-in (S-TIMER). `Console` replaces the window. `Seh` turns access violations into the exceptions BCB5 raised (S-AV). `ZeroedHeap` makes every allocation start zeroed, as the BCB5 heap's fresh pages did (S-UNINIT). `TestHooks` is the lockstep replay's control surface, in test builds only. |
-| tools | `server/src/tools/`, `server/tools/` | `verity-dbtool` (init, import/export/verify a MySQL dump, upgrade-schema, migrate-passwords, restore-accounts). Python: `oracle_replay.py`. The live flows, the packet tests and the fuzzer: `verity-flow` (tools/flows). C++ developer tools in `tools/`: `verity-check` (the gate), `verity-gen-schema` (the schemas), `verity-inventory` (INVENTORY.md, FEATURES.md), `verity-source-ledger` (the ported units against the archive, by adaptations.ledger), `verity-replay-coverage` (features_status.tsv from matched replays). |
+| tools | `server/src/tools/`, `server/tools/` | `verity-dbtool` (init, import/export/verify a MySQL dump, upgrade-schema, migrate-passwords, restore-accounts). The live flows, the packet tests, the fuzzer and the lockstep replay: `verity-flow` (tools/flows). C++ developer tools in `tools/`: `verity-check` (the gate), `verity-gen-schema` (the schemas), `verity-inventory` (INVENTORY.md, FEATURES.md), `verity-source-ledger` (the ported units against the archive, by adaptations.ledger), `verity-replay-coverage` (features_status.tsv from matched replays). |
 
 ## Threads
 
@@ -79,7 +79,7 @@ The server folder has the original's layout: `config/`, `maps/`, `pub/`, `quests
 
 - **The oracle:** the original server, rebuilt from the archive with logging-only hooks. It records full traces:
   every byte in and out, each timer firing with its RNG state, each database result, and its clock readings.
-- **`oracle_replay.py`:** runs a test build (`-DVERITY_TEST_HOOKS=ON`) in lockstep with a trace.
+- **`verity-flow replay`:** runs a test build (`-DVERITY_TEST_HOOKS=ON`) in lockstep with a trace.
   - It gives the server the original's seeds, clock readings, socket ids and database result order, then fires the
     timer one firing at a time.
   - The server must send every byte the original sent, and hold the original's RNG state before every firing.

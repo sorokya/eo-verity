@@ -62,7 +62,7 @@ Details: [docs/client/ARCHITECTURE.md](docs/client/ARCHITECTURE.md).
 - **Unit tests** (`tests/client`, `tests/server`) for the stand-ins and the semantics they keep. The client's run
   natively, under the sanitizers and as wasm under node.
 - **Server replay.** A trace of the original 0.0.28 server is replayed in lockstep against ours and compared byte
-  for byte on the wire (`server/tools/oracle_replay.py`).
+  for byte on the wire (`verity-flow replay`).
 - **End to end** (`tests/e2e`): the real wasm client in headless Chrome against a real local server, walking the
   features in [docs/client/FEATURES.md](docs/client/FEATURES.md) with screenshots and packet logs. Duos cover what
   needs two players. Also: presentation at many screen sizes, loading on slow networks, reconnects, phones.

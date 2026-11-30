@@ -1,4 +1,4 @@
-// Lockstep replay hooks (compat/TestHooks.h; server/tools/oracle_replay.py). Built only with -DVERITY_TEST_HOOKS=ON.
+// Lockstep replay hooks (compat/TestHooks.h; verity-flow replay). Built only with -DVERITY_TEST_HOOKS=ON.
 //
 // With VERITY_TEST_LOCKSTEP=1 in the environment, the server runs as the replay drives it:
 // - the game timer fires only on `test.tick N`, and `test.set_tick N` sets the original's tick counter;

@@ -46,7 +46,7 @@ void WithoutFolders(const fs::path& exe, const fs::path& dbtool, const fs::path&
             int code = -1;
             Finally(
                 [&] {
-                    const bool listening = server.WaitFor("listening:");
+                    const bool listening = server.WaitForListening();
                     const auto& log = server.log();
                     std::string last;
                     for (std::size_t i = log.size() > 3 ? log.size() - 3 : 0; i < log.size(); ++i) {

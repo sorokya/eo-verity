@@ -166,7 +166,7 @@ never a pass for the thing skipped: a change to an original-derived tree is not 
    Always-on changes are recorded decisions: security (A-SQLTEXT), lost data (A-BANROW, A-BANKEEP), or what
    undefined behaviour forces (A-ITERERASE, A-TILEBITS).
 5. **Keep 0.0.28 byte-identical.** A 0.0.28 connection must get exactly the bytes the original sent, unless the change
-   is a recorded security fix. `server/tools/oracle_replay.py` proves it against traces of the original. The
+   is a recorded security fix. `verity-flow replay` proves it against traces of the original. The
    client gate's `compat` stage proves that a 1.0.0 install upgraded with its own settings runs unchanged.
 
 A bug worth an adaptation: security, lost data, or something a player clearly hits (`docs/QUIRKS.md` lists what is

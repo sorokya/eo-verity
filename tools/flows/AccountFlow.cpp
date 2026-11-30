@@ -265,7 +265,7 @@ Started Start(const fs::path& exe, const fs::path& root, const std::string& dbNa
         env[name] = value;
     }
     started.server = std::make_unique<Server>(exe, root, env);
-    if (!started.server->WaitFor("listening:")) {
+    if (!started.server->WaitForListening()) {
         started.server->Stop();
         std::string log;
         for (const std::string& line : started.server->log()) {

@@ -127,7 +127,7 @@ int RunHalf(const Half& half, const std::vector<std::string>& extra, const fs::p
 
 std::vector<Half> Halves(const std::string& python)
 {
-    return {{"server", [python](const HalfRun& run) { return server::RunServerHalf(run, python); }},
+    return {{"server", [](const HalfRun& run) { return server::RunServerHalf(run); }},
             {"client", [python](const HalfRun& run) { return client::RunClientHalf(run, python); }}};
 }
 

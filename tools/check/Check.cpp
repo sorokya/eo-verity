@@ -121,15 +121,6 @@ std::string Tool(const std::string& name, const Environment& env)
     return Utf8(*found);
 }
 
-// The Python that runs the lockstep replays (server/tools/oracle_replay.py): FindPython's.
-std::string Python(const Environment& env)
-{
-    if (const auto found = tools::FindPython(env)) {
-        return Utf8(*found);
-    }
-    throw std::runtime_error("no Python on PATH for the live flows (set VERITY_PYTHON)");
-}
-
 void LedgerStep(const fs::path& archive, const fs::path& repo)
 {
     const fs::path docs = repo / "docs" / "server";
@@ -416,11 +407,12 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
         Run({"cmake", "--build", "--preset", hooks, "-j", "4"}, env, repo);
         const fs::path build = repo / "build" / hooks / "server";
         const fs::path archive = *LedgerArchive(options.archive);
-        const std::string python = Python(env);
+        // verity-flow replay, from the hooks build too
+        const std::string verityFlow =
+            Utf8(repo / "build" / hooks / "tools" / "flows" / ("verity-flow" + std::string(kExe)));
         for (const std::string& name : options.replays) {
             Line("== lockstep replay " + name);
-            Run({python, "-I", Utf8(repo / "server" / "tools" / "oracle_replay.py"), "--exe",
-                 Utf8(build / ("verity-server" + std::string(kExe))), "--dbtool",
+            Run({verityFlow, "replay", "--exe", Utf8(build / ("verity-server" + std::string(kExe))), "--dbtool",
                  Utf8(build / ("verity-dbtool" + std::string(kExe))), "--root", Utf8(*options.root), "--trace",
                  Utf8(options.oracle / "runs" / name / "full_trace.jsonl"), "--cache", Utf8(archive / "src" / "cache")},
                 env, repo);

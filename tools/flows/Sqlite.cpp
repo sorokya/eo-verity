@@ -6,6 +6,8 @@
 
 #include <sqlite3.h>
 
+#include <utility>
+
 namespace verity::flows {
 
 namespace fs = std::filesystem;
@@ -61,6 +63,18 @@ Database::Database(const fs::path& file, Mode mode) : name_(Utf8(file))
 Database::~Database()
 {
     sqlite3_close(db_);
+}
+
+void Database::PassMysqlFunctionsThrough()
+{
+    const auto first = [](sqlite3_context* context, int, sqlite3_value** values) {
+        sqlite3_result_value(context, values[0]);
+    };
+    for (const auto& [name, arguments] :
+         {std::pair{"MYSQL_INT", 3}, std::pair{"MYSQL_CHAR", 2}, std::pair{"MYSQL_DATE", 1}}) {
+        sqlite3_create_function(db_, name, arguments, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, first, nullptr,
+                                nullptr);
+    }
 }
 
 void Database::Script(const std::string& script)
