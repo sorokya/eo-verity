@@ -110,6 +110,27 @@ TEST_F(Load, TheStagingFileIsOwnerOnly)
     EXPECT_THROW(imp::StageConverted(staging_.string(), kVeritySqliteSchema, rows_), std::runtime_error);
 }
 
+// A run stopped between the staging file's BEGIN and its COMMIT (here a row its table refuses; a crash or a full disk
+// stops it there too) leaves no staging file, so a --resume cannot take an empty one for the whole conversion: the
+// rows go to NAME.tmp, which becomes NAME only once they are all in. Nothing of the stopped run stays.
+TEST_F(Load, AStagingFileStoppedBeforeItsCommitIsNotLeft)
+{
+    imp::Converted stopped = rows_;
+    stopped.characters.push_back(stopped.characters.front()); // the same ident twice: the insert fails
+    const fs::path staging = source_.dir() / "stopped.staging.sqlite";
+    EXPECT_ANY_THROW(imp::StageConverted(staging.string(), kVeritySqliteSchema, stopped));
+    EXPECT_FALSE(fs::exists(staging));
+    EXPECT_FALSE(fs::exists(staging.string() + ".tmp"));
+    // what a crash leaves (NAME.tmp) is not taken: the next staging starts again and ends whole
+    std::ofstream(staging.string() + ".tmp", std::ios::binary) << "half";
+    imp::StageConverted(staging.string(), kVeritySqliteSchema, rows_);
+    EXPECT_FALSE(fs::exists(staging.string() + ".tmp"));
+    EXPECT_TRUE(verity::tools::IsOwnerOnlyFile(staging.string()));
+    auto c = verity::db::MakeSqliteConnection(staging.string());
+    c->open();
+    EXPECT_EQ(rowsOf(*c), stagedRows());
+}
+
 TEST_F(Load, LoadsEveryStagedRowAndMarksTheRunDone)
 {
     auto c = connect();

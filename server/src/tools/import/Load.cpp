@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <system_error>
 
 namespace verity::import {
 
@@ -25,15 +26,32 @@ const std::vector<LoadTable>& LoadTables()
 
 void StageConverted(const std::string& path, const std::string& sqliteSchema, const Converted& rows)
 {
-    tools::CreateOwnerOnlyFile(path); // accounts, password values, e-mail addresses: owner-only before any row
-    db::FillNewSqliteDatabase(path, sqliteSchema);
-    auto staging = db::MakeSqliteConnection(path);
-    staging->open();
-    db::AddPasswordHashColumn(*staging);
-    db::CreateImportTables(*staging);
-    staging->exec("BEGIN");
-    WriteConverted(*staging, rows);
-    staging->exec("COMMIT");
+    // The rows go to PATH.tmp, which becomes PATH once they are committed and the file is closed: a staging file
+    // under its own name is always whole, so a --resume never takes what a stopped run left (an empty or part-written
+    // database) for the conversion. A PATH.tmp that a crash left is made again.
+    const fs::path whole(path);
+    const std::string partial = path + ".tmp";
+    std::error_code ec;
+    if (fs::exists(whole, ec)) {
+        throw std::runtime_error(path + " exists already");
+    }
+    fs::remove(fs::path(partial), ec);
+    tools::CreateOwnerOnlyFile(partial); // accounts, password values, e-mail addresses: owner-only before any row
+    try {
+        db::FillNewSqliteDatabase(partial, sqliteSchema);
+        auto staging = db::MakeSqliteConnection(partial);
+        staging->open();
+        db::AddPasswordHashColumn(*staging);
+        db::CreateImportTables(*staging);
+        staging->exec("BEGIN");
+        WriteConverted(*staging, rows);
+        staging->exec("COMMIT");
+        staging->close();
+        fs::rename(fs::path(partial), whole);
+    } catch (...) {
+        fs::remove(fs::path(partial), ec); // its connection is closed: the exception left the try block's scope
+        throw;
+    }
 }
 
 namespace {
