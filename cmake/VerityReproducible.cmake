@@ -1,4 +1,4 @@
-# Reproducible Windows binaries with clang-cl and lld-link (the release preset windows-clang-release, tools/release.py):
+# Reproducible Windows binaries with clang-cl and lld-link (the release preset windows-clang-release, verity-release):
 # two builds of one commit from different folders, at different times, give the same bytes (the executables and their
 # PDBs), and no path of the source or build folder is in them. The libraries vcpkg builds keep their own: OpenSSL's
 # error locations name its files under the vcpkg root's buildtrees, the same for every build with that vcpkg.

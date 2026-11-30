@@ -2,7 +2,7 @@
 #
 # The server image from a release's Linux programs, with nothing compiled (docs/server/DOCKER.md, "From a release").
 # The build context named `release` is the unpacked eo-verity-VERSION-server-linux-x64.tar.gz: the same
-# verity-server and verity-dbtool that tarball ships, built by tools/release.py (server/docker/Dockerfile, stage
+# verity-server and verity-dbtool that tarball ships, built by verity-release (server/docker/Dockerfile, stage
 # release-bin). The tarball ships this file in its docker/ folder, and its root .dockerignore (release-root.dockerignore
 # here) sends only what is copied below. From that docker/ folder:
 #
