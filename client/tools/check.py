@@ -86,7 +86,7 @@ def stage_tools(_args) -> int:
     code = run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "client", "tools")])
     if code:
         return code
-    # The repository's own Python tests: its docs, the suite, the migration harness and the world tool.
+    # The repository's own Python tests: its docs, the migration harness and the world tool.
     code = run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "tools")])
     if code:
         return code
