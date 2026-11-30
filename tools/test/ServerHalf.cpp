@@ -12,10 +12,13 @@ namespace verity::suite::server {
 
 namespace {
 
-#ifdef _WIN32
-constexpr bool kWindows = true;
+// The system's primary server preset (CMakePresets.json): clang on each.
+#if defined(_WIN32)
+constexpr const char* kPrimary = "windows-clang";
+#elif defined(__APPLE__)
+constexpr const char* kPrimary = "macos-clang";
 #else
-constexpr bool kWindows = false;
+constexpr const char* kPrimary = "linux-clang";
 #endif
 
 constexpr std::size_t kFailureTailLines = 40;
@@ -181,7 +184,7 @@ std::string ServerUsage()
 {
     return "usage: verity-test --only server [-- [--preset NAME] [--jobs N] [--list]]\n"
            "  --preset NAME  the preset to build and test (default: " +
-           std::string(kWindows ? "windows-clang" : "linux-clang") +
+           std::string(kPrimary) +
            ")\n"
            "  --jobs N       build and test jobs (default: 4)\n"
            "  --list         print what would run and stop\n";
@@ -190,7 +193,7 @@ std::string ServerUsage()
 ServerOptions ParseServerOptions(const std::vector<std::string>& args)
 {
     ServerOptions options;
-    options.preset = kWindows ? "windows-clang" : "linux-clang";
+    options.preset = kPrimary;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& arg = args[i];
         auto value = [&](std::string_view name) {

@@ -86,6 +86,8 @@ TEST(CheckOptions, ThePresetsOfEachChoice)
     o.sanitizers = true;
     EXPECT_EQ(PresetsOf(o),
               (Args{"windows-clang", "windows-clang-release", "windows-clang-asan", "windows-clang-ubsan"}));
+#elif defined(__APPLE__)
+    EXPECT_EQ(PresetsOf(o), (Args{"macos-clang", "macos-clang-release"}));
 #else
     EXPECT_EQ(PresetsOf(o), (Args{"linux-clang", "linux-clang-release", "linux-gcc", "linux-gcc-release"}));
 #endif

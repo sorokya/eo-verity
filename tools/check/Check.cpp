@@ -25,6 +25,14 @@ constexpr const char* kExe = ".exe";
 constexpr bool kWindows = false;
 constexpr const char* kExe = "";
 #endif
+// The system's primary server preset (CMakePresets.json): clang on each.
+#if defined(_WIN32)
+constexpr const char* kPrimary = "windows-clang";
+#elif defined(__APPLE__)
+constexpr const char* kPrimary = "macos-clang";
+#else
+constexpr const char* kPrimary = "linux-clang";
+#endif
 
 constexpr std::size_t kFailureTailLines = 40;
 // Windows limits a command line to 32767 characters; the formatter's files go in batches well under it.
@@ -32,7 +40,7 @@ constexpr std::size_t kCommandLineBudget = 24000;
 
 std::string Primary()
 {
-    return kWindows ? "windows-clang" : "linux-clang";
+    return kPrimary;
 }
 
 void Print(std::string_view text)
@@ -244,6 +252,8 @@ std::vector<std::string> PresetsOf(const Options& options)
             compilers = {Primary()};
         } else if (kWindows) {
             compilers = {"windows-clang", "windows-msvc", "windows-mingw-gcc"};
+        } else if (std::string(kPrimary) == "macos-clang") {
+            compilers = {"macos-clang"};
         } else {
             compilers = {"linux-clang", "linux-gcc"};
         }

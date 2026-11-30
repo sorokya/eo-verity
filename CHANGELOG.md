@@ -185,7 +185,7 @@ listed with its reason in `docs/server/ADAPTATIONS.md` and `docs/client/ADAPTATI
 ### Asset tools
 
 - The `tools` package turns an operator's own copy of the 0.0.28 client into the site's `assets/` folder, on
-  Windows or Linux with nothing else installed (on macOS, build it with the `macos-tools` preset):
+  Windows or Linux with nothing else installed:
   `verity-assets --from <client> --out <site>/assets --site-server HOST:PORT`.
 - The page draws its text with the original's two faces, MS Sans Serif and Arial, made from freely licensed fonts
   (Wine's MS Sans Serif replacement, LGPL 2.1+; Liberation Sans, SIL OFL 1.1) with their licences, a dated notice

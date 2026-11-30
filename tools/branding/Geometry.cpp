@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -487,14 +486,13 @@ std::string TransformPath(std::string_view d, double k, double dx, double dy)
         i = j;
     }
     const auto number = [](std::string_view t) {
-        // from_chars takes no leading '.' after a '-' on every library: read the sign apart
+        // from_chars takes no leading '.' after a '-' on every library (ReadDecimal): read the sign apart
         const bool negative = t.front() == '-';
         std::string text(negative ? t.substr(1) : t);
         if (text.front() == '.') {
             text.insert(text.begin(), '0');
         }
-        double v = 0.0;
-        std::from_chars(text.data(), text.data() + text.size(), v);
+        const double v = ReadDecimal(text);
         return negative ? -v : v;
     };
     const auto isCommand = [](std::string_view t) { return t.front() >= 'A' && t.front() <= 'Z'; };
