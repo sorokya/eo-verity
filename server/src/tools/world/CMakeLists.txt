@@ -11,8 +11,21 @@ add_library(verity_world STATIC
     Quests.cpp
     ReoservJson.cpp
     Reoserv.cpp
-    ImportRun.cpp)
+    ImportRun.cpp
+    Cli.cpp)
 target_include_directories(verity_world PUBLIC "${PROJECT_SOURCE_DIR}/server/src")
 target_link_libraries(verity_world PUBLIC verity_toollib)
 verity_strict_warnings(verity_world)
 verity_semantics(verity_world)
+
+# The program: the tools packages and both server packages ship it (tools/release).
+add_executable(verity-worldtool main.cpp)
+target_link_libraries(verity-worldtool PRIVATE verity_world)
+if(WIN32)
+    target_link_libraries(verity-worldtool PRIVATE shell32) # CommandLineToArgvW: the arguments as UTF-8
+endif()
+target_compile_definitions(verity-worldtool PRIVATE VERITY_VERSION="${VERITY_VERSION}")
+verity_strict_warnings(verity-worldtool)
+verity_semantics(verity-worldtool)
+verity_add_icon(verity-worldtool "${PROJECT_SOURCE_DIR}/branding/icons/verity-worldtool/verity-worldtool.ico"
+    DESCRIPTION "EO Verity world tool")

@@ -8,6 +8,7 @@
 #include "tools/world/Report.h"
 #include "tools/world/ServerPubs.h"
 
+#include "verity/tools/Issues.h"
 #include "verity/tools/OwnerOnlyFile.h"
 #include "verity/tools/Text.h"
 
@@ -238,7 +239,22 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
     if (args.check && args.dryRun) {
         return stop(kExitArguments, "give --check or --dry-run, not both");
     }
-    const bool accept = args.acceptLoss;
+    if (args.acceptLoss && args.acceptLossFile) {
+        return stop(kExitArguments, "give --accept-loss or --accept-loss-file, not both");
+    }
+    Acceptance accept = args.acceptLoss ? Acceptance::Every() : Acceptance::Nothing();
+    if (args.acceptLossFile) {
+        const std::string shown = Shown(*args.acceptLossFile);
+        try {
+            const std::string text = ReadBytes(*args.acceptLossFile);
+            if (!IsUtf8(text)) {
+                throw std::invalid_argument("not UTF-8");
+            }
+            accept = Acceptance::Listed(shown, ReadAcceptedLosses(text, report.Tool()));
+        } catch (const std::exception& error) {
+            return stop(kExitArguments, "--accept-loss-file " + shown + ": " + error.what());
+        }
+    }
     const fs::path work = workFolder(args, to);
     if (mode == "dry-run") {
         if (args.workDir && !isFolder(work)) {
@@ -339,6 +355,39 @@ int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err)
         out << report.Human(accept, code) << "\n";
     }
     return code;
+}
+
+int RunVerify(const VerifyArgs& args, std::ostream& out, std::ostream& err)
+{
+    const auto finish = [&](int code) {
+        out << "exit " << code << "\n";
+        return code;
+    };
+    if (!isFolder(args.server)) {
+        err << "verity-worldtool: --server " << Shown(args.server) << " is not a folder\n";
+        return finish(kExitArguments);
+    }
+    std::vector<std::string> problems;
+    try {
+        problems = VerifyFolder(args.server);
+        if (args.site) {
+            if (!isFolder(*args.site)) {
+                err << "verity-worldtool: --site " << Shown(*args.site) << " is not a folder\n";
+                return finish(kExitArguments);
+            }
+            for (const std::string& problem : CompareSite(args.server, *args.site)) {
+                problems.push_back("site: " + problem);
+            }
+        }
+    } catch (const std::exception& error) {
+        err << "verity-worldtool: " << error.what() << "\n";
+        return finish(kExitRuntime);
+    }
+    for (const std::string& problem : problems) {
+        out << problem << "\n";
+    }
+    out << "verify: " << problems.size() << " problem(s) in " << Shown(args.server) << "\n";
+    return finish(problems.empty() ? kExitOk : kExitRuntime);
 }
 
 } // namespace verity::tools::world

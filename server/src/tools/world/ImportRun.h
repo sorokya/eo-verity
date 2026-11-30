@@ -25,12 +25,23 @@ struct ImportArgs {
     std::optional<std::filesystem::path> reportFile;
     std::optional<std::filesystem::path> workDir;
     bool acceptLoss = false;
-    std::string version; // the tool's version, for the report and the fingerprint
+    std::optional<std::filesystem::path> acceptLossFile; // the operator's list of the losses to go ahead with
+    std::string version;                                 // the tool's version, for the report and the fingerprint
 };
 
 // Runs the import; the report (JSON) and the summary go to `out` or `err` as the run asks, messages to `err`.
 // Returns the exit code. A run that stops before its report ends `err` with "exit N" itself.
 int RunImport(const ImportArgs& args, std::ostream& out, std::ostream& err);
+
+struct VerifyArgs {
+    std::filesystem::path server;              // --server
+    std::optional<std::filesystem::path> site; // --site
+};
+
+// verity-worldtool verify: each problem of the server folder (VerifyFolder) and, with --site, of the site's assets
+// against it ("site: ..."), one a line on `out`, then "verify: N problem(s) in SERVER". Exit 0 for none, 1 for any
+// (or a file it cannot read), 2 for a folder that is not one (its message on `err`). "exit N" ends `out` in every case.
+int RunVerify(const VerifyArgs& args, std::ostream& out, std::ostream& err);
 
 // The problems the original would have with a server folder: the client pubs' parts (a mixed server's start-up
 // check), each server pub read as its loader reads it (which must give back the file's own bytes), each map's magic,

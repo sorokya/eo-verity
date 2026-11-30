@@ -78,7 +78,8 @@ TEST(WorldReport, TheReportIsJsonDumpsWithIndentTwoAndUtf8)
     world::Report report("verity-worldtool import", "1.3.0", "check");
     report.Add("defaulted", "caf\xc3\xa9", {{"file", "a.ini"}, {"lost", world::TextList({"x"})}});
     report.Count("maps", 2, 1, 1);
-    const std::string text = verity::tools::WriteJson(report.Envelope(false, 0), world::ReportLayout());
+    const std::string text =
+        verity::tools::WriteJson(report.Envelope(world::Acceptance::Nothing(), 0), world::ReportLayout());
     EXPECT_NE(text.find("\n  \"counts\": {\n    \"maps\": {\n      \"read\": 2,"), std::string::npos);
     EXPECT_NE(text.find("\"detail\": \"caf\xc3\xa9\""), std::string::npos);
     EXPECT_NE(text.find("\"lost\": [\n        \"x\"\n      ],"), std::string::npos);
@@ -95,19 +96,19 @@ TEST(WorldReport, IssuesKeepTheirFieldsInOrderAndLeaveOutNull)
     }
     EXPECT_EQ(names, (std::vector<std::string>{"code", "severity", "file", "field", "value", "detail"}));
     EXPECT_EQ(issue.find("severity")->text, "loss");
-    EXPECT_EQ(report.ExitCode(false), world::kExitLoss);
-    EXPECT_EQ(report.ExitCode(true), world::kExitOk);
-    EXPECT_EQ(report.Result(true), "accepted");
+    EXPECT_EQ(report.ExitCode(world::Acceptance::Nothing()), world::kExitLoss);
+    EXPECT_EQ(report.ExitCode(world::Acceptance::Every()), world::kExitOk);
+    EXPECT_EQ(report.Result(world::Acceptance::Every()), "accepted");
 }
 
 TEST(WorldReport, AnErrorWithSchemaUnknownIsExitFive)
 {
     world::Report report("verity-worldtool import", "1.3.0", "import");
     report.Add("source_unreadable", "x");
-    EXPECT_EQ(report.ExitCode(true), world::kExitRuntime);
+    EXPECT_EQ(report.ExitCode(world::Acceptance::Every()), world::kExitRuntime);
     report.Add("schema_unknown", "y");
-    EXPECT_EQ(report.ExitCode(true), world::kExitSource);
-    const verity::tools::JsonValue envelope = report.Envelope(false, 5);
+    EXPECT_EQ(report.ExitCode(world::Acceptance::Every()), world::kExitSource);
+    const verity::tools::JsonValue envelope = report.Envelope(world::Acceptance::Nothing(), 5);
     std::vector<std::string> names;
     for (const auto& [name, value] : envelope.members) {
         names.push_back(name);
