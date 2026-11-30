@@ -467,7 +467,9 @@ int ReleaseMacos(const Options& options, const Layout& layout, const std::string
     }
     CheckMacosVersion(layout, version);
     const auto programs = BuiltProgramsUnder(layout.macosRoot, ToolPrograms(false));
-    const Files drawn = options.fontsFrom.empty() ? Files{} : FacesFrom(options.fontsFrom);
+    const Files drawn = !options.facesFrom.empty()   ? FacesIn(options.facesFrom)
+                        : !options.fontsFrom.empty() ? FacesFrom(options.fontsFrom)
+                                                     : Files{};
     const std::int64_t when = SourceDate(layout, tools::CurrentEnvironment());
     const fs::path out = options.out.empty() ? layout.repo / "out" / "release-macos" : options.out;
     fs::create_directories(out);
@@ -481,11 +483,12 @@ int ReleaseMacos(const Options& options, const Layout& layout, const std::string
                                         {"verity-dbtool", layout.macosBuild / "verity-dbtool"},
                                         {kWorldTool, programs.at(kWorldTool)}}),
                            when, {}, say));
-    if (options.fontsFrom.empty()) {
-        Say(say, "tools-macos: not packed: its faces are drawn on Windows (verity_fontgen); give a tools package of "
-                 "a release with --fonts-from");
+    if (drawn.empty()) {
+        Say(say, "tools-macos: not packed: its faces are drawn on Windows (verity_fontgen); give them with "
+                 "--faces-from (verity-release fonts' folder) or --fonts-from (a tools package)");
     } else {
-        Say(say, "tools-macos: faces from " + PathText(options.fontsFrom.filename()));
+        Say(say, "tools-macos: faces from " +
+                     PathText(options.facesFrom.empty() ? options.fontsFrom.filename() : options.facesFrom));
         targets.push_back(Pack(out, version, "tools-macos",
                                ToolsPackageFiles(layout, version, programs, drawn, MusicLicence(layout)), when, drawn,
                                say));
@@ -511,18 +514,8 @@ Files DrawFonts(const Layout& layout, const std::function<void(const std::string
         std::fwrite(piece.data(), 1, piece.size(), stdout);
         std::fflush(stdout);
     });
-    Files files;
-    std::size_t faces = 0;
-    for (const auto& entry : fs::recursive_directory_iterator(layout.freeFonts)) {
-        if (entry.is_regular_file()) {
-            const std::u8string relative = entry.path().lexically_relative(layout.freeFonts).generic_u8string();
-            files["fonts/" + std::string(relative.begin(), relative.end())] = ReadFile(entry.path());
-            if (entry.path().parent_path() == layout.freeFonts && entry.path().extension() == ".eofont") {
-                ++faces;
-            }
-        }
-    }
-    Say(say, "fonts: " + std::to_string(faces) + " faces in " + PathText(layout.freeFonts));
+    const Files files = FacesIn(layout.freeFonts);
+    Say(say, "fonts: " + std::to_string(FaceCount(files)) + " faces in " + PathText(layout.freeFonts));
     return files;
 }
 
@@ -1147,6 +1140,34 @@ std::map<std::string, fs::path> BuiltProgramsUnder(const fs::path& root, const s
     return found;
 }
 
+std::size_t FaceCount(const Files& files)
+{
+    return static_cast<std::size_t>(std::count_if(files.begin(), files.end(), [](const auto& file) {
+        const std::string& path = file.first;
+        return path.find('/', 6) == std::string::npos && path.size() > 7 &&
+               path.compare(path.size() - 7, 7, ".eofont") == 0;
+    }));
+}
+
+Files FacesIn(const fs::path& folder)
+{
+    std::error_code error;
+    if (!fs::is_directory(folder, error)) {
+        throw ReleaseError(PathText(folder) + ": no such folder (the faces: verity-release fonts OUT)");
+    }
+    Files files;
+    for (const auto& entry : fs::recursive_directory_iterator(folder)) {
+        if (entry.is_regular_file()) {
+            const std::u8string relative = entry.path().lexically_relative(folder).generic_u8string();
+            files["fonts/" + std::string(relative.begin(), relative.end())] = ReadFile(entry.path());
+        }
+    }
+    if (FaceCount(files) == 0) {
+        throw ReleaseError(PathText(folder) + ": no .eofont faces in it");
+    }
+    return files;
+}
+
 Files FacesFrom(const fs::path& package)
 {
     const std::string name = PathText(package.filename());
@@ -1255,7 +1276,7 @@ void WriteSums(const fs::path& out, std::vector<fs::path> targets)
 std::string Usage()
 {
     return "usage: verity-release [--out DIR] [--no-build] [--no-linux] [--verify PACKAGE [PACKAGE ...]]\n"
-           "       verity-release --macos [--out DIR] [--no-build] [--fonts-from TOOLS-PACKAGE]   (on macOS)\n"
+           "       verity-release --macos [--out DIR] [--no-build] [--faces-from DIR | --fonts-from TOOLS-PACKAGE]\n"
            "       verity-release fonts OUT [--fontgen EXE]\n"
            "       verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]\n";
 }
@@ -1273,6 +1294,12 @@ Options ParseOptions(const std::vector<std::string>& arguments)
             options.noLinux = true;
         } else if (argument == "--macos") {
             options.macos = true;
+        } else if (argument == "--faces-from" || argument.rfind("--faces-from=", 0) == 0) {
+            if (argument == "--faces-from" && i + 1 == arguments.size()) {
+                throw std::invalid_argument("--faces-from: expected one argument");
+            }
+            const std::string value = argument == "--faces-from" ? arguments[++i] : argument.substr(13);
+            options.facesFrom = fs::path(reinterpret_cast<const char8_t*>(value.c_str()));
         } else if (argument == "--fonts-from" || argument.rfind("--fonts-from=", 0) == 0) {
             if (argument == "--fonts-from" && i + 1 == arguments.size()) {
                 throw std::invalid_argument("--fonts-from: expected one argument");
@@ -1297,8 +1324,11 @@ Options ParseOptions(const std::vector<std::string>& arguments)
             throw std::invalid_argument("unrecognized arguments: " + argument);
         }
     }
-    if (!options.fontsFrom.empty() && !options.macos) {
-        throw std::invalid_argument("--fonts-from: only with --macos");
+    if ((!options.fontsFrom.empty() || !options.facesFrom.empty()) && !options.macos) {
+        throw std::invalid_argument("--fonts-from and --faces-from: only with --macos");
+    }
+    if (!options.fontsFrom.empty() && !options.facesFrom.empty()) {
+        throw std::invalid_argument("--fonts-from and --faces-from: one or the other");
     }
     return options;
 }

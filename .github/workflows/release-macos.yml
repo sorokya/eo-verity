@@ -10,9 +10,11 @@
 # The keychain's password is made in the job (MACOS_KEYCHAIN_PASSWORD when set). Without the secrets (a fork, a
 # branch of a repository without them) the job says so and uploads the packages unsigned.
 #
-# The tools tarball's faces are drawn on Windows (verity_fontgen), so they come from a released tools package: this
-# version's when it is released, else the latest release's (the log names which). The faces are drawn from pinned
-# sources by pinned code, so they change only when tools/release/Fonts.cpp or client/tools/fontgen does.
+# The tools tarball's faces are drawn through GDI (verity_fontgen), so the faces job draws them on windows-latest
+# exactly as verity-release does on Windows (verity-release fonts, from the pinned Debian sources), checks every face
+# against tools/release/faces.sha256 (the faces of a local Windows release, byte for byte), and hands them to the macOS
+# job, which checks them again and packs them with --faces-from. A change to tools/release/Fonts.cpp or
+# client/tools/fontgen that changes a face changes that list with it.
 name: release-macos
 
 on:
@@ -31,7 +33,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  faces:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VCPKG_COMMIT: 2f8bf7a5bad48aaef99d80b221fca712f016ab8f
+      VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/../vcpkg-binary-cache
+      VCPKG_DISABLE_METRICS: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the files as committed (LF), as every other build reads them: fonts/source/ copies two of them
+      - name: Check out without line-ending conversion
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: vcpkg at the manifest's baseline
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout --quiet "$VCPKG_COMMIT"
+          "$VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      - name: Restore vcpkg's binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-windows-tools-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay/**') }}
+          restore-keys: vcpkg-windows-tools-
+
+      # verity-release alone, with the tools feature only: Visual Studio's generator finds the compiler itself.
+      - name: Build verity-release (MSVC, the tools alone)
+        run: |
+          cmake -S . -B build/faces -A x64 \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DVCPKG_HOST_TRIPLET=x64-windows \
+            "-DVCPKG_MANIFEST_FEATURES=tools;tests" -DVERITY_BUILD_SERVER=OFF -DVERITY_BUILD_TESTS=OFF
+          cmake --build build/faces --config Release --target verity-release --parallel
+
+      - name: Save vcpkg's binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-windows-tools-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay/**') }}
+
+      # FontGen.cpp is one file on GDI: built alone with cl (x64), it draws the same bytes as the client build's.
+      - name: Build verity_fontgen
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          New-Item -ItemType Directory -Force out/fontgen | Out-Null
+          $source = (Resolve-Path client/tools/fontgen/FontGen.cpp).Path
+          $flags = "/nologo /O2 /EHsc /std:c++20 /utf-8 /W4 /WX /permissive- /DUNICODE /D_UNICODE " +
+                   "/D_CRT_SECURE_NO_WARNINGS"
+          $cl = "cl $flags `"$source`" /Fe:verity_fontgen.exe gdi32.lib user32.lib"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cd out\fontgen && $cl"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Draw the faces (verity-release fonts)
+        run: |
+          build/faces/tools/release/Release/verity-release.exe fonts out/faces --fontgen out/fontgen/verity_fontgen.exe
+
+      - name: Every face as the local Windows release drew it
+        run: |
+          cd out/faces
+          tr -d '\r' < ../../tools/release/faces.sha256 > "$RUNNER_TEMP/faces.sha256"
+          sha256sum -c --strict --quiet "$RUNNER_TEMP/faces.sha256"
+          test "$(ls *.eofont | wc -l)" -eq "$(wc -l < "$RUNNER_TEMP/faces.sha256")"
+          echo "faces: $(ls *.eofont | wc -l) faces, each as tools/release/faces.sha256 says"
+
+      - name: Upload the faces
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faces
+          path: out/faces/
+          retention-days: 1
+          if-no-files-found: error
+
   macos-packages:
+    needs: faces
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -82,24 +171,21 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: vcpkg-macos-arm64-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay/**') }}
 
-      - name: The faces (a released tools package)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download the faces (the faces job)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: faces
+          path: ${{ runner.temp }}/faces
+
+      # The same check as the faces job's; verity-release then checks them as a run's own faces when it packs.
+      - name: Check the faces
         run: |
-          mkdir -p "$RUNNER_TEMP/faces"
-          tag="v$VERSION"
-          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 \
-              --json tagName --jq '.[0].tagName // ""')
-          fi
-          if [ -n "$tag" ] && gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/faces" \
-               -p '*-tools-linux-x64.tar.gz'; then
-            faces=$(ls "$RUNNER_TEMP"/faces/*-tools-linux-x64.tar.gz)
-            echo "faces: from $tag ($(basename "$faces"))"
-            echo "FACES=$faces" >> "$GITHUB_ENV"
-          else
-            echo "faces: no released tools-linux package found: the tools tarball is not made in this run"
-          fi
+          set -euo pipefail
+          faces="$RUNNER_TEMP/faces"
+          (cd "$faces" && shasum -a 256 -c --strict --quiet "$GITHUB_WORKSPACE/tools/release/faces.sha256")
+          test "$(ls "$faces"/*.eofont | wc -l)" -eq "$(wc -l < tools/release/faces.sha256)"
+          echo "faces: $(ls "$faces"/*.eofont | wc -l) faces, each as tools/release/faces.sha256 says"
+          echo "FACES=$faces" >> "$GITHUB_ENV"
 
       - name: Are the signing secrets there?
         id: secrets
@@ -163,11 +249,8 @@ jobs:
         run: |
           set -euo pipefail
           tool=$(find "$BUILD" -name CMakeFiles -prune -o -type f -name verity-release -print)
-          if [ -n "${FACES:-}" ]; then
-            "$tool" --macos --no-build --fonts-from "$FACES"
-          else
-            "$tool" --macos --no-build
-          fi
+          "$tool" --macos --no-build --faces-from "$FACES"
+          test -f "$OUT/eo-verity-$VERSION-tools-macos-arm64.tar.gz"
           ls -l "$OUT"
           cat "$OUT/SHA256SUMS"
 

@@ -686,6 +686,31 @@ TEST(ReleaseMacos, TheFacesComeFromAVerifiedToolsPackage)
     EXPECT_THROW((void)ParseOptions({"--macos", "--fonts-from"}), std::invalid_argument);
 }
 
+TEST(ReleaseMacos, TheFacesComeFromTheFolderTheWindowsJobDrew)
+{
+    Folder folder;
+    const fs::path faces = folder.path() / "faces";
+    const Files expected =
+        Without(StandIn("tools-linux"), [](const std::string& p) { return p.rfind("fonts/", 0) != 0; });
+    for (const auto& [path, data] : expected) {
+        const fs::path file = faces / fs::path(path.substr(6));
+        fs::create_directories(file.parent_path());
+        tools::WriteFile(file, data);
+    }
+    EXPECT_EQ(FacesIn(faces), expected);
+    EXPECT_EQ(FaceCount(expected), 2U); // fonts/source/ holds no face
+    EXPECT_NE(ReleaseErrorOf([&] { FacesIn(folder.path() / "none"); }).find("no such folder"), std::string::npos);
+    fs::create_directories(folder.path() / "empty" / "source");
+    tools::WriteFile(folder.path() / "empty" / "README.txt", "x");
+    EXPECT_NE(ReleaseErrorOf([&] { FacesIn(folder.path() / "empty"); }).find("no .eofont faces"), std::string::npos);
+
+    EXPECT_EQ(ParseOptions({"--macos", "--faces-from", "out/faces"}).facesFrom, fs::path("out/faces"));
+    EXPECT_EQ(ParseOptions({"--macos", "--faces-from=f"}).facesFrom, fs::path("f"));
+    EXPECT_THROW((void)ParseOptions({"--faces-from", "f"}), std::invalid_argument);
+    EXPECT_THROW((void)ParseOptions({"--macos", "--faces-from", "f", "--fonts-from", "x.tar.gz"}),
+                 std::invalid_argument);
+}
+
 TEST(ReleaseTools, TheServerPackagesShipTheWorldToolFrom130)
 {
     for (const auto& [key, program] : std::vector<std::pair<std::string, std::string>>{
