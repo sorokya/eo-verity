@@ -107,7 +107,10 @@ std::string WriteShops(const std::vector<Shop>& shops)
     for (const Shop& s : shops) {
         put(out, {{s.vendor, 2}});
         putText(out, s.name);
-        put(out, {{s.minLevel, 1}, {s.maxLevel, 1}, {s.classReq, 1}, {sizeOf(s.trades.size()), 2},
+        put(out, {{s.minLevel, 1},
+                  {s.maxLevel, 1},
+                  {s.classReq, 1},
+                  {sizeOf(s.trades.size()), 2},
                   {sizeOf(s.crafts.size()), 1}});
         for (const Trade& t : s.trades) {
             put(out, {{t.item, 2}, {t.buy, 3}, {t.sell, 3}, {t.maxAmount, 1}});
