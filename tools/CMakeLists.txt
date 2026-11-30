@@ -42,6 +42,7 @@ if(VERITY_BUILD_TESTS)
         test/tests/suite_test.cpp
         test/tests/halves_test.cpp
         test/tests/agents_md_test.cpp
+        test/tests/dockerignore_test.cpp
         test/tests/gitignore_test.cpp
         release/tests/archive_test.cpp
         release/tests/fonts_test.cpp
