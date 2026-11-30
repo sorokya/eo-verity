@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <functional>
@@ -272,31 +273,51 @@ TEST_F(ActivityFixture, AWebSocketClientsCloseAndResetAreTheClients)
 {
     const int wsPort = withWebSocket();
     asio::io_context clientIo;
+    // The client's blocking calls on a thread of their own, while this thread runs the server's io_context: the
+    // server's half of the handshake and of the close is work on that context, so the client's call ends only while it
+    // is pumped. Pumping until the call has ended (and not only until the server's side shows the connection or its
+    // end) keeps a busy machine from leaving the client waiting for a reply nobody runs. A call that has not ended
+    // after 30 s is cut off by closing its socket, and the test fails instead of hanging.
+    const auto pumpedWhile = [&](tcp::socket& socket, const std::function<void()>& call) {
+        std::atomic<bool> done{false};
+        std::thread caller([&] {
+            call();
+            done = true;
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done && std::chrono::steady_clock::now() < end) {
+            pump([&] { return done.load(); });
+        }
+        const bool ended = done;
+        if (!ended) {
+            boost::system::error_code ignored;
+            socket.close(ignored);
+        }
+        caller.join();
+        return ended;
+    };
     {
         websocket::stream<tcp::socket> ws(clientIo);
-        std::thread client([&] {
+        ASSERT_TRUE(pumpedWhile(ws.next_layer(), [&] {
             ws.next_layer().connect({asio::ip::make_address("127.0.0.1"), static_cast<unsigned short>(wsPort)});
             ws.handshake("127.0.0.1", "/");
-        });
+        }));
         pump([&] { return last_ != nullptr; });
-        client.join();
-        std::thread closing([&] {
+        ASSERT_TRUE(pumpedWhile(ws.next_layer(), [&] {
             boost::system::error_code ignored;
             ws.close(websocket::close_code::normal, ignored);
-        });
+        }));
         const std::string line = disconnect();
-        closing.join();
         EXPECT_EQ(line.substr(line.find(" ws ")), " ws 127.0.0.1, closed by the client");
     }
     lines_.clear();
     last_ = nullptr;
     websocket::stream<tcp::socket> dropped(clientIo);
-    std::thread client([&] {
+    ASSERT_TRUE(pumpedWhile(dropped.next_layer(), [&] {
         dropped.next_layer().connect({asio::ip::make_address("127.0.0.1"), static_cast<unsigned short>(wsPort)});
         dropped.handshake("127.0.0.1", "/");
-    });
+    }));
     pump([&] { return last_ != nullptr; });
-    client.join();
     dropped.next_layer().set_option(asio::socket_base::linger(true, 0));
     dropped.next_layer().close(); // the page or the network went away: no close frame
     const std::string line = disconnect();
