@@ -70,13 +70,13 @@ std::string Arguments::Required(const std::string& name) const
 
 fs::path Arguments::RequiredPath(const std::string& name) const
 {
-    return PathOf(Required(name));
+    return fs::absolute(PathOf(Required(name)));
 }
 
 std::optional<fs::path> Arguments::Path(const std::string& name) const
 {
     const auto value = Value(name);
-    return value ? std::optional<fs::path>(PathOf(*value)) : std::nullopt;
+    return value ? std::optional<fs::path>(fs::absolute(PathOf(*value))) : std::nullopt;
 }
 
 std::string Utf8(const fs::path& path)

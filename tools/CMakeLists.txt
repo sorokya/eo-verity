@@ -46,6 +46,7 @@ if(VERITY_BUILD_TESTS)
         release/tests/archive_test.cpp
         release/tests/fonts_test.cpp
         release/tests/release_test.cpp
+        flows/tests/arguments_test.cpp
         flows/tests/eoclient_test.cpp
         flows/tests/importsource_test.cpp
         flows/tests/seededrandom_test.cpp
