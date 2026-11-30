@@ -1,6 +1,6 @@
 # The fresh-agent acceptance test: the prompts
 
-The agent is started in the sandbox that `tests/migration/sandbox.py` makes, with one of these as its only message,
+The agent is started in the sandbox that `verity-flow migration-sandbox` makes, with one of these as its only message,
 word for word, and nothing else: no repository, no other files, no earlier conversation. Its instructions are the
 sandbox's `docs/` folder and `AGENTS.md`.
 

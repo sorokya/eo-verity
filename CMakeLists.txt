@@ -79,6 +79,8 @@ if(VERITY_BUILD_TOOLS)
     add_subdirectory(client/tools/assets)
     if(VERITY_BUILD_TESTS)
         add_subdirectory(tests/tools/cpp)
+        # the fresh-agent migration test's harness, on the world and asset tools above
+        add_subdirectory(tests/migration)
     endif()
 elseif(VERITY_BUILD_SERVER)
     message(FATAL_ERROR "VERITY_BUILD_SERVER needs VERITY_BUILD_TOOLS: verity-dbtool links verity_toollib")

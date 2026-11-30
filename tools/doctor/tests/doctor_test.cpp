@@ -201,6 +201,20 @@ TEST(Doctor, Python310RunsEverything)
     EXPECT_FALSE(Has(r.text, "3.11"));
 }
 
+TEST(Doctor, OnlyTheClientAndTheBrowserFlowsNeedPython)
+{
+    // The server, its tests and the release are programs: a machine with no Python builds and tests them.
+    const Machine m = FullMachine({kWindows ? "python" : "python3"});
+    for (const char* part : {"server", "release"}) {
+        const Report r = Diagnose({"--for", part}, m);
+        EXPECT_EQ(r.code, 0) << part << "\n" << r.text;
+        EXPECT_FALSE(Has(r.text, "Python")) << part << "\n" << r.text;
+    }
+    for (const char* part : {"client-web", "e2e"}) {
+        EXPECT_EQ(Diagnose({"--for", part}, m).code, 1) << part;
+    }
+}
+
 TEST(Doctor, ThePythonIsVerityPythonOrTheFirstOnPath)
 {
     Machine m = FullMachine({kWindows ? "python" : "python3"});

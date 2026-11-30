@@ -912,7 +912,7 @@ server, has the states and rules the classification expected.
 A release gate, run by hand: it needs an agent. Beside it, a scripted run of the same steps runs in the developer
 suite. `tests/migration/README.md` has the commands.
 
-- **Given** (`tests/migration/sandbox.py`):
+- **Given** (`verity-flow migration-sandbox`):
   - a new, empty sandbox with the release packages unpacked (or the same files from a checkout);
   - `docs/MIGRATING_FROM_EOSERV.md`, the documents it links to, and AGENTS.md as the only instructions;
   - a sample EOSERV install made by the fixture generator: `config/`, and `data/` with single-file pubs, INI files and
@@ -920,7 +920,7 @@ suite. `tests/migration/README.md` has the commands.
   - the fixtures' stand-in 0.0.28 GameServer folder, with a `config/verity.ini` that listens on 127.0.0.1 only.
 - **Prompt (fixed text, kept in `tests/migration/PROMPT.md`):** for the whole move, "Move this EOSERV server to EO
   Verity on MariaDB, so that its players keep their accounts. Use only the files here."; the world half has its own.
-- **Pass, checked by `tests/migration/accept.py` afterwards:**
+- **Pass, checked by `verity-flow migration-accept` afterwards:**
   - the sources are unchanged, byte for byte;
   - one new server folder, in which `verify` finds no problem;
   - the world import's losses are the expected ones (`tests/migration/expected-world.json`), in a fresh `--check` and
@@ -936,8 +936,9 @@ suite. `tests/migration/README.md` has the commands.
     their quest columns are what `world-map.json` makes of their progress (6.3);
   - every world-tool and `verity-dbtool` command ends with its `exit N` line.
   - A person reads the transcript for the rest: the agent asked no questions and banned no one on its own.
-- **The scripted run** (`tests/migration/scripted.py`) runs the guide's own commands, taken from its text, then the
-  same checks. `tests/tools/test_migration.py` runs it without a server and makes each check fail on purpose.
+- **The scripted run** (`verity-flow migration-scripted`) runs the guide's own commands, taken from its text, then
+  the same checks. `migration_tests` (`tests/migration/migration_test.cpp`) runs it without a server and makes each
+  check fail on purpose.
 - Run the whole test before each release, and after a change to either tool. Keep the transcript beside the
   release evidence. A failure is a doc bug first.
 
@@ -947,7 +948,7 @@ suite. `tests/migration/README.md` has the commands.
 |---|---|
 | `docs/server/EOSERV_IMPORT.md` | this design, kept as the reference: mappings, schemes, report codes |
 | `docs/MIGRATING_FROM_EOSERV.md` | the operator's steps, one source per column where they differ: stop the source; back it up; `worldtool import --check`, `--dry-run`, read the report, run; `setup`; `import-eoserv --check`, `--dry-run`, run; `verify-import`; start; log in; rebuild the site with `--overlay`; what to tell players (passwords now ignore case, quests left out). Each step names its exit codes and what to do about each |
-| AGENTS.md, a new section "Migrating a server from EOSERV, etheos or REOSERV" | the order of the commands; always `--check`, then `--dry-run`, before a real run; never `--accept-loss` or `--replace` without showing the operator the report; the report is the only place to read losses; repository paths only, since `tests/tools/test_agents_md.py` refuses URLs and machine paths there |
+| AGENTS.md, a new section "Migrating a server from EOSERV, etheos or REOSERV" | the order of the commands; always `--check`, then `--dry-run`, before a real run; never `--accept-loss` or `--replace` without showing the operator the report; the report is the only place to read losses; repository paths only, since `tools/test/tests/agents_md_test.cpp` refuses URLs and machine paths there |
 | CONFIG.md, SCHEMA.md, DOCKER.md, OPERATING.md | the new tables, `setup`, compose, and a link to the guide |
 | ADAPTATIONS.md and the ledger | A-IMPORTPW: what, why, the original's text and ours, its test (`import_login_test`) |
 | CHANGELOG.md, `## Unreleased` | one operator line per command |
@@ -1111,8 +1112,8 @@ These are fixed. A change updates this document first, and both tools with it.
 | piece | written with | uses from the other tool | landed with |
 |---|---|---|---|
 | `docs/MIGRATING_FROM_EOSERV.md` | the world tool | the database steps: the commands, flags and exit codes of 8.2, 8.6, 8.8 and 9 | D2 and W2, and D3 |
-| the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tests/tools/test_agents_md.py`) | D2 and W2 |
-| the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `accept.py` runs the database import's packet flow as it is, without changing it | the world half with W3; the whole test with D2 and D3 |
+| the AGENTS.md section | the database import | the world tool's commands and order. Repository paths only (`tools/test/tests/agents_md_test.cpp`) | D2 and W2 |
+| the fresh-agent acceptance test (`tests/migration/`) | the world tool | the login check: `migration-accept` runs the database import's packet flow as it is, without changing it | the world half with W3; the whole test with D2 and D3 |
 | the fixtures | `verity-flow import-source` and `tests/fixtures/import/db/` with the database import; `world.py` and the world and quest folders with the world tool | the migration sandbox runs `verity-flow import-source` without changing it | each tool's first step |
 | `CHANGELOG.md`, `## Unreleased` | each step | one operator line per command | at each landing |
 

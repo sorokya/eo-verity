@@ -1,4 +1,4 @@
-// The game protocol as a client speaks it, for the in-process tests: the same rules as server/tools/eoproto.py, written
+// The game protocol as a client speaks it, for the in-process tests: the same rules as tools/flows/EoClient.h, written
 // from the server's code paths (Packets.cpp), not from a capture. Bytes are std::string, one char per byte.
 //
 // - A packet on the wire: its length (2 EO bytes), then the payload.

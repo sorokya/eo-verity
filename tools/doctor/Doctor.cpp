@@ -114,6 +114,13 @@ std::optional<std::string> PythonOf(const Probe& p, std::string& looked)
     return std::nullopt;
 }
 
+// The parts that still run Python: the client halves, whose tool tests run the world tool's fixture writer and its
+// program test (tests/tools), and the browser flows, whose 1.0.0 comparison runs that release's own assets.py.
+Parts PythonParts()
+{
+    return {"client-native", "client-web", "e2e"};
+}
+
 Result PythonCheck(const Probe& p, const Version& minimum, const std::string& name, const std::string& tooOld,
                    bool optional)
 {
@@ -122,11 +129,11 @@ Result PythonCheck(const Probe& p, const Version& minimum, const std::string& na
     std::string looked;
     const auto path = PythonOf(p, looked);
     if (!path) {
-        return {name, AllParts(), false, looked + " not on PATH", hint, optional};
+        return {name, PythonParts(), false, looked + " not on PATH", hint, optional};
     }
     const auto version = VersionOf(p.output({*path, "--version"}));
     const bool good = version && *version >= minimum;
-    return {name, AllParts(), good, Show(version) + " at " + *path + (good ? "" : " " + tooOld), hint, optional};
+    return {name, PythonParts(), good, Show(version) + " at " + *path + (good ? "" : " " + tooOld), hint, optional};
 }
 
 // The checkout path's length in characters (Windows only: the native build's MAX_PATH).

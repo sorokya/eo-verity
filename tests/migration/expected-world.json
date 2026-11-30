@@ -1,5 +1,5 @@
 {
-  "about": "What the world half of the fresh-agent test expects of the sample EOSERV install (tests/migration/sandbox.py): the world import's losses by code, and where each quest lands. Written by tests/migration/scripted.py --write-expected; accept.py checks every run against it.",
+  "about": "What the world half of the fresh-agent test expects of the sample EOSERV install (verity-flow migration-sandbox): the world import's losses by code, and where each quest lands. Written by verity-flow migration-scripted --write-expected; migration-accept checks every run against it.",
   "losses": {
     "arenas_not_carried": 1,
     "config_not_carried": 1,

@@ -16,8 +16,15 @@ endif()
 verity_strict_warnings(verity_flowlib)
 verity_semantics(verity_flowlib)
 
+# The fresh-agent migration test (Migration.h): its sandbox unpacks release packages with verity_release's zip reader.
+add_library(verity_migration STATIC MigrationSandbox.cpp MigrationAccept.cpp MigrationScripted.cpp)
+target_include_directories(verity_migration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(verity_migration PUBLIC verity_flowlib PRIVATE verity_release)
+verity_strict_warnings(verity_migration)
+verity_semantics(verity_migration)
+
 add_executable(verity-flow main.cpp)
-target_link_libraries(verity-flow PRIVATE verity_flowlib)
+target_link_libraries(verity-flow PRIVATE verity_flowlib verity_migration)
 verity_strict_warnings(verity-flow)
 verity_semantics(verity-flow)
 verity_add_icon(verity-flow "${PROJECT_SOURCE_DIR}/branding/icons/verity-server/verity-server.ico"
