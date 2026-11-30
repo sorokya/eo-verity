@@ -38,6 +38,9 @@
 #define srand(seed) compat::borland::Srand(seed)
 
 #if !defined(_WIN32)
+// <filesystem> declares a two-argument remove(), which the remove(path) macro below would break in any file of the
+// same build (the server's tests among them) that includes it after this prelude.
+#include <filesystem>
 #include <unistd.h>
 #define fopen(path, mode) compat::PathFopen(path, mode)
 #define remove(path) compat::PathRemove(path)
