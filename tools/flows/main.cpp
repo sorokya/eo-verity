@@ -11,6 +11,7 @@
 #include "FuzzFlow.h"
 #include "ImportSource.h"
 #include "ListenersFlow.h"
+#include "Migration.h"
 #include "PacketTests.h"
 #include "ProxyFlow.h"
 #include "ReplayFlow.h"
@@ -65,6 +66,12 @@ const std::vector<FlowCommand>& Flows()
          verity::flows::importsource::ImportSourceCommand},
         {"replay", "the lockstep replay of an oracle run against a hooks build, byte for byte",
          verity::flows::replay::ReplayFlow},
+        {"migration-sandbox", "make the fresh-agent migration test's sandbox (run from the repository)",
+         verity::flows::migration::SandboxCommand},
+        {"migration-scripted", "run the migration guide's commands in a sandbox, then its checks (from the repository)",
+         verity::flows::migration::ScriptedCommand},
+        {"migration-accept", "the migration test's checks on a sandbox after the move (run from the repository)",
+         verity::flows::migration::AcceptCommand},
     };
     return flows;
 }
@@ -73,7 +80,7 @@ std::string Usage()
 {
     std::string text = "usage: verity-flow FLOW [options]   (verity-flow FLOW --help: its options)\n\nflows:\n";
     for (const FlowCommand& flow : Flows()) {
-        text += "  " + flow.name + std::string(flow.name.size() < 15 ? 15 - flow.name.size() : 1, ' ') + flow.summary +
+        text += "  " + flow.name + std::string(flow.name.size() < 20 ? 20 - flow.name.size() : 1, ' ') + flow.summary +
                 "\n";
     }
     return text;

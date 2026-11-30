@@ -1,5 +1,5 @@
 // The flows' 0.0.28 client against a stand-in server on 127.0.0.1 (a Listener on a port the system picks). The byte
-// strings are what server/tools/eoproto.py writes for the same calls.
+// strings are the wire bytes of the same calls, worked out from the server's code paths (Packets.cpp).
 #include "EoClient.h"
 
 #include "verity/tools/EoNumber.h"

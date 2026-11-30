@@ -10,7 +10,9 @@
   `clang` without a path, so their folder must be on `PATH`: on Windows, add the `bin` folder of an LLVM release (or
   of Visual Studio's "C++ Clang Compiler for Windows" component, when that is clang 20 or newer) after opening the
   x64 Native Tools prompt. Check with `clang-cl --version`.
-- Python 3.10 or newer, for `server/tools/*.py`.
+- No Python for the server, its tests or the developer tools. The migration test's sandbox writes its worlds with
+  the world fixtures (`tests/tools/import_fixtures/world.py`, Python 3.10 or newer); without Python,
+  `migration_tests` skips the scripted world half and says so.
 
 ## Configure, build, test
 
