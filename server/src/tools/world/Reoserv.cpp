@@ -1035,7 +1035,7 @@ void ReoservImport::convertMaps()
         report_.Count("maps", 1);
         const std::string shown = withoutLeadingZeros(stem);
         const std::int64_t id = shown.size() > 6 ? -1 : std::stoll(shown);
-        if (id < 1 || id > FieldMax(2) || id > 99999) {
+        if (id < 1 || id > FieldMax(2) || id > kLastMapId) {
             report_.Add("field_dropped", "map " + shown + ": past the original's map ids; left out",
                         {{"file", "data/maps/" + name}, {"key", shown}});
             report_.Count("maps", 0, 0, 1);

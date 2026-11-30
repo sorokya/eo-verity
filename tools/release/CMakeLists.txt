@@ -13,6 +13,7 @@ verity_strict_warnings(verity_release)
 verity_semantics(verity_release)
 
 add_executable(verity-release main.cpp)
+verity_utf8_code_page(verity-release)
 target_link_libraries(verity-release PRIVATE verity_release)
 verity_strict_warnings(verity-release)
 verity_semantics(verity-release)

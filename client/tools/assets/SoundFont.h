@@ -61,9 +61,16 @@ struct BankStep {
     std::function<void(const std::string&)> say; // a line of progress
 };
 
-// Writes the cut bank and its licence to `out`; without `local`, skipped when they are there and newer than every
-// MIDI file (no second download). Throws AssetError.
+// Writes the cut bank and its licence to `out`, then the record of what they were made from (BankIsCurrent); without
+// `local`, skipped while that record holds (no second download). Throws AssetError.
 void MakeBank(const BankStep& step);
+
+// Whether the bank and licence in `out` are the ones MakeBank would write now, by the record it keeps beside them
+// (GeneralUser-GS.sf2.inputs): the pins, each music file's path, size and SHA-256, and the SHA-256 of the bank and
+// licence as written. A music file changed under any date, or a bank cut short, does not match. RecordBank writes the
+// record for the files as they are.
+bool BankIsCurrent(const BankStep& step);
+void RecordBank(const BankStep& step);
 
 // `url`'s bytes, which must hash to `sha256`, tried four times (5, 15 and 45 s apart). `wayOut`: what to say when
 // every try failed.

@@ -6,6 +6,7 @@ verity_strict_warnings(verity_gen_schema)
 verity_semantics(verity_gen_schema)
 
 add_executable(verity-gen-schema main.cpp)
+verity_utf8_code_page(verity-gen-schema)
 target_link_libraries(verity-gen-schema PRIVATE verity_gen_schema)
 verity_strict_warnings(verity-gen-schema)
 verity_semantics(verity-gen-schema)

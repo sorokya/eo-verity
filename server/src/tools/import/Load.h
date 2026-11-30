@@ -24,7 +24,8 @@ struct LoadTable {
 const std::vector<LoadTable>& LoadTables();
 
 // Writes `rows` into a new SQLite database at `path` (the target's tables, from `sqliteSchema`), in one transaction.
-// Throws when the file is there or a row does not go in.
+// The file is made as `path`.tmp and named `path` only once the transaction is committed, so a file at `path` is
+// always a whole conversion. Throws (leaving neither file) when the file is there or a row does not go in.
 void StageConverted(const std::string& path, const std::string& sqliteSchema, const Converted& rows);
 
 struct LoadOptions {

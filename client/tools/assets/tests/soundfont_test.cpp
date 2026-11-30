@@ -8,9 +8,12 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+
 namespace verity::tools::assets {
 namespace {
 
+namespace fs = std::filesystem;
 using test::Le;
 
 std::string Be(std::uint32_t value, int bytes)
@@ -185,20 +188,50 @@ TEST(DownloadTest, AWrongDownloadIsRefused)
     EXPECT_THROW(Fetch(step, "https://example.org/x", Sha256Hex("bank"), ""), AssetError);
 }
 
+// A bank newer than every MIDI file is still not known to be theirs: with no record of what it was made from, it is
+// made again (here the download fails, which shows it was tried).
+TEST(MakeBankTest, ABankNewerThanTheMusicIsNotEnough)
+{
+    test::Folder folder;
+    const fs::path midi = folder.write("assets/mfx/mfx001.mid", Smf({}));
+    const fs::path bank = folder.write("assets/verity/music/GeneralUser-GS.sf2", "bank");
+    folder.write("assets/verity/music/LICENSE-GeneralUser-GS.txt", "licence");
+    fs::last_write_time(midi, fs::last_write_time(bank) - std::chrono::hours(1));
+    std::vector<std::string> said;
+    std::vector<int> waits;
+    BankStep step = StepWith({std::nullopt, std::nullopt, std::nullopt, std::nullopt}, said, waits);
+    step.assets = folder.path() / "assets";
+    step.out = folder.path() / "assets/verity/music";
+    EXPECT_THROW(MakeBank(step), AssetError);
+    EXPECT_EQ(waits.size(), 3U);
+}
+
+// The bank is kept while its record matches: the same music (each file's size and SHA-256), the same pins, and the
+// bank and licence as they were written. A changed file under an older date, or a bank cut short, makes it again.
 TEST(MakeBankTest, AFreshBankIsKeptAndAWrongLocalOneRefused)
 {
     test::Folder folder;
-    folder.write("assets/mfx/mfx001.mid", Smf({}));
-    folder.write("assets/verity/music/GeneralUser-GS.sf2", "bank");
+    const fs::path midi = folder.write("assets/mfx/mfx001.mid", Smf({}));
+    const fs::path bank = folder.write("assets/verity/music/GeneralUser-GS.sf2", "bank");
     folder.write("assets/verity/music/LICENSE-GeneralUser-GS.txt", "licence");
     std::vector<std::string> said;
     std::vector<int> waits;
     BankStep step = StepWith({}, said, waits);
     step.assets = folder.path() / "assets";
     step.out = folder.path() / "assets/verity/music";
+    RecordBank(step);
     MakeBank(step);
     ASSERT_EQ(said.size(), 1U);
     EXPECT_NE(said[0].find("is up to date"), std::string::npos);
+    const fs::file_time_type when = fs::last_write_time(midi);
+    folder.write("assets/mfx/mfx001.mid", Smf({"x"}));
+    fs::last_write_time(midi, when - std::chrono::hours(1));
+    EXPECT_FALSE(BankIsCurrent(step));
+    RecordBank(step);
+    EXPECT_TRUE(BankIsCurrent(step));
+    folder.write("assets/verity/music/GeneralUser-GS.sf2", "ban");
+    fs::last_write_time(bank, when + std::chrono::hours(1));
+    EXPECT_FALSE(BankIsCurrent(step));
     step.local = folder.write("not-the-bank.sf2", "x");
     EXPECT_THROW(MakeBank(step), AssetError);
     test::Folder none;

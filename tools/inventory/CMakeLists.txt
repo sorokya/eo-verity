@@ -6,6 +6,7 @@ verity_strict_warnings(verity_inventory)
 verity_semantics(verity_inventory)
 
 add_executable(verity-inventory main.cpp)
+verity_utf8_code_page(verity-inventory)
 target_link_libraries(verity-inventory PRIVATE verity_inventory)
 verity_strict_warnings(verity-inventory)
 verity_semantics(verity-inventory)

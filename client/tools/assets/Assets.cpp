@@ -105,6 +105,19 @@ void Walk(const fs::path& root, const std::function<void(const fs::path& path, c
     }
 }
 
+// Whether `target` is a whole compressed copy of `data`: it decodes, to these very bytes. Its date says nothing (a
+// file copied with its source's older date, a copy cut short by a crash).
+bool CopyOf(const fs::path& target, const std::string& suffix, std::string_view data)
+{
+    if (!IsFile(target)) {
+        return false;
+    }
+    const std::string packed = ReadBytes(target);
+    const std::optional<std::string> bytes =
+        suffix == ".gz" ? Gunzip(packed, data.size()) : Unbrotli(packed, data.size());
+    return bytes && *bytes == data;
+}
+
 // FILE.br and FILE.gz beside FILE when they save enough; stale or useless copies are removed. `best`: brotli at
 // quality 11 with a 16 MiB window (the start-up packs, sent at the start of every first visit), else quality 9.
 std::map<std::string, std::size_t> WriteCompressed(const fs::path& path, std::string_view data, bool best)
@@ -116,7 +129,7 @@ std::map<std::string, std::size_t> WriteCompressed(const fs::path& path, std::st
             RemoveFile(target);
             continue;
         }
-        if (Exists(target) && NotOlder(target, path)) {
+        if (CopyOf(target, suffix, data)) {
             std::error_code error;
             written[suffix] = static_cast<std::size_t>(fs::file_size(target, error));
             continue;
@@ -302,9 +315,11 @@ void AssetStep::CopyData(const fs::path& source)
             from,
             [&](const fs::path& origin, const fs::path& relative) {
                 const fs::path target = to / relative;
+                // a copy carries its source's size and time exactly (CopyWithTime): a source changed under any date,
+                // or a copy cut short, differs in one of them
                 std::error_code error;
                 if (IsFile(target) && fs::file_size(target, error) == fs::file_size(origin, error) &&
-                    NotOlder(target, origin)) {
+                    SameTime(target, origin)) {
                     return;
                 }
                 CopyWithTime(origin, target);
@@ -516,7 +531,8 @@ void AssetStep::WriteManifest(const fs::path& startupList)
             ++bitmapCount;
         }
         packedTotal += pack.size();
-        if (!(Exists(packPath) && NotOlder(packPath, source))) {
+        // the index above is this library's: the pack must hold these very bytes, whatever its date
+        if (!(IsFile(packPath) && ReadBytes(packPath) == pack)) {
             WriteBytes(packPath, pack);
         }
         tools::JsonValue entry = tools::JsonValue::Object();
@@ -626,7 +642,7 @@ void AssetStep::WriteManifest(const fs::path& startupList)
         assets_,
         [&](const fs::path& path, const fs::path& relative) {
             const std::string rel = Utf8(relative);
-            if (rel != kManifestPath && !EndsWithCompressed(rel)) {
+            if (rel != kManifestPath && !EndsWithCompressed(rel) && !rel.ends_with(kRecordSuffix)) {
                 paths.emplace_back(rel, path);
             }
         },

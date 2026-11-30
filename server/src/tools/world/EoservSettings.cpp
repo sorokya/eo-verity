@@ -20,8 +20,7 @@ EoservSettings::EoservSettings(std::filesystem::path root) : root_(std::move(roo
 
 void EoservSettings::Read(const std::filesystem::path& name)
 {
-    // EoservConfig takes a name as an INCLUDE line gives it: the system's narrow text.
-    config_.read(name.string(), true);
+    config_.read(name, true);
 }
 
 std::filesystem::path EoservSettings::PathOf(const std::string& value) const

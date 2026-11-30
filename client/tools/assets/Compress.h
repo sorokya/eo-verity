@@ -4,6 +4,8 @@
 // zlib at level 9 with its default memory level and strategy, and brotli in its generic mode.
 #pragma once
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -19,5 +21,10 @@ std::string InflateRaw(std::string_view data);
 
 // Brotli at `quality` with a window of 2^lgwin bytes; the block size is brotli's choice for the quality.
 std::string Brotli(std::string_view data, int quality, int lgwin);
+
+// A gzip or brotli file back to its bytes, for checking a copy the step wrote before: none when it is not one whole
+// stream with nothing after it (a copy cut short, or not one at all), or when it holds more than `limit` bytes.
+std::optional<std::string> Gunzip(std::string_view data, std::size_t limit);
+std::optional<std::string> Unbrotli(std::string_view data, std::size_t limit);
 
 } // namespace verity::tools::assets

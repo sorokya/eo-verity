@@ -77,11 +77,11 @@ void WriteBytes(const fs::path& path, std::string_view bytes)
 
 void CopyWithTime(const fs::path& from, const fs::path& to)
 {
+    // whole or not at all (WriteBytes); the time last, so a copy stopped before it has a time of its own and is not
+    // taken for current
+    WriteBytes(to, ReadBytes(from));
     std::error_code error;
-    fs::copy_file(from, to, fs::copy_options::overwrite_existing, error);
-    if (!error) {
-        fs::last_write_time(to, fs::last_write_time(from, error), error);
-    }
+    fs::last_write_time(to, fs::last_write_time(from, error), error);
     if (!error) {
         fs::permissions(to, fs::status(from).permissions(), error);
     }
@@ -95,7 +95,7 @@ void CopyAsNew(const fs::path& from, const fs::path& to)
     WriteBytes(to, ReadBytes(from));
 }
 
-bool NotOlder(const fs::path& a, const fs::path& b)
+bool SameTime(const fs::path& a, const fs::path& b)
 {
     std::error_code error;
     const auto timeA = fs::last_write_time(a, error);
@@ -103,7 +103,7 @@ bool NotOlder(const fs::path& a, const fs::path& b)
         return false;
     }
     const auto timeB = fs::last_write_time(b, error);
-    return !error && timeA >= timeB;
+    return !error && timeA == timeB;
 }
 
 bool IsFile(const fs::path& path)

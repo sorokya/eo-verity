@@ -227,6 +227,19 @@ fs::path WithSuffix(fs::path path, const std::string& suffix)
     return path.replace_extension(suffix);
 }
 
+// A path the system's code page cannot spell (Cyrillic and CJK under Windows-1252) reaches the program as typed: its
+// arguments, its files and SQLite's all take UTF-8 (the program runs with UTF-8 as its code page on Windows).
+TEST_F(Dbtool, AFolderOutsideTheCodePage)
+{
+    const fs::path far = folder_ / fs::path(u8"Сервер 中");
+    const fs::path db = far / "endless_db.sqlite";
+    Ok({"init", Utf8(db)});
+    ASSERT_TRUE(fs::is_regular_file(db));
+    const fs::path dump = far / "dump.sql";
+    Ok({"export", Utf8(db), Utf8(dump)});
+    EXPECT_TRUE(fs::is_regular_file(dump));
+}
+
 TEST_F(Dbtool, InitMakesTheDatabasesFolderAndTheHashColumn)
 {
     const fs::path db = folder_ / "data" / "endless_db.sqlite";

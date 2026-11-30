@@ -20,6 +20,7 @@ verity_strict_warnings(verity_clientdev)
 verity_semantics(verity_clientdev)
 
 add_executable(verity-clientdev main.cpp)
+verity_utf8_code_page(verity-clientdev)
 target_link_libraries(verity-clientdev PRIVATE verity_clientdev)
 verity_strict_warnings(verity-clientdev)
 verity_semantics(verity-clientdev)

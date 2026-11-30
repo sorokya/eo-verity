@@ -1,5 +1,7 @@
 #include "verity/tools/Config.h"
 
+#include "verity/tools/Text.h"
+
 #include <toml++/toml.hpp>
 
 #include <algorithm>
@@ -87,17 +89,25 @@ std::string unescape(const std::string& v)
 
 } // namespace
 
-bool EoservConfig::read(const std::string& name, bool required)
+bool EoservConfig::read(const fs::path& name, bool required)
 {
+    const std::string shown = PathToUtf8(name);
     const fs::path root = fs::absolute(root_);
-    const fs::path path = (root / fs::path(name)).lexically_normal();
-    if (std::find(reading_.begin(), reading_.end(), path) != reading_.end()) {
-        throw ConfigError(name + ": the file includes itself");
+    const fs::path path = (root / name).lexically_normal();
+    // the same file by any name: equivalent() asks the file system (a file's id), so case and links do not hide it
+    std::error_code ec;
+    if (std::any_of(reading_.begin(), reading_.end(),
+                    [&](const fs::path& open) { return open == path || fs::equivalent(open, path, ec); })) {
+        throw ConfigError(shown + ": the file includes itself");
+    }
+    if (reading_.size() >= kMaxIncludeDepth) {
+        throw ConfigError(shown + ": the files include each other more than " + std::to_string(kMaxIncludeDepth) +
+                          " files deep");
     }
     std::string raw;
-    if (!fs::is_regular_file(path) || !readBytes(path, raw)) {
+    if (!fs::is_regular_file(path, ec) || !readBytes(path, raw)) {
         if (required) {
-            throw ConfigError(name + ": cannot read it");
+            throw ConfigError(shown + ": cannot read it");
         }
         return false;
     }

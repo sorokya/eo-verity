@@ -27,15 +27,20 @@ std::string Shown(const std::filesystem::path& path);
 std::vector<std::string> NamesIn(const std::filesystem::path& folder);
 
 std::string ReadBytes(const std::filesystem::path& path);
+// Whole or not at all: tools::WriteFile's new file in the old one's place.
 void WriteBytes(const std::filesystem::path& path, std::string_view bytes);
 
-// A copy with the source's modification time and permissions (a copy of the data the start-up check compares), and
-// a copy that is a new file (its time now, so the compressed copies beside it are written again).
+// A copy with the source's modification time and permissions (the data copy keeps a copy whose size and time are
+// its source's exactly, and copies again on any difference), and a copy that is a new file (its time now).
 void CopyWithTime(const std::filesystem::path& from, const std::filesystem::path& to);
 void CopyAsNew(const std::filesystem::path& from, const std::filesystem::path& to);
 
-// Whether `a` was modified at or after `b`.
-bool NotOlder(const std::filesystem::path& a, const std::filesystem::path& b);
+// The ending of a record the step keeps of what an output was made from (FILE.inputs): read by the step, never listed
+// in the manifest or sent.
+inline constexpr const char* kRecordSuffix = ".inputs";
+
+// Whether `a` and `b` have the same modification time, exactly.
+bool SameTime(const std::filesystem::path& a, const std::filesystem::path& b);
 
 bool IsFile(const std::filesystem::path& path);
 bool IsFolder(const std::filesystem::path& path);
