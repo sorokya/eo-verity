@@ -83,7 +83,7 @@ More test runs, all optional:
   must bring, on a fresh database. A file's `provenance` is `derived` (read from the original code, not yet
   trace-confirmed) or names a capture of the original server in `oracle-out/` (`--oracle DIR`); with a capture, the
   expected bytes come from it. The format is in the script's help.
-- **The seamless reconnect.** Run `python -I server/tools/resume_flow.py --exe <verity-server> --dbtool
+- **The seamless reconnect.** Run `verity-flow resume --exe <verity-server> --dbtool
   <verity-dbtool> --root <server folder>`. It covers:
   - a drop and resume, with token rotation;
   - the one-shot empty-password grant and its refusals;
@@ -132,16 +132,17 @@ top-level `CMakeLists.txt` forces the server off under Emscripten.
 
 ## The developer suite
 
-    python -I server/tools/test_quick.py         # one build, every deterministic test; exit 0 or 1
+    verity-test --only server                    # one build, every deterministic test; exit 0 or 1
+    verity-test --only server -- --list          # what it would run; also --preset NAME and --jobs N (default 4)
 
-The quick check a developer runs while working, from a fresh clone (`verity-test` calls it for the server half).
-It configures and builds the primary preset once (windows-clang, linux-clang elsewhere), runs ctest on it, then the
-Python tools' own tests (`server/tools/test_*.py`). About 50 s on a built tree; a first build adds the compile. It
-needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no archive, no network, no
-port. The only processes it starts are the build's own two programs, on temporary folders
+The quick check a developer runs while working, from a fresh clone: the server half of `verity-test`
+(tools/test/ServerHalf.h). It configures and builds the primary preset once (windows-clang, linux-clang elsewhere),
+runs ctest on it, then the Python tests that remain (`server/tools/test_*.py`). About 50 s on a built tree; a first
+build adds the compile. It needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no
+archive, no network, no port. The only processes it starts are the build's own two programs, on temporary folders
 (`server/tools/test_programs.py`): verity-dbtool's init, import, export and verify, and verity-server making logs/ and
-stopping at its settings before it opens a port. The last line is `test_quick: OK (<seconds> s)` or
-`test_quick: FAILED: <step>`.
+stopping at its settings before it opens a port. The half's last line is `server: OK (<seconds> s)` or
+`server: FAILED: <step>`.
 
 - `world_tests` is its core: the whole server in the test process (tests/server/world). TGUI is built as the server
   builds it (LoadMainForm, FormCreate) in a fresh folder under the test's working folder, connections are in-process
@@ -179,9 +180,13 @@ Then, from the repository's root, every commit passes:
     build/windows-tools/tools/check/verity-check --sanitizers --tidy
 
 Every program it starts runs at the lowest CPU priority (Idle on Windows, nice 19 elsewhere). On Windows it loads the
-Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) still run the
-Python flows under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py` (`python3` and
-`python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with them.
+Visual Studio environment (vcvars64) itself when it is not already loaded. The live stages (`--root`) run
+`verity-flow` (tools/flows), built by the primary preset: `verity-flow account` is the password flow (the legacy
+golden, argon2id, the upgrade at login), `verity-flow dbtool` the dbtool round trip and imports (with
+`VERITY_TEST_MYSQL` for its MariaDB half), and `verity-flow FLOW --help` gives a flow's options. The flows not yet in it
+are the Python ones under server/tools: `VERITY_PYTHON` names the Python, else the first of `python` and `py`
+(`python3` and `python` elsewhere) on `PATH`. `--help` prints the options; an option it does not take exits 2 with
+them.
 
 The source ledger needs the 0.0.28 archive's `GameServer` folder: `--archive DIR`, `VERITY_ARCHIVE`, or
 `VERITY_GAME_DATA` naming a folder laid out as the 0.0.28 archive (its `GameServer`). Without one the step is

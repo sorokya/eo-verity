@@ -1,7 +1,7 @@
 # Test coverage: every adaptation and every server change
 
 Each row of ADAPTATIONS.md and each server item of CHANGELOG.md 1.1.0 and 1.0.1, and the tests that check it. The
-**quick** column is what `server/tools/test_quick.py` runs (no network, port or game data, and no process but the
+**quick** column is what `verity-test --only server` runs (no network, port or game data, and no process but the
 build's own programs on temporary folders: BUILD.md, "The developer suite"); the **gate** column is what only
 verity-check runs (the socket and process suites on every preset, and the live flows with `--root`). No ADAPTATIONS.md
 row and no CHANGELOG item is covered by a live flow alone.
@@ -30,14 +30,14 @@ row and no CHANGELOG item is covered by a live flow alone.
 | A-LICENCE | server_tests `SettingsFile.*` (the key); world_tests (every World runs with the licence off: the listener opens) | |
 | A-WS | | `Listeners.*`, `Proxies.*` (they open sockets) |
 | A-CONSOLE | game_tests `Console.*` | `ConsoleDeathTest.*` (it starts a child process) |
-| A-FOLDERS | test_programs.py `ServerFolder.*` (logs/ and cache/ made before the settings are read; a file in the way of either) | folder_flow.py (a folder without data/, logs/ and cache/: the server starts, writes cache/kills.chk, and stops with code 0) |
-| A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, a login refused after the password keeping the carried value, no way in without it) | dbtool_flow.py (an imported account on a live server, across a restart) |
-| A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | account_flow.py (the legacy golden, the upgrade at login) |
-| A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | resume_flow.py (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
-| A-SQLTEXT | server_tests `SqlText.*`, `Backends/Database.SqlTextKeepsClientTextInsideItsLiteral` | sql_flow.py |
+| A-FOLDERS | test_programs.py `ServerFolder.*` (logs/ and cache/ made before the settings are read; a file in the way of either) | verity-flow folder (a folder without data/, logs/ and cache/: the server starts, writes cache/kills.chk, and stops with code 0) |
+| A-IMPORTPW | import_tests `ImportedPassword.*` (the EOSERV value, wrapped, checked as typed), `ImportEoserv.*` (start-up's read and delete); world_tests `ImportedLogin.*` (the first login as typed, the hash of the original's form it stores, a login refused after the password keeping the carried value, no way in without it) | verity-flow dbtool (an imported account on a live server, across a restart) |
+| A-PWHASH | server_tests `Password.*`, `PortPassword.*`, `Backends/Database.*` (migrate, the column); world_tests (legacy: every account created and logged in) | verity-flow account (the legacy golden, the upgrade at login) |
+| A-RESUME | server_tests `Resume.*`, `ResumeToken.*`, `ResumeMessage.*` (tokens, expiry, rotation, logout, password change, content checks, in use) | verity-flow resume (a live restart under load; with the activity log on, a WebSocket `logout` is a logout and a drop is held, its window's end the logout) |
+| A-SQLTEXT | server_tests `SqlText.*`, `Backends/Database.SqlTextKeepsClientTextInsideItsLiteral` | verity-flow sql |
 | A-BANKEEP | game_tests `Banned.*` | |
-| A-BANROW | server_tests `Backends/Database.BanListStatementWritesTheBannedHardwareIdLiterally` | sql_flow.py |
-| A-STEPSYNC | world_tests `WorldStepSync.*` (on: the refresh with the server's tile; off: silence; a free step taken) | walk_flow.py, e2e walk-sync |
+| A-BANROW | server_tests `Backends/Database.BanListStatementWritesTheBannedHardwareIdLiterally` | verity-flow sql |
+| A-STEPSYNC | world_tests `WorldStepSync.*` (on: the refresh with the server's tile; off: silence; a free step taken) | verity-flow walk, e2e walk-sync |
 | A-VERSIONS | server_tests `Versions.*`; world_tests `WorldInit.*` (accepted, reply 1, reply 20, a mixed server) | packet tests `versions_*` |
 | A-V03-PAIRS | world_tests `WorldV03Screen.*` (the recovery replies, ACCOUNT and LOGIN CONFIG, the drops), `WorldV03Pairs.*` (in the game: no reply, kept), `WorldV03Lookup.*` (S7: #item and #npc from a drop file, the switch off, an unknown kind) | packet tests `v03_pairs`, `v03_config`; v03_flow.py |
 | A-V03-SWAP | world_tests `WorldV03Swap.*` (SWAP both ways, a 0.0.28 player's and hotswap off's silence) | v03_flow.py |
@@ -69,10 +69,10 @@ row and no CHANGELOG item is covered by a live flow alone.
 | 1.1.0 a 0.3 client on a 0.0.28 server gets reply 20 | world_tests `WorldInit.AZeroThreeClientOnTheDefaultServerGetsReplyTwenty` | |
 | 1.1.0 `[v03]` keys and their checks | server_tests `SettingsFile.*`, `SettingsValidation.*`; world_tests (each key in use) | |
 | 1.1.0 the 0.3.29K client's features | the A-V03-* rows above | v03_flow.py |
-| 1.1.0 and 1.0.1 verity-dbtool export without the resume tokens, import of either dump | test_programs.py `Dbtool.*` (init's hash column; a legacy and an argon2id account and the token rows, in our dump and mysqldump's: import, verify, export) | dbtool_flow.py (the rows a live server made) |
-| 1.1.0 and 1.0.1 the escaped client text | A-SQLTEXT | sql_flow.py |
-| 1.1.0 and 1.0.1 the HGM ban's row | A-BANROW | sql_flow.py |
+| 1.1.0 and 1.0.1 verity-dbtool export without the resume tokens, import of either dump | test_programs.py `Dbtool.*` (init's hash column; a legacy and an argon2id account and the token rows, in our dump and mysqldump's: import, verify, export) | verity-flow dbtool (the rows a live server made) |
+| 1.1.0 and 1.0.1 the escaped client text | A-SQLTEXT | verity-flow sql |
+| 1.1.0 and 1.0.1 the HGM ban's row | A-BANROW | verity-flow sql |
 | 1.1.0 a failed database statement is logged | A-DBERROR | |
-| 1.0.1 argon2id in verity.example.ini, the rehash at login | server_tests `Password.*`, `SettingsFile.*` (the example file) | account_flow.py |
+| 1.0.1 argon2id in verity.example.ini, the rehash at login | server_tests `Password.*`, `SettingsFile.*` (the example file) | verity-flow account |
 | 1.0.1 a permanent ban stays | A-BANKEEP | |
-| 1.0.1 the server creates logs/, dbtool the database's folder | test_programs.py `ServerFolder.*` (logs/ made before the settings are read; a file in the way), `Dbtool.test_init_makes_the_databases_folder_and_the_hash_column` | folder_flow.py (a server that then starts and listens) |
+| 1.0.1 the server creates logs/, dbtool the database's folder | test_programs.py `ServerFolder.*` (logs/ made before the settings are read; a file in the way), `Dbtool.test_init_makes_the_databases_folder_and_the_hash_column` | verity-flow folder (a server that then starts and listens) |

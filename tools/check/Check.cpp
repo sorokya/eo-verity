@@ -367,26 +367,36 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
             command.insert(command.end(), extra.begin(), extra.end());
             Run(command, env, repo);
         };
+        // The flows already in verity-flow (tools/flows), from the same build.
+        const std::string verityFlow =
+            Utf8(repo / "build" / primary / "tools" / "flows" / ("verity-flow" + std::string(kExe)));
+        auto live = [&](const std::string& name, std::vector<std::string> extra = {}) {
+            std::vector<std::string> command{verityFlow, name, "--exe", server, "--dbtool", dbtool, "--root", root};
+            command.insert(command.end(), extra.begin(), extra.end());
+            Run(command, env, repo);
+        };
         Line("== packet tests");
         if (std::find(presets.begin(), presets.end(), primary) == presets.end()) {
             Run({"cmake", "--preset", primary}, env, repo);
             Run({"cmake", "--build", "--preset", primary, "-j", "4"}, env, repo);
         }
         Line("== password flow");
-        flow("account_flow.py",
+        live("account",
              {"--mode", "legacy", "--golden", Utf8(repo / "tests" / "server" / "golden" / "account_flow_legacy.json")});
-        flow("account_flow.py", {"--mode", "upgrade"});
+        live("account", {"--mode", "upgrade"});
         Line("== dbtool round trip");
-        flow("dbtool_flow.py");
+        live("dbtool");
         Line("== sql flow");
-        flow("sql_flow.py");
+        live("sql");
         Line("== folder flow");
-        flow("folder_flow.py");
+        live("folder");
         flow("packet_tests.py", {"--oracle", Utf8(options.oracle)});
+        Line("== proxy flow");
+        live("proxy");
         Line("== resume flow");
-        flow("resume_flow.py");
+        live("resume");
         Line("== walk flow");
-        flow("walk_flow.py");
+        live("walk");
         Line("== v03 flow");
         flow("v03_flow.py");
         if (options.fuzz) {

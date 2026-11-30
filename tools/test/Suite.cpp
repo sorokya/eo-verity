@@ -1,6 +1,7 @@
 #include "Suite.h"
 
-#include "verity/tools/Process.h"
+#include "ClientHalf.h"
+#include "ServerHalf.h"
 
 #include <algorithm>
 #include <chrono>
@@ -92,9 +93,6 @@ bool Preflight(const std::vector<std::string>& chosen, bool fresh, const doctor:
 int RunHalf(const Half& half, const std::vector<std::string>& extra, const fs::path& repo,
             const std::function<void(std::string_view)>& print, std::vector<std::string>& skips)
 {
-    std::vector<std::string> command = half.command;
-    command.push_back(Native(half.script));
-    command.insert(command.end(), extra.begin(), extra.end());
     std::string pending;
     auto line = [&](std::string text) {
         if (!text.empty() && text.back() == '\r') {
@@ -104,18 +102,21 @@ int RunHalf(const Half& half, const std::vector<std::string>& extra, const fs::p
             skips.push_back(text);
         }
     };
-    tools::RunOptions options;
-    options.folder = repo;
-    options.lowPriority = true;
-    options.out = [&](std::string_view piece) {
-        print(piece);
-        pending.append(piece);
-        for (std::size_t end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
-            line(pending.substr(0, end));
-            pending.erase(0, end + 1);
-        }
-    };
-    const int code = tools::RunProcess(command, options);
+    const HalfRun run{extra, repo, [&](std::string_view piece) {
+                          print(piece);
+                          pending.append(piece);
+                          for (std::size_t end = pending.find('\n'); end != std::string::npos;
+                               end = pending.find('\n')) {
+                              line(pending.substr(0, end));
+                              pending.erase(0, end + 1);
+                          }
+                      }};
+    int code = 1;
+    try {
+        code = half.run(run);
+    } catch (const std::exception& e) {
+        run.print("test: " + half.name + ": " + e.what() + "\n");
+    }
     if (!pending.empty()) {
         line(pending);
     }
@@ -126,8 +127,8 @@ int RunHalf(const Half& half, const std::vector<std::string>& extra, const fs::p
 
 std::vector<Half> Halves(const std::string& python)
 {
-    return {{"server", fs::path("server") / "tools" / "test_quick.py", {python, "-I"}},
-            {"client", fs::path("client") / "tools" / "test_quick.py", {python, "-I"}}};
+    return {{"server", [python](const HalfRun& run) { return server::RunServerHalf(run, python); }},
+            {"client", [python](const HalfRun& run) { return client::RunClientHalf(run, python); }}};
 }
 
 std::vector<std::string> PartsOf(const std::string& half)
@@ -140,7 +141,7 @@ std::vector<std::string> PartsOf(const std::string& half)
 
 std::vector<std::string> BuildsOf(const std::string& half)
 {
-    // the server's preset (server/tools/test_quick.py) and the client's test builds (client/tools/test_quick.py)
+    // the server's preset (ServerHalf.h) and the client's test builds (ClientHalf.h)
     if (half == "server") {
         return {kWindows ? "windows-clang" : "linux-clang"};
     }
@@ -208,13 +209,8 @@ int RunSuite(const Options& options, const std::vector<Half>& halves, const doct
     const auto started = std::chrono::steady_clock::now();
     std::vector<Outcome> outcomes;
     for (const Half* half : chosen) {
-        print("=== test: " + half->name + " (" + Native(half->script) + ")\n");
+        print("=== test: " + half->name + "\n");
         const auto began = std::chrono::steady_clock::now();
-        std::error_code ignored;
-        if (!fs::exists(repo / half->script, ignored)) {
-            outcomes.push_back({half->name, 1, {}, {Native(half->script) + " is not in this checkout"}});
-            continue;
-        }
         Outcome outcome{half->name, 0, {}, {}};
         outcome.code = RunHalf(*half, options.extra, repo, print, outcome.notes);
         outcome.elapsed = std::chrono::steady_clock::now() - began;

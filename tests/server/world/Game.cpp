@@ -122,7 +122,7 @@ InGame Join(World& world, const std::string& label, const std::map<std::string, 
     c.init(major, minor, patch);
     EXPECT_EQ(CreateAccount(world, c, {account}), AccountReply_Created) << account;
     world.settle(); // the account's INSERT is queued: it is in the database once the queue is empty
-    // The character is written before the login, which reads the account's characters (walk_flow.py reconnects
+    // The character is written before the login, which reads the account's characters (verity-flow walk reconnects
     // between two logins, which here would wait out the closed connection's removal): the columns of the server's
     // own INSERT (Packets.cpp, the character create), the test's over them.
     std::map<std::string, std::string> row{
