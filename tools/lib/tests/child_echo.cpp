@@ -1,10 +1,12 @@
 // The child of child_test.cpp: each line read from stdin is written back as "out: LINE" on stdout and "err: LINE" on
 // stderr; "exit N" ends it with code N, "hang" stops reading (it then waits until it is killed), "spin MS" works until
-// it has used MS milliseconds of CPU time and "sleep MS" waits MS milliseconds without using any (each then echoes its
-// line), and the end of its stdin ends it with code 7, after "bye" on stderr with no line end.
+// it has used MS milliseconds of CPU time, "busy MS" works for MS milliseconds by the clock and "sleep MS" waits MS
+// milliseconds without using any CPU (each then echoes its line), and the end of its stdin ends it with code 7, after
+// "bye" on stderr with no line end.
 //
 // "spin" counts its own CPU time, not the clock: on a busy machine a low-priority child gets only part of a core, and a
-// spin by the clock would then use less CPU than it was asked for.
+// spin by the clock would then use less CPU than it was asked for (child_test measures that CPU time). "busy" ends by
+// the clock however little CPU it got: a start-up that works for a set time (the flows' server_test).
 #include <chrono>
 #include <cstdio>
 #include <iostream>
@@ -61,6 +63,13 @@ int main()
             const long long end = CpuMilliseconds() + std::stoi(line.substr(5));
             volatile unsigned long long work = 0;
             while (CpuMilliseconds() < end) {
+                work = work + 1;
+            }
+        }
+        if (line.rfind("busy ", 0) == 0) {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::stoi(line.substr(5)));
+            volatile unsigned long long work = 0;
+            while (std::chrono::steady_clock::now() < end) {
                 work = work + 1;
             }
         }
