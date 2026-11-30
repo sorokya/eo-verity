@@ -168,16 +168,20 @@ Command ShellWords(std::string_view line)
 std::map<int, std::vector<Command>> GuideCommands(const std::string& text)
 {
     std::map<int, std::vector<Command>> steps;
-    std::optional<int> step;
+    // the numbered step the line is in, if any (two plain values: gcc 13 -O2 takes a std::optional<int> read only
+    // under its has_value() for one that may be uninitialised, -Wmaybe-uninitialized)
+    bool inStep = false;
+    int step = 0;
     std::optional<std::vector<std::string>> fence;
     bool commands = false;
     for (const std::string& line : tools::SplitLines(text)) {
         if (const std::optional<int> heading = StepHeading(line)) {
-            step = heading;
+            inStep = true;
+            step = *heading;
             continue;
         }
         if (StartsWith(line, "## ")) {
-            step.reset();
+            inStep = false;
         }
         const std::string stripped = tools::StripBlanks(line);
         if (StartsWith(stripped, "```")) {
@@ -185,10 +189,10 @@ std::map<int, std::vector<Command>> GuideCommands(const std::string& text)
                 fence.emplace();
                 commands = stripped == "```";
             } else {
-                if (step && commands) {
+                if (inStep && commands) {
                     for (const std::string& command : JoinContinued(*fence)) {
                         if (!tools::StripBlanks(command).empty()) {
-                            steps[*step].push_back(ShellWords(command));
+                            steps[step].push_back(ShellWords(command));
                         }
                     }
                 }
