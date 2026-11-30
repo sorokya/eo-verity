@@ -7,7 +7,12 @@
 #include "AccountFlow.h"
 #include "DbtoolFlow.h"
 #include "Flow.h"
+#include "FolderFlow.h"
 #include "ImportSource.h"
+#include "ProxyFlow.h"
+#include "ResumeFlow.h"
+#include "SqlFlow.h"
+#include "WalkFlow.h"
 
 #include "verity/tools/ToolMain.h"
 
@@ -34,6 +39,16 @@ const std::vector<FlowCommand>& Flows()
          account::AccountFlow},
         {"dbtool", "verity-dbtool's export, import and the EOSERV, etheos and REOSERV imports, on live accounts",
          verity::flows::dbtool::DbtoolFlow},
+        {"folder", "a server folder without data/, logs/ and cache/: dbtool init and the server make them",
+         verity::flows::folder::FolderFlow},
+        {"proxy", "the original's once-per-12-seconds address rule, per client behind a trusted proxy",
+         verity::flows::proxy::ProxyFlow},
+        {"resume", "the seamless reconnect: drops, a ban in the window, a restart under load, the activity log",
+         verity::flows::resume::ResumeFlow},
+        {"sql", "client text in the server's SQL: guild kicks and ranks, and a ban's hardware id",
+         verity::flows::sql::SqlFlow},
+        {"walk", "steps and swings beside npcs: the refused step's refresh, and the first swing answered",
+         verity::flows::walk::WalkFlow},
         {"import-source", "write the import tests' EOSERV and etheos source databases (run from the repository)",
          verity::flows::importsource::ImportSourceCommand},
     };
@@ -44,7 +59,7 @@ std::string Usage()
 {
     std::string text = "usage: verity-flow FLOW [options]   (verity-flow FLOW --help: its options)\n\nflows:\n";
     for (const FlowCommand& flow : Flows()) {
-        text += "  " + flow.name + std::string(flow.name.size() < 10 ? 10 - flow.name.size() : 1, ' ') + flow.summary +
+        text += "  " + flow.name + std::string(flow.name.size() < 15 ? 15 - flow.name.size() : 1, ' ') + flow.summary +
                 "\n";
     }
     return text;

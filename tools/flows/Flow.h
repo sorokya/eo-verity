@@ -83,6 +83,11 @@ ToolRun RunTool(const std::vector<std::string>& args, const ToolOptions& options
 
 // Removes a file or a folder with what it holds, if it is there.
 void Remove(const std::filesystem::path& path);
+// A new, empty folder in the system's temporary folder, its name `prefix` and a random number.
+std::filesystem::path TemporaryFolder(const std::string& prefix);
+// `from` copied to `to`, leaving out every file and folder, at any depth, whose name `skip` says so.
+void CopyFolder(const std::filesystem::path& from, const std::filesystem::path& to,
+                const std::function<bool(const std::string& name)>& skip);
 
 // Runs `steps`, then `cleanup` whatever happened (a server's stop, a file's removal), as a try/finally does.
 template <class Steps, class Cleanup> void Finally(Steps&& steps, Cleanup&& cleanup)

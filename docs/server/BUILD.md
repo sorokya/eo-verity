@@ -83,7 +83,7 @@ More test runs, all optional:
   must bring, on a fresh database. A file's `provenance` is `derived` (read from the original code, not yet
   trace-confirmed) or names a capture of the original server in `oracle-out/` (`--oracle DIR`); with a capture, the
   expected bytes come from it. The format is in the script's help.
-- **The seamless reconnect.** Run `python -I server/tools/resume_flow.py --exe <verity-server> --dbtool
+- **The seamless reconnect.** Run `verity-flow resume --exe <verity-server> --dbtool
   <verity-dbtool> --root <server folder>`. It covers:
   - a drop and resume, with token rotation;
   - the one-shot empty-password grant and its refusals;

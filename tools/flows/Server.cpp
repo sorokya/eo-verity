@@ -83,26 +83,40 @@ std::string Server::Command(std::string_view line, Seconds timeout)
     return answer;
 }
 
-int Server::Ended(Seconds timeout)
+std::pair<int, std::string> Server::Ended(Seconds timeout)
 {
-    if (const auto code = child_.Wait(timeout)) {
-        return *code;
+    std::optional<int> code = child_.Wait(timeout);
+    if (!code) {
+        child_.Kill(); // this server only, by its own handle
+        code = child_.Wait(Seconds(60));
     }
-    child_.Kill(); // this server only, by its own handle
-    return child_.Wait(Seconds(60)).value_or(-1);
+    const std::string rest = child_.Rest(Stream::Err);
+    for (std::size_t at = 0; at < rest.size();) {
+        const std::size_t end = rest.find('\n', at);
+        log_.push_back(rest.substr(at, end - at));
+        at = end + 1;
+    }
+    return {code.value_or(-1), rest};
 }
 
 int Server::Stop(Seconds timeout)
 {
     child_.Write("shutdown\n");
     child_.CloseInput();
-    return Ended(timeout);
+    return Ended(timeout).first;
+}
+
+void Server::Drain()
+{
+    for (auto read = child_.ReadLine(Stream::Err, Seconds(0)); read.status == Status::Line;
+         read = child_.ReadLine(Stream::Err, Seconds(0))) {
+        log_.push_back(read.line);
+    }
 }
 
 std::pair<int, std::string> Server::Finish(Seconds timeout)
 {
-    const int code = Ended(timeout);
-    return {code, child_.Rest(Stream::Err)};
+    return Ended(timeout);
 }
 
 } // namespace verity::flows

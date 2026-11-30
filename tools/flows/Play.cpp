@@ -149,4 +149,31 @@ void Drop(Player& p)
     Sleep(Seconds(1.0)); // the server sees the close: the player is saved and removed, the token gets its window
 }
 
+std::pair<Session, std::string> Resume(int ws, const std::string& token, const std::string& content)
+{
+    Session s = Connect(ws);
+    s.SendText("resume token=" + token + " compat=" + std::string(kCompat) + content);
+    std::string result = s.RecvText();
+    return {std::move(s), std::move(result)};
+}
+
+Resumed ResumeAndLogin(int ws, Player& p, bool retryBusy)
+{
+    auto [s, result] = Resume(ws, p.token, p.content);
+    if (result.rfind("resume-result ok", 0) != 0) {
+        s.Close();
+        return {result, std::nullopt};
+    }
+    s.Init();
+    const int code = LoginCode(s, p.name, "", retryBusy);
+    if (code == LOGIN_OK) {
+        Enter(s, p.character);
+        p.token = TokenOf(s);
+        p.session = std::move(s);
+    } else {
+        s.Close();
+    }
+    return {result, code};
+}
+
 } // namespace verity::flows::play

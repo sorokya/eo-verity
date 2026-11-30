@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -176,6 +177,32 @@ void Remove(const fs::path& path)
 {
     std::error_code ignored;
     fs::remove_all(path, ignored);
+}
+
+fs::path TemporaryFolder(const std::string& prefix)
+{
+    std::random_device device;
+    for (;;) {
+        const fs::path folder = fs::temp_directory_path() / PathOf(prefix + std::to_string(device()));
+        if (fs::create_directory(folder)) {
+            return folder;
+        }
+    }
+}
+
+void CopyFolder(const fs::path& from, const fs::path& to, const std::function<bool(const std::string&)>& skip)
+{
+    fs::create_directories(to);
+    for (const auto& entry : fs::directory_iterator(from)) {
+        if (skip(Utf8(entry.path().filename()))) {
+            continue;
+        }
+        if (entry.is_directory()) {
+            CopyFolder(entry.path(), to / entry.path().filename(), skip);
+        } else {
+            fs::copy_file(entry.path(), to / entry.path().filename());
+        }
+    }
 }
 
 bool Checks::operator()(bool ok, const std::string& what)

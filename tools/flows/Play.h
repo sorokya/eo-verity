@@ -7,6 +7,7 @@
 #include "EoClient.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,5 +51,15 @@ Player MakePlayer(int ws, const std::string& name);
 // Closes the player's connection and gives the server a second to save and remove the player (the token then has its
 // window).
 void Drop(Player& p);
+
+// A resume line for `token` on a new connection (with the hello): the connection and the server's answer.
+std::pair<Session, std::string> Resume(int ws, const std::string& token, const std::string& content);
+// A full resume: the result line, then the login code (none when refused); in the game on success, with the new
+// token and connection in `p`.
+struct Resumed {
+    std::string result;
+    std::optional<int> code;
+};
+Resumed ResumeAndLogin(int ws, Player& p, bool retryBusy = false);
 
 } // namespace verity::flows::play
