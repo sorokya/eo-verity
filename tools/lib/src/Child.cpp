@@ -20,6 +20,11 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <mach/kern_return.h>
+#include <mach/mach_time.h>
+#endif
 #endif
 
 namespace verity::tools {
@@ -410,8 +415,29 @@ long long ChildProcess::pid() const
     return static_cast<long long>(state_->pid);
 }
 
+#if defined(__APPLE__)
+// proc_pid_rusage's user and system times, in Mach absolute time units (nanoseconds on Intel, not on Apple
+// Silicon): mach_timebase_info's ratio makes them nanoseconds.
+std::optional<Duration> ChildProcess::CpuTime() const
+{
+    if (state_->exitCode) {
+        return std::nullopt;
+    }
+    rusage_info_v2 usage{};
+    if (proc_pid_rusage(state_->pid, RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t*>(&usage)) != 0) {
+        return std::nullopt;
+    }
+    mach_timebase_info_data_t timebase{};
+    if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0) {
+        return std::nullopt;
+    }
+    const double ticks = static_cast<double>(usage.ri_user_time) + static_cast<double>(usage.ri_system_time);
+    return Duration(ticks * static_cast<double>(timebase.numer) / static_cast<double>(timebase.denom) / 1e9);
+}
+#else
 // /proc/PID/stat: utime and stime, the 14th and 15th fields, in clock ticks; the 2nd field, the program's name in
-// parentheses, may hold blanks, so the count starts after its closing parenthesis.
+// parentheses, may hold blanks, so the count starts after its closing parenthesis. A system without /proc (a BSD)
+// gives none.
 std::optional<Duration> ChildProcess::CpuTime() const
 {
     if (state_->exitCode) {
@@ -435,6 +461,7 @@ std::optional<Duration> ChildProcess::CpuTime() const
     }
     return Duration(static_cast<double>(user + system) / static_cast<double>(hz));
 }
+#endif
 
 #endif
 

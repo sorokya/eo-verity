@@ -72,13 +72,24 @@ TEST(Child, AProgramThatIsNotThereIsAnError)
     EXPECT_THROW(ChildProcess({"verity-no-such-program-here"}, ChildOptions{}), std::runtime_error);
 }
 
+// The systems whose child CPU time ChildProcess::CpuTime reads.
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
+constexpr bool kGivesCpuTime = true;
+#else
+constexpr bool kGivesCpuTime = false;
+#endif
+
 TEST(Child, ItsCpuTimeGrowsWhileItWorksAndNotWhileItWaits)
 {
     ChildProcess child({kEcho}, ChildOptions{{}, nullptr, ChildPriority::BelowNormal});
     ASSERT_TRUE(child.Write("sleep 300\n"));
     ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: sleep 300");
     const auto rested = child.CpuTime();
-#if defined(_WIN32) || defined(__linux__)
+    if (!kGivesCpuTime) {
+        ASSERT_TRUE(child.Write("exit 0\n"));
+        EXPECT_EQ(child.Wait(Seconds(10)), 0);
+        GTEST_SKIP() << "this system gives no child's CPU time (Windows, Linux and macOS do)";
+    }
     ASSERT_TRUE(rested.has_value());
     ASSERT_TRUE(child.Write("spin 600\n"));
     ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: spin 600");
@@ -88,7 +99,6 @@ TEST(Child, ItsCpuTimeGrowsWhileItWorksAndNotWhileItWaits)
     ASSERT_TRUE(child.Write("sleep 600\n"));
     ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: sleep 600");
     EXPECT_LT((*child.CpuTime() - *worked).count(), 0.1);
-#endif
     ASSERT_TRUE(child.Write("exit 0\n"));
     EXPECT_EQ(child.Wait(Seconds(10)), 0);
 }
