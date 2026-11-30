@@ -2,14 +2,30 @@
 
 ## Requirements
 
-- CMake 3.25 or newer, Ninja.
-- vcpkg: clone it and set `VCPKG_ROOT`. The presets use vcpkg manifest mode (`vcpkg.json`); dependencies build on
-  first configure into `build/vcpkg_installed*`.
-- Compilers: clang 20 or newer (primary; `clang-cl` on Windows: the Visual Studio 18 STL refuses older clang), MSVC
-  (Visual Studio 2022 or newer), gcc (MinGW i686 on Windows, native on Linux). The presets name `clang-cl` and
-  `clang` without a path, so their folder must be on `PATH`: on Windows, add the `bin` folder of an LLVM release (or
-  of Visual Studio's "C++ Clang Compiler for Windows" component, when that is clang 20 or newer) after opening the
-  x64 Native Tools prompt. Check with `clang-cl --version`.
+`build/bootstrap/bin/verity-doctor --for server` (AGENTS.md, "First steps") checks each of these and prints the
+command that installs a missing one on this system.
+
+- Every system: CMake 3.28 or newer, Ninja 1.10 or newer, and vcpkg: clone it and set `VCPKG_ROOT`. The presets use
+  vcpkg manifest mode (`vcpkg.json`); dependencies build on first configure into `build/vcpkg_installed*`.
+- **Windows:** clang-cl 20 or newer (primary: the Visual Studio 18 STL refuses older clang), MSVC (Visual Studio
+  2022 or newer) and MinGW gcc (i686). The presets name `clang-cl` without a path, so its folder must be on `PATH`:
+  add the `bin` folder of an LLVM release (or of Visual Studio's "C++ Clang Compiler for Windows" component, when that
+  is clang 20 or newer). Check with `clang-cl --version`.
+- **Linux:** g++ 13 or newer (the `linux-gcc` presets, and the compiler vcpkg builds the dependencies with) and
+  clang 18 or newer (`linux-clang`: verity-test and verity-check), both as Ubuntu 24.04 has them. vcpkg and its ports
+  run git, curl, zip, unzip, tar, pkg-config, make and perl, and libsodium builds with autotools (`autoconf
+  autoconf-archive automake libtool`). On Debian or Ubuntu that is:
+
+      sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ clang ca-certificates pkg-config git \
+        curl zip unzip tar make autoconf autoconf-archive automake libtool perl
+
+  Fedora: `sudo dnf install -y cmake ninja-build gcc-c++ clang pkgconf-pkg-config git curl zip unzip tar make
+  autoconf autoconf-archive automake libtool perl`. Arch: `sudo pacman -S --needed cmake ninja gcc clang pkgconf git
+  curl zip unzip tar make autoconf autoconf-archive automake libtool perl`. The server links gcc's libquadmath where
+  the compiler has it (x86-64; Boost.MySQL's charconv), and the release's Linux server needs `libquadmath0` to run.
+- **macOS:** builds from source only, checked by CI (`.github/workflows/macos.yml`, arm64); there is no macOS
+  package. `xcode-select --install` (AppleClang 16 or newer, git, make), then `brew install cmake ninja pkg-config
+  autoconf autoconf-archive automake libtool`. The presets are `macos-clang` and `macos-clang-release`.
 - No Python for the server, its tests or the developer tools. The migration test's sandbox writes its worlds with
   the world tool's fixtures (`tests/tools/cpp/world_fixture.h`, which `verity-worldfixture` also writes as folders).
 
@@ -24,6 +40,7 @@ load vcvars itself):
 
 The server is `build/windows-clang-release/server/verity-server.exe`, with its PDB beside it. On Linux the same with
 `linux-gcc-release` (or `linux-clang-release`); the Docker image ([DOCKER.md](DOCKER.md)) builds `linux-gcc-image`.
+On macOS, `macos-clang-release`.
 
 Presets:
 
@@ -34,7 +51,7 @@ Presets:
 | Debug (development: the debug CRT and checked iterators on Windows) | `windows-clang`, `windows-msvc`, `windows-mingw-gcc`, `linux-clang`, `linux-gcc` |
 | Sanitizers | `windows-clang-asan`, `windows-clang-ubsan`, `linux-clang-asan`, `linux-clang-ubsan` |
 | Lockstep replay hooks (Debug; never for players) | `windows-clang-hooks`, `linux-clang-hooks` |
-| macOS (builds on macOS: not verified on this project's machines) | `macos-clang`, `macos-clang-release` |
+| macOS (from source only; checked by CI, `.github/workflows/macos.yml`) | `macos-clang`, `macos-clang-release` |
 | Uninitialised-memory probe (never for players) | any clang or gcc preset with `-DVERITY_UNINIT_PROBE=stack` (locals filled with 0xAA) or `"-DVERITY_UNINIT_PROBE=stack;heap"` (operator new fills 0xA5 instead of zero) into its own build folder (`-B build/probe-stack`); a test or replay that passes normally and fails there reads memory before writing it (SEMANTICS.md S-UNINIT) |
 
 `windows-clang-asan` needs no ASan component in Visual Studio (`cmake/VeritySanitizers.cmake`). It builds without the
@@ -137,7 +154,7 @@ top-level `CMakeLists.txt` forces the server off under Emscripten.
     verity-test --only server -- --list          # what it would run; also --preset NAME and --jobs N (default 4)
 
 The quick check a developer runs while working, from a fresh clone: the server half of `verity-test`
-(tools/test/ServerHalf.h). It configures and builds the primary preset once (windows-clang, linux-clang elsewhere),
+(tools/test/ServerHalf.h). It configures and builds the primary preset once (windows-clang, linux-clang, macos-clang),
 and runs ctest on it. About 50 s on a built tree; a first build adds the compile. It needs `VCPKG_ROOT` and the
 toolchain of "Requirements", and nothing else: no game data, no archive, no network, no port. The only processes it
 starts are the build's own programs, on temporary folders (`programs_tests`, tests/server/app/programs_test.cpp):

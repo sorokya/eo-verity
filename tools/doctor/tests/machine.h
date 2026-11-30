@@ -101,7 +101,13 @@ inline Machine FullMachine(const std::vector<std::string>& without = {})
                   {"g++", "g++ (GCC) 13.2.0"},
                   {"docker", "Docker version 29.0.1"},
                   {"clang", "clang version 23.1.5"},
+                  {"clang++", "clang version 18.1.3"},
                   {kWindows ? "python" : "python3", "Python 3.12.2"}};
+    // what vcpkg and its ports run (checked on Linux and macOS)
+    for (const char* tool : {"git", "curl", "zip", "unzip", "tar", "pkg-config", "make", "autoconf", "automake",
+                             "libtoolize", "glibtoolize", "perl"}) {
+        m.programs[tool] = "";
+    }
     for (const std::string& gone : without) {
         m.programs.erase(gone);
     }
@@ -124,7 +130,11 @@ inline Machine FullMachine(const std::vector<std::string>& without = {})
 // The program the server presets need, which a machine without it lacks.
 inline const char* ServerCompiler()
 {
+#if defined(__APPLE__)
+    return "clang++";
+#else
     return kWindows ? "clang-cl" : "g++";
+#endif
 }
 
 } // namespace verity::doctor::test

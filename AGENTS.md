@@ -5,6 +5,16 @@ repository; where a step needs something that is not, this file says so.
 
 ## First steps
 
+First CMake and a C++ compiler, the bootstrap build's only needs:
+
+- **Windows:** `winget install Kitware.CMake`, and Visual Studio 2022 or 18 with the C++ workload.
+- **Linux:** Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y cmake g++ make`. Fedora:
+  `sudo dnf install -y cmake gcc-c++ make`. Arch: `sudo pacman -S --needed cmake gcc make`.
+- **macOS:** `xcode-select --install`, then `brew install cmake`. macOS builds from source only, checked by CI
+  (`.github/workflows/macos.yml`); there is no macOS package.
+
+Then, on every system:
+
 ```
 cmake --preset bootstrap                 # verity-doctor and verity-test: needs only CMake and a C++ compiler
 cmake --build --preset bootstrap
@@ -13,7 +23,10 @@ build/bootstrap/bin/verity-test         # the developer suite: build once, every
 ```
 
 Run them from the repository's root. The bootstrap build needs no vcpkg, Ninja or `PATH` setup (Visual Studio
-finds its own compiler), so it works on a fresh clone; rebuild it after a change under `tools/`. `verity-test`
+finds its own compiler), so it works on a fresh clone; rebuild it after a change under `tools/`. `verity-doctor`
+gives each missing tool's exact install command for the system: winget on Windows; apt, dnf or pacman on Linux (by
+the os-release file); Homebrew on macOS. On Linux and macOS it also prints one line that installs every missing
+package: run that first, then its clone steps (vcpkg, emsdk), then run `verity-doctor` again. `verity-test`
 needs no game data and no browser. A first run builds the server and the client's test programs,
 then runs every test. On Windows the client's tests build natively, both game trees in one tree, test programs
 only (`verity-clientdev build --client both --tests-only`). `--web` also builds them with Emscripten and runs them under
