@@ -25,6 +25,7 @@ verity_strict_warnings(verity_migration)
 verity_semantics(verity_migration)
 
 add_executable(verity-flow main.cpp)
+verity_utf8_code_page(verity-flow)
 target_link_libraries(verity-flow PRIVATE verity_flowlib verity_migration)
 verity_strict_warnings(verity-flow)
 verity_semantics(verity-flow)

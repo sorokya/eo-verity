@@ -7,6 +7,7 @@ verity_strict_warnings(verity_replay_coverage)
 verity_semantics(verity_replay_coverage)
 
 add_executable(verity-replay-coverage main.cpp)
+verity_utf8_code_page(verity-replay-coverage)
 target_link_libraries(verity-replay-coverage PRIVATE verity_replay_coverage)
 verity_strict_warnings(verity-replay-coverage)
 verity_semantics(verity-replay-coverage)

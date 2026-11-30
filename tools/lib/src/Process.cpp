@@ -63,11 +63,6 @@ std::vector<std::string> SplitAt(const std::string& text, char separator)
     }
 }
 
-fs::path PathFromUtf8(const std::string& s)
-{
-    return fs::path(std::u8string(s.begin(), s.end()));
-}
-
 #ifdef _WIN32
 std::string Utf8Of(const fs::path& p)
 {
@@ -134,7 +129,7 @@ std::optional<fs::path> FindProgram(const std::string& name, const Environment& 
     const auto pathext = env.find("PATHEXT");
     const std::vector<std::string> known =
         SplitAt(pathext == env.end() ? std::string(".COM;.EXE;.BAT;.CMD") : pathext->second, ';');
-    const std::string ext = Upper(PathFromUtf8(name).extension().string());
+    const std::string ext = Upper(PathToUtf8(PathFromUtf8(name).extension()));
     const bool hasKnown =
         !ext.empty() && std::any_of(known.begin(), known.end(), [&](const std::string& k) { return Upper(k) == ext; });
     if (!hasKnown) {
@@ -193,7 +188,7 @@ int RunProcess(const std::vector<std::string>& arguments, const RunOptions& opti
         throw std::runtime_error(arguments[0] + " not found on PATH");
     }
 #ifdef _WIN32
-    const std::string extension = Upper(program->extension().string());
+    const std::string extension = Upper(Utf8Of(program->extension()));
     if (!options.windowsCommandLine && (extension == ".BAT" || extension == ".CMD")) {
         throw std::runtime_error(Utf8Of(*program) + ": a batch file runs through cmd /c, with its command line");
     }

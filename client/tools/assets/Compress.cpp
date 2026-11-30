@@ -2,6 +2,7 @@
 
 #include "Files.h"
 
+#include <brotli/decode.h>
 #include <brotli/encode.h>
 #include <zlib.h>
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace verity::tools::assets {
 
@@ -62,10 +64,17 @@ std::string DeflateRaw(std::string_view data)
     return Deflate(data, -15);
 }
 
-std::string InflateRaw(std::string_view data)
+namespace {
+
+// zlib's inflate with `windowBits` (-15: raw; 31: the gzip wrapper): the bytes, or none when the data is not one whole
+// stream with nothing after it, or holds more than `limit` bytes.
+std::optional<std::string> Inflate(std::string_view data, int windowBits, std::size_t limit)
 {
+    if (data.size() > std::numeric_limits<uInt>::max()) {
+        return std::nullopt;
+    }
     z_stream stream{};
-    if (inflateInit2(&stream, -15) != Z_OK) {
+    if (inflateInit2(&stream, windowBits) != Z_OK) {
         throw AssetError("zlib: cannot start an inflate");
     }
     const std::unique_ptr<z_stream, int (*)(z_stream*)> guard(&stream, inflateEnd);
@@ -78,11 +87,59 @@ std::string InflateRaw(std::string_view data)
         stream.avail_out = static_cast<uInt>(buffer.size());
         const int result = inflate(&stream, Z_NO_FLUSH);
         out.append(buffer.data(), buffer.size() - stream.avail_out);
+        if (out.size() > limit) {
+            return std::nullopt;
+        }
         if (result == Z_STREAM_END) {
-            return out;
+            return stream.avail_in == 0 ? std::optional<std::string>(std::move(out)) : std::nullopt;
         }
         if (result != Z_OK) {
-            throw AssetError("a packed bitmap that does not inflate");
+            return std::nullopt;
+        }
+    }
+}
+
+} // namespace
+
+std::string InflateRaw(std::string_view data)
+{
+    std::optional<std::string> out = Inflate(data, -15, std::numeric_limits<std::size_t>::max());
+    if (!out) {
+        throw AssetError("a packed bitmap that does not inflate");
+    }
+    return std::move(*out);
+}
+
+std::optional<std::string> Gunzip(std::string_view data, std::size_t limit)
+{
+    return Inflate(data, 31, limit);
+}
+
+std::optional<std::string> Unbrotli(std::string_view data, std::size_t limit)
+{
+    BrotliDecoderState* state = BrotliDecoderCreateInstance(nullptr, nullptr, nullptr);
+    if (state == nullptr) {
+        throw AssetError("brotli: cannot start a decoder");
+    }
+    const std::unique_ptr<BrotliDecoderState, void (*)(BrotliDecoderState*)> guard(state, BrotliDecoderDestroyInstance);
+    std::string out;
+    std::string buffer(1 << 16, '\0');
+    const auto* next = reinterpret_cast<const std::uint8_t*>(data.data());
+    std::size_t available = data.size();
+    for (;;) {
+        auto* outNext = reinterpret_cast<std::uint8_t*>(buffer.data());
+        std::size_t outAvailable = buffer.size();
+        const BrotliDecoderResult result =
+            BrotliDecoderDecompressStream(state, &available, &next, &outAvailable, &outNext, nullptr);
+        out.append(buffer.data(), buffer.size() - outAvailable);
+        if (out.size() > limit) {
+            return std::nullopt;
+        }
+        if (result == BROTLI_DECODER_RESULT_SUCCESS) {
+            return available == 0 ? std::optional<std::string>(std::move(out)) : std::nullopt;
+        }
+        if (result != BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT) {
+            return std::nullopt; // an error, or input that ends before the stream does
         }
     }
 }

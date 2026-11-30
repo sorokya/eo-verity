@@ -18,7 +18,7 @@ namespace verity::import {
 namespace {
 
 // A source file: one that cannot be read is the source's error (exit 5).
-std::string readFile(const std::string& path)
+std::string readFile(const std::filesystem::path& path)
 {
     try {
         return tools::ReadFile(path);
@@ -373,7 +373,7 @@ Source ReadCsvSource(const std::string& folder)
     source.path = folder;
     std::vector<fs::path> files;
     for (const auto& entry : fs::directory_iterator(folder)) {
-        if (entry.is_regular_file() && tools::Lower(entry.path().extension().string()) == ".csv") {
+        if (entry.is_regular_file() && tools::Lower(tools::PathToUtf8(entry.path().extension())) == ".csv") {
             files.push_back(entry.path());
         }
     }
@@ -383,12 +383,12 @@ Source ReadCsvSource(const std::string& folder)
     }
     std::string encoding;
     for (const auto& file : files) {
-        const std::string name = tools::Lower(file.stem().string());
-        const std::string where = file.filename().string();
+        const std::string name = tools::Lower(tools::PathToUtf8(file.stem()));
+        const std::string where = tools::PathToUtf8(file.filename());
         if (source.tables.count(name) != 0) {
             throw SourceError(folder + " holds two files of the table " + name);
         }
-        std::string text = readFile(file.string());
+        std::string text = readFile(file);
         // "" for a file of ASCII only without the mark: it reads the same either way
         std::string fileEncoding;
         if (text.rfind("\xEF\xBB\xBF", 0) == 0) {

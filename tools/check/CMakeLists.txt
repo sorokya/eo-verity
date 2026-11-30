@@ -6,6 +6,7 @@ verity_strict_warnings(verity_check)
 verity_semantics(verity_check)
 
 add_executable(verity-check main.cpp)
+verity_utf8_code_page(verity-check)
 target_link_libraries(verity-check PRIVATE verity_check)
 verity_strict_warnings(verity-check)
 verity_semantics(verity-check)

@@ -6,6 +6,7 @@ verity_strict_warnings(verity_ledger)
 verity_semantics(verity_ledger)
 
 add_executable(verity-source-ledger main.cpp)
+verity_utf8_code_page(verity-source-ledger)
 target_link_libraries(verity-source-ledger PRIVATE verity_ledger)
 verity_strict_warnings(verity-source-ledger)
 verity_semantics(verity-source-ledger)

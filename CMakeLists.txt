@@ -20,6 +20,7 @@ include(VerityWarnings)
 include(VeritySanitizers)
 include(VerityReproducible)
 include(VerityIcon)
+include(VerityUtf8)
 
 # The server does not build for the browser.
 if(EMSCRIPTEN)

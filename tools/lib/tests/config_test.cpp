@@ -64,6 +64,56 @@ TEST(EoservConfig, AFileThatIncludesItselfIsRefused)
     EXPECT_THROW(ReadEoservConfig(f.path().string()), ConfigError);
 }
 
+// Another name for a file being read is the same file: another case of its letters (Windows), or a link to it.
+TEST(EoservConfig, AnotherNameForAFileBeingReadIsRefused)
+{
+    Folder f;
+#ifdef _WIN32
+    f.write("config.ini", "INCLUDE = CONFIG.INI\n");
+    try {
+        ReadEoservConfig(f.path().string());
+        ADD_FAILURE() << "CONFIG.INI was read as another file";
+    } catch (const ConfigError& error) {
+        EXPECT_NE(std::string(error.what()).find("includes itself"), std::string::npos) << error.what();
+    }
+#endif
+    f.write("config.ini", "INCLUDE = ./sub/link.ini\n");
+    std::filesystem::create_directories(f.path() / "sub");
+    std::error_code ec;
+    std::filesystem::create_symlink(f.path() / "config.ini", f.path() / "sub" / "link.ini", ec);
+    if (ec) {
+        GTEST_SKIP() << "no symbolic link here (" << ec.message() << ")";
+    }
+    try {
+        ReadEoservConfig(f.path().string());
+        ADD_FAILURE() << "the link was read as another file";
+    } catch (const ConfigError& error) {
+        EXPECT_NE(std::string(error.what()).find("includes itself"), std::string::npos) << error.what();
+    }
+}
+
+// Files that include each other 64 deep are read; one more is refused, with the depth in the message.
+TEST(EoservConfig, IncludesStopAt64Deep)
+{
+    Folder f;
+    const auto chain = [&](int files) {
+        f.write("config.ini", "INCLUDE = f1.ini\n");
+        for (int i = 1; i < files; ++i) {
+            f.write("f" + std::to_string(i) + ".ini",
+                    i + 1 < files ? "INCLUDE = f" + std::to_string(i + 1) + ".ini\n" : std::string("Last = yes\n"));
+        }
+    };
+    chain(64);
+    EXPECT_EQ(*ReadEoservConfig(f.path().string()).get("Last"), "yes");
+    chain(65);
+    try {
+        ReadEoservConfig(f.path().string());
+        ADD_FAILURE() << "65 files deep were read";
+    } catch (const ConfigError& error) {
+        EXPECT_NE(std::string(error.what()).find("more than 64 files deep"), std::string::npos) << error.what();
+    }
+}
+
 TEST(EoservConfig, ALongLineIsReadInPiecesAsFgetsReadsIt)
 {
     Folder f;

@@ -627,6 +627,44 @@ std::string Megabytes(std::size_t bytes)
 
 } // namespace
 
+namespace {
+
+// What the bank in `step.out` was made from and is: the pins, each music file's path, size and SHA-256, and the
+// SHA-256 of the bank and licence as they were written. The same text now means the same bank.
+std::string BankRecord(const BankStep& step)
+{
+    std::string text = "bank " + PinnedBank().sha256 + "\nlicence " + PinnedLicence().sha256 + "\n";
+    for (const fs::path& path : MusicFiles(step.assets)) {
+        const std::string data = ReadBytes(path);
+        text += "music " + std::to_string(data.size()) + " " + tools::Sha256Hex(data) + " " +
+                Utf8(path.lexically_relative(step.assets)) + "\n";
+    }
+    for (const std::string& name : {PinnedBank().name, PinnedLicence().name}) {
+        const fs::path path = step.out / PathFromUtf8(name);
+        text += "wrote " + (IsFile(path) ? tools::Sha256Hex(ReadBytes(path)) : std::string("none")) + " " + name + "\n";
+    }
+    return text;
+}
+
+fs::path RecordPath(const BankStep& step)
+{
+    return step.out / PathFromUtf8(PinnedBank().name + kRecordSuffix);
+}
+
+} // namespace
+
+bool BankIsCurrent(const BankStep& step)
+{
+    const fs::path record = RecordPath(step);
+    return IsFile(record) && IsFile(step.out / PathFromUtf8(PinnedBank().name)) &&
+           IsFile(step.out / PathFromUtf8(PinnedLicence().name)) && ReadBytes(record) == BankRecord(step);
+}
+
+void RecordBank(const BankStep& step)
+{
+    WriteBytes(RecordPath(step), BankRecord(step));
+}
+
 void MakeBank(const BankStep& step)
 {
     const Pinned& bankPin = PinnedBank();
@@ -637,9 +675,7 @@ void MakeBank(const BankStep& step)
         throw AssetError("no music in " + Shown(step.assets / "mfx") + " or " + Shown(step.assets / "jbox") +
                          ": run the asset step's data copy first");
     }
-    const bool fresh = IsFile(target) && IsFile(step.out / licencePin.name) &&
-                       std::all_of(paths.begin(), paths.end(), [&](const fs::path& p) { return NotOlder(target, p); });
-    if (!step.local && fresh) {
+    if (!step.local && BankIsCurrent(step)) {
         if (step.say) {
             step.say("music bank: " + Shown(target) + " is up to date");
         }
@@ -678,6 +714,7 @@ void MakeBank(const BankStep& step)
     fs::create_directories(step.out, error);
     WriteBytes(step.out / bankPin.name, cut);
     WriteBytes(step.out / licencePin.name, licence);
+    RecordBank(step); // last: a run stopped before it leaves no record, and the next run makes the bank again
     if (step.say) {
         step.say("music bank: " + std::to_string(presets) + " presets, " + Megabytes(cut.size()) + " MB (from " +
                  Megabytes(data.size()) + " MB) in " + Shown(step.out));

@@ -279,15 +279,107 @@ TEST(ManifestTest, ACopyThatSavesTooLittleIsNotWritten)
     folder.write("assets/data/noise.bin", noise);
     folder.write("assets/data/noise.bin.gz", "a stale copy");
     AssetStep step(folder.path() / "assets", Quiet);
-    // the stale copy is newer than the file: it is kept as it is
-    step.WriteManifest(folder.path() / "none.json");
-    EXPECT_EQ(folder.read("assets/data/noise.bin.gz"), "a stale copy");
-    fs::last_write_time(folder.path() / "assets/data/noise.bin.gz",
-                        fs::last_write_time(folder.path() / "assets/data/noise.bin") - std::chrono::hours(1));
+    // the stale copy is newer than the file, but it is not the file's bytes: it goes
     step.WriteManifest(folder.path() / "none.json");
     EXPECT_FALSE(folder.has("assets/data/noise.bin.gz"));
     EXPECT_FALSE(folder.has("assets/data/noise.bin.br"));
     EXPECT_FALSE(folder.has("assets/verity/startup"));
+}
+
+// What makes an output current is what it holds, not its date. A source changed under an older date, and an output
+// cut short (a crash, a full disk), are made again; a second run over untouched files writes nothing.
+std::string Compressible(char seed)
+{
+    std::string text;
+    for (int i = 0; i < 500; ++i) {
+        text += std::string("line ") + seed + std::to_string(i % 7) + "\n";
+    }
+    return text;
+}
+
+fs::file_time_type TimeOf(const fs::path& path)
+{
+    return fs::last_write_time(path);
+}
+
+TEST(FreshnessTest, ACopyIsItsSourcesSizeAndTime)
+{
+    Folder folder;
+    for (const char* name : {"gfx", "sfx", "mfx", "jbox", "data", "pub", "maps", "help", "screen", "config"}) {
+        folder.write(std::string("client/") + name + "/a.bin", name);
+    }
+    std::vector<std::string> said;
+    AssetStep step(folder.path() / "assets", [&](const std::string& line) { said.push_back(line); });
+    step.CopyData(folder.path() / "client");
+    const fs::path changed = folder.path() / "client/sfx/a.bin";
+    const fs::file_time_type before = TimeOf(changed);
+    folder.write("client/sfx/a.bin", "SFX"); // the same size, an older date
+    fs::last_write_time(changed, before - std::chrono::hours(1));
+    folder.write("assets/gfx/a.bin", "g"); // cut short, and newer than its source
+    step.CopyData(folder.path() / "client");
+    EXPECT_EQ(folder.read("assets/sfx/a.bin"), "SFX");
+    EXPECT_EQ(folder.read("assets/gfx/a.bin"), "gfx");
+    step.CopyData(folder.path() / "client");
+    ASSERT_EQ(said.size(), 3U);
+    EXPECT_EQ(said[1].substr(0, 21), "data: 2 files copied ");
+    EXPECT_EQ(said[2].substr(0, 21), "data: 0 files copied ");
+}
+
+TEST(FreshnessTest, ACompressedCopyIsItsFilesBytes)
+{
+    Folder folder;
+    const std::string a = Compressible('a');
+    const std::string b = Compressible('b');
+    folder.write("assets/data/a.edf", a);
+    folder.write("assets/data/b.edf", b);
+    AssetStep step(folder.path() / "assets", Quiet);
+    step.WriteManifest(folder.path() / "none.json");
+    const fs::path gz = folder.path() / "assets/data/a.edf.gz";
+    const fs::path br = folder.path() / "assets/data/b.edf.br";
+    const fs::file_time_type gzTime = TimeOf(gz);
+    const fs::file_time_type brTime = TimeOf(br);
+    step.WriteManifest(folder.path() / "none.json"); // untouched: nothing is written again
+    EXPECT_EQ(TimeOf(gz), gzTime);
+    EXPECT_EQ(TimeOf(br), brTime);
+    const std::string changed = Compressible('c');
+    ASSERT_EQ(changed.size(), a.size());
+    folder.write("assets/data/a.edf", changed);
+    fs::last_write_time(folder.path() / "assets/data/a.edf", gzTime - std::chrono::hours(1));
+    const std::string whole = folder.read("assets/data/b.edf.br");
+    folder.write("assets/data/b.edf.br", whole.substr(0, whole.size() / 2));
+    fs::last_write_time(br, brTime);
+    step.WriteManifest(folder.path() / "none.json");
+    EXPECT_EQ(Inflate(folder.read("assets/data/a.edf.gz"), 31), changed);
+    EXPECT_EQ(folder.read("assets/data/a.edf.br"), Brotli(changed, 9, 22));
+    EXPECT_EQ(folder.read("assets/data/b.edf.br"), whole);
+}
+
+TEST(FreshnessTest, APackIsItsLibrarysBitmaps)
+{
+    Folder folder;
+    folder.write("assets/gfx/gfx002.egf", Library(test::BitmapTree({{101, Dib(40, 40, 1)}})));
+    AssetStep step(folder.path() / "assets", Quiet);
+    step.WriteManifest(folder.path() / "none.json");
+    const fs::path pack = folder.path() / "assets/verity/egf/gfx002.pack";
+    const fs::file_time_type packTime = TimeOf(pack);
+    step.WriteManifest(folder.path() / "none.json");
+    EXPECT_EQ(TimeOf(pack), packTime);
+    const auto bitmapOf = [&] {
+        const JsonValue index = ParseJson(folder.read("assets/verity/egf-index.json"));
+        const auto& flat = index.find("gfx/gfx002.egf")->find("bitmaps")->items;
+        return Inflate(folder.read("assets/verity/egf/gfx002.pack")
+                           .substr(static_cast<std::size_t>(flat[1].number), static_cast<std::size_t>(flat[2].number)),
+                       -15);
+    };
+    // another bitmap, under an older date than the pack's: the pack is made again, as the index is
+    const fs::path library = folder.write("assets/gfx/gfx002.egf", Library(test::BitmapTree({{101, Dib(40, 40, 7)}})));
+    fs::last_write_time(library, packTime - std::chrono::hours(1));
+    step.WriteManifest(folder.path() / "none.json");
+    EXPECT_EQ(bitmapOf(), Dib(40, 40, 7));
+    const std::string whole = folder.read("assets/verity/egf/gfx002.pack");
+    folder.write("assets/verity/egf/gfx002.pack", whole.substr(0, whole.size() / 2));
+    step.WriteManifest(folder.path() / "none.json");
+    EXPECT_EQ(folder.read("assets/verity/egf/gfx002.pack"), whole);
 }
 
 TEST(CompressTest, GzipIsZlibsAtLevel9)

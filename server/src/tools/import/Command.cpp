@@ -127,7 +127,7 @@ std::string recentLog(const fs::path& serverFolder)
     for (const auto& entry : fs::directory_iterator(logs, ec)) {
         const auto when = entry.last_write_time(ec);
         if (!ec && now - when < std::chrono::minutes(10)) {
-            return entry.path().string();
+            return tools::PathToUtf8(entry.path());
         }
     }
     return "";

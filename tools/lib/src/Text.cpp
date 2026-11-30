@@ -1,5 +1,7 @@
 #include "verity/tools/Text.h"
 
+#include "NewFileBeside.h"
+
 #include <cctype>
 #include <cstddef>
 #include <fstream>
@@ -40,14 +42,50 @@ std::string ReadFile(const std::filesystem::path& path)
 
 void WriteFile(const std::filesystem::path& path, std::string_view bytes)
 {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (out) {
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        out.close();
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // through a link to the file it names, as writing in place went
+    fs::path target = path;
+    if (fs::is_symlink(path, ec)) {
+        const fs::path real = fs::weakly_canonical(path, ec);
+        target = ec ? path : real;
     }
-    if (!out) {
+    const fs::path fresh = detail::NewFileBeside(target);
+    bool ok = false;
+    {
+        std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+        if (out) {
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            out.close();
+            ok = !out.fail();
+        }
+    }
+#if !defined(_WIN32)
+    // the replaced file's mode (an executable stays one); Windows' new file takes its folder's rules, as before
+    const fs::file_status old = fs::status(target, ec);
+    if (ok && !ec && fs::is_regular_file(old)) {
+        fs::permissions(fresh, old.permissions(), ec);
+    }
+#endif
+    if (ok) {
+        fs::rename(fresh, target, ec);
+        ok = !ec;
+    }
+    if (!ok) {
+        fs::remove(fresh, ec);
         throw std::runtime_error("cannot write " + PathForMessage(path));
     }
+}
+
+std::filesystem::path PathFromUtf8(std::string_view text)
+{
+    return std::filesystem::path(std::u8string(text.begin(), text.end()));
+}
+
+std::string PathToUtf8(const std::filesystem::path& path)
+{
+    const std::u8string text = path.u8string();
+    return std::string(text.begin(), text.end());
 }
 
 std::string Lower(std::string s)
