@@ -28,6 +28,10 @@ namespace verity::flows {
 
 inline constexpr unsigned char kBreak = 0xFF;
 
+// `n` random bytes (a WebSocket key or mask), and RFC 4648 base64 with padding.
+std::string RandomBytes(std::size_t n);
+std::string Base64(std::string_view bytes);
+
 // Packets.h / Playercommand.h
 inline constexpr int OP_SECURITY = 1;
 inline constexpr int AC_CONFIRM = 2;

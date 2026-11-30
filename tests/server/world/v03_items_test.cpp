@@ -1,4 +1,4 @@
-// The 0.3.29K client's item uses and the title, in the in-process world (the live twin: v03_flow.py item_types):
+// The 0.3.29K client's item uses and the title, in the in-process world (the live twin: verity-flow v03's ItemTypes):
 // A-V03-ITEMS and A-V03-TITLE.
 #include "world/Game.h"
 #include "world/Protocol.h"

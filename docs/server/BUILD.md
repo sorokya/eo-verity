@@ -72,17 +72,17 @@ More test runs, all optional:
 - **The database suite on MariaDB/MySQL.** Set `VERITY_TEST_MYSQL=host:port`, `VERITY_TEST_MYSQL_USER` and
   `VERITY_TEST_MYSQL_PASSWORD`. Each test creates and drops its own database, so use a throwaway server. Without these
   variables, the mysql half of the suite is skipped.
-- **The listener smoke test.** Run `python -I server/tools/smoke_listeners.py --exe <verity-server> --root <server
-  folder>`. It starts the built server once per listener combination (and with `--mysql`, once on MariaDB), on
-  127.0.0.1 only. It checks:
+- **The listener smoke test.** Run `verity-flow listeners --exe <verity-server> --root <server folder>`. It starts the built server once per listener combination (and with `--mysql`, once on MariaDB), on
+  127.0.0.1 only. With `--dbtool <verity-dbtool>`, a folder without `data/endless_db.sqlite` gets one for the run,
+  removed afterwards (`verity-check --root` runs it that way). It checks:
   - each listener's init reply;
   - the `status` line;
   - the documented failures for bad settings.
-- **The packet tests.** Run `python -I server/tools/packet_tests.py --exe <verity-server> --dbtool <verity-dbtool>
-  --root <server folder>`. Each file in `tests/server/packets/` scripts client packets and the server packets they
+- **The packet tests.** Run `verity-flow packets --exe <verity-server> --dbtool <verity-dbtool> --root <server folder>`
+  from the repository. Each file in `tests/server/packets/` scripts client packets and the server packets they
   must bring, on a fresh database. A file's `provenance` is `derived` (read from the original code, not yet
   trace-confirmed) or names a capture of the original server in `oracle-out/` (`--oracle DIR`); with a capture, the
-  expected bytes come from it. The format is in the script's help.
+  expected bytes come from it. The format is in `verity-flow packets --help`'s source, tools/flows/PacketTests.h.
 - **The seamless reconnect.** Run `verity-flow resume --exe <verity-server> --dbtool
   <verity-dbtool> --root <server folder>`. It covers:
   - a drop and resume, with token rotation;
@@ -93,9 +93,9 @@ More test runs, all optional:
 
   `verity-check --root` runs it.
 - **The packet fuzzer under AddressSanitizer** (SEMANTICS.md S-AV). In the deps image, `server/docker/fuzz.sh`
-  builds the `linux-clang-asan` preset and runs `server/tools/fuzz_packets.py` against it: every family and action
+  builds the `linux-clang-asan` preset and runs `verity-flow fuzz` against it: every family and action
   with boundary-length, break-byte, NUL and random data, from characters that are in the game (`--admin`: with
-  privilege 4, adding every `$` command). The usage line is at the top of the script; each fault leaves an ASan
+  privilege 4, adding every `$` command). The usage line is at the top of tools/flows/FuzzFlow.h; each fault leaves an ASan
   report and the packets before it in the output folder.
   - `--version both` (or `0.3.29`) runs a mixed server and alternates 0.0.28 and 0.3.29K connections. It adds the
     0.3 pairs before the game, the 0.3 parsers' own payloads (the 0.3 item types held, titles, lookups, captcha

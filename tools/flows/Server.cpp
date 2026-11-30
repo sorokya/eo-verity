@@ -75,6 +75,11 @@ bool Server::WaitFor(std::string_view text, Seconds timeout)
 std::string Server::Command(std::string_view line, Seconds timeout)
 {
     child_.Write(std::string(line) + "\n");
+    return ConsoleLine(timeout);
+}
+
+std::string Server::ConsoleLine(Seconds timeout)
+{
     const auto read = child_.ReadLine(Stream::Out, timeout);
     std::string answer = read.status == Status::Line ? read.line : std::string();
     while (!answer.empty() && (answer.back() == ' ' || answer.back() == '\t')) {
@@ -112,6 +117,11 @@ void Server::Drain()
          read = child_.ReadLine(Stream::Err, Seconds(0))) {
         log_.push_back(read.line);
     }
+}
+
+std::optional<int> Server::Exited()
+{
+    return child_.Wait(Seconds(0));
 }
 
 std::pair<int, std::string> Server::Finish(Seconds timeout)

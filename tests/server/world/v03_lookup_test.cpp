@@ -1,4 +1,4 @@
-// #item and #npc, in the in-process world (the live twin: v03_flow.py admin_lookup): A-V03-PAIRS's S7, ADMIN
+// #item and #npc, in the in-process world (the live twin: verity-flow v03's AdminLookup): A-V03-PAIRS's S7, ADMIN
 // CONFIRM with what only the server knows, from a drop file the test writes (pub/dtd001.edf, Npcvalues.cpp).
 #include "world/Game.h"
 #include "world/Protocol.h"

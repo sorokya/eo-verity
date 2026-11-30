@@ -41,6 +41,11 @@ public:
     std::pair<int, std::string> Finish(Seconds timeout = Seconds(60));
     // Reads the log lines it has written so far, without waiting for more; log() then holds them.
     void Drain();
+    // The next line on its console (stdout) without sending anything, as a command's second line; empty when none
+    // comes within `timeout`.
+    std::string ConsoleLine(Seconds timeout = Seconds(60));
+    // Its exit code once it has ended (a crash, say), without waiting; none while it runs.
+    std::optional<int> Exited();
 
     // Its log lines read so far (by WaitFor and Drain, and all of them once it has ended), without their ends.
     const std::vector<std::string>& log() const { return log_; }
