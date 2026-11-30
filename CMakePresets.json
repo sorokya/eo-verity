@@ -224,7 +224,10 @@
     { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "output": { "outputOnFailure": true } },
     { "name": "windows-msvc-release", "configurePreset": "windows-msvc-release", "output": { "outputOnFailure": true } },
     { "name": "windows-clang-hooks", "configurePreset": "windows-clang-hooks", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang-asan", "configurePreset": "windows-clang-asan", "output": { "outputOnFailure": true } },
+    {
+      "name": "windows-clang-asan", "configurePreset": "windows-clang-asan", "output": { "outputOnFailure": true },
+      "environment": { "PATH": "${sourceDir}/build/windows-clang-asan/asan-runtime;$penv{PATH}" }
+    },
     { "name": "windows-clang-ubsan", "configurePreset": "windows-clang-ubsan", "output": { "outputOnFailure": true } },
     { "name": "windows-mingw-gcc", "configurePreset": "windows-mingw-gcc", "output": { "outputOnFailure": true } },
     { "name": "windows-mingw-gcc-release", "configurePreset": "windows-mingw-gcc-release", "output": { "outputOnFailure": true } },

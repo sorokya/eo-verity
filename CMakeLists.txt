@@ -105,3 +105,6 @@ endif()
 if(VERITY_BUILD_CLIENT)
     add_subdirectory(client)
 endif()
+
+# The clang-cl ASan build: its runtime beside every program (cmake/VeritySanitizers.cmake).
+verity_copy_asan_runtime()
