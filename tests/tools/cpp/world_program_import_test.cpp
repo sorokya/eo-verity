@@ -464,6 +464,23 @@ TEST_F(ImportTest, ANewFolderInsideTheBaseIsRefused)
     EXPECT_EQ(Names(base), before);
 }
 
+// Maps = past the original's map ids: EOSERV itself would make a Map for every id (world.cpp:424-430), billions for a
+// typo. The import takes the REOSERV path's bound and says so.
+TEST_F(ImportTest, MapsPastTheOriginalsIdsAreClamped)
+{
+    Source();
+    Write("config.ini", ReadBytes(src / "config.ini") + "Maps = 2147483647\n");
+    const ImportRun run = RunImport({"--accept-loss"});
+    EXPECT_EQ(run.code, 0) << run.err;
+    const std::vector<Json> clamped = Issues(run.Report(), "value_clamped");
+    const auto maps =
+        std::find_if(clamped.begin(), clamped.end(), [](const Json& issue) { return issue["key"].Str() == "Maps"; });
+    ASSERT_NE(maps, clamped.end());
+    EXPECT_EQ((*maps)["value"].Int(), 2147483647);
+    EXPECT_EQ((*maps)["used"].Int(), 64008);
+    EXPECT_EQ(Counts(run.Report(), "maps")[0], 64008);
+}
+
 TEST_F(ImportTest, TheNewFolder)
 {
     Source();

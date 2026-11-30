@@ -45,6 +45,10 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// The last map id the import writes: the original names a map with five digits (maps/NNNNN.emf). Its two-byte field
+// ends sooner (FieldMax(2)), and both bounds apply.
+inline constexpr std::int64_t kLastMapId = 99999;
+
 // The folder of the client files a site carries (assets --overlay).
 inline constexpr const char* kOverlay = "client-overlay";
 

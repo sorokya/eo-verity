@@ -1082,7 +1082,12 @@ void EoservImport::convertPubs()
 void EoservImport::convertMaps()
 {
     const fs::path folder = pathOf("MapDir");
-    const std::int64_t count = ToInt(setting("Maps"));
+    // EOSERV makes a Map for every id up to Maps (world.cpp:424-430), so a huge value is a typo it cannot start with.
+    // The original's map ids end where the REOSERV path's do: five digits in the file's name, two bytes on the wire.
+    const std::int64_t given = ToInt(setting("Maps"));
+    const std::string file = config_->Where("Maps");
+    const std::int64_t count = clamp(given, 2, "Maps", file.empty() ? "config.ini" : file, "Maps",
+                                     std::min<std::int64_t>(given, 0), kLastMapId);
     mapCount_ = std::max<std::int64_t>(count, 0);
     for (std::int64_t id = 1; id <= count; ++id) {
         char name[32];
