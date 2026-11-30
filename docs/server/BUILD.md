@@ -137,11 +137,11 @@ top-level `CMakeLists.txt` forces the server off under Emscripten.
 
 The quick check a developer runs while working, from a fresh clone: the server half of `verity-test`
 (tools/test/ServerHalf.h). It configures and builds the primary preset once (windows-clang, linux-clang elsewhere),
-runs ctest on it, then the Python tests that remain (`server/tools/test_*.py`). About 50 s on a built tree; a first
-build adds the compile. It needs `VCPKG_ROOT` and the toolchain of "Requirements", and nothing else: no game data, no
-archive, no network, no port. The only processes it starts are the build's own two programs, on temporary folders
-(`server/tools/test_programs.py`): verity-dbtool's init, import, export and verify, and verity-server making logs/ and
-stopping at its settings before it opens a port. The half's last line is `server: OK (<seconds> s)` or
+and runs ctest on it. About 50 s on a built tree; a first build adds the compile. It needs `VCPKG_ROOT` and the
+toolchain of "Requirements", and nothing else: no game data, no archive, no network, no port. The only processes it
+starts are the build's own programs, on temporary folders (`programs_tests`, tests/server/app/programs_test.cpp):
+verity-dbtool's init, import, export and verify, and verity-server making logs/ and stopping at its settings before it
+opens a port. The half's last line is `server: OK (<seconds> s)` or
 `server: FAILED: <step>`.
 
 - `world_tests` is its core: the whole server in the test process (tests/server/world). TGUI is built as the server

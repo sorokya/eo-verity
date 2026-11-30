@@ -97,16 +97,11 @@ TEST(ServerHalf, TheOptions)
 TEST(ServerHalf, ListPrintsWhatWouldRun)
 {
     verity::tools::test::Folder folder;
-    folder.write("server/tools/test_b.py", "");
-    folder.write("server/tools/test_a.py", "");
-    folder.write("server/tools/helper.py", "");
     std::string out;
     const HalfRun run{{"--list", "--preset", "p"}, folder.path(), [&](std::string_view text) { out.append(text); }};
-    EXPECT_EQ(server::RunServerHalf(run, "py"), 0);
+    EXPECT_EQ(server::RunServerHalf(run), 0);
     EXPECT_EQ(out, "build: cmake --preset p; cmake --build --preset p\n"
-                   "ctest --preset p -E '^(Listeners|Proxies|SocketFixture|ConsoleDeathTest)\\.'\n"
-                   "python -I server/tools/test_a.py\n"
-                   "python -I server/tools/test_b.py\n");
+                   "ctest --preset p -E '^(Listeners|Proxies|SocketFixture|ConsoleDeathTest)\\.'\n");
 }
 
 TEST(ClientHalf, UnittestAndDoctestSkipsReachTheSummary)
