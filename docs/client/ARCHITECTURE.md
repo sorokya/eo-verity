@@ -84,7 +84,7 @@ waited for the disk; no game code changed.
   count but large in bytes (the bitmaps are uncompressed); a pack's slices are the brotli-class ratio of the whole
   file (128.05 MB of bitmaps in 11.72 MB of packs) and still addressable one by one.
 - **Start-up packs.** The bitmaps and lazy files the original asks for before its menu, and from the menu into the
-  game, were recorded once (`client/tools/learn_startup.py` from a measured session's `verityAskedLog`, kept in
+  game, were recorded once (`verity-clientdev learn-startup` from a measured session's `verityAskedLog`, kept in
   `client/tools/startup-assets.json`); the asset step writes each set as one file (`assets/verity/startup/menu.pack`,
   `game.pack`, the items' plain bytes, sent brotli-compressed whole: a fifth smaller than the items compressed one by
   one). The menu set comes with the start-up files and the game set as soon as the game runs, so the game does not
@@ -170,9 +170,10 @@ glyphs with GDI's advances and underline. Arial's smoothing is the named `TextQu
 
 `TClientSocket` keeps Delphi 5's non-blocking event order (connect, read, disconnect, error) over a transport: TCP
 natively, a WebSocket in the browser carrying the same bytes to the server's listener. Every non-release build
-refuses port 8078 and any host that is not loopback (`ConnectionGuard`). The play build (`build.py web --config Release
---play-lan`, CMake option `VERITY_GUARD_ALLOW_LAN`) also dials a private or link-local IPv4 literal, so a phone on the
-same network reaches a server bound to this machine's LAN address; host names, public addresses and 8078 stay refused.
+refuses port 8078 and any host that is not loopback (`ConnectionGuard`). The play build (`verity-clientdev build web
+--config Release --play-lan`, CMake option `VERITY_GUARD_ALLOW_LAN`) also dials a private or link-local IPv4 literal, so
+a phone on the same network reaches a server bound to this machine's LAN address; host names, public addresses and 8078
+stay refused.
 
 On a touch device (coarse pointer) `client/web/verity-touch.js` brings up the on-screen keyboard through a hidden
 text field when one of the game's text boxes takes the focus (the program sends them, `client/web_hooks/EditFocus.cpp`)
@@ -204,6 +205,10 @@ the choice as `Module.verityDrawRate` and keeps it in localStorage.
 Emscripten 7.0.1, `-sJSPI`, `-fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0` (exnref), SDL3 3.4.2 port. Native: clang-cl
 (LLVM 23.1.5) for 32-bit x86 (the original's ILP32 data model, SEMANTICS.md #21) with the MSVC libraries, SDL3 3.4.2
 built from the same archive the port pins, `VERITY_SANITIZE="address;undefined"` for ASan+UBSan.
-`python -I client/tools/build.py web|native` builds with every process at Idle priority.
+`verity-clientdev build web|native` builds with every process at Idle priority.
 
-The web Release build (and the play build) is optimised for size, `-Oz` at compile and link (`build.py --opt O3|Os` for another level). Measured on the same source, Nov 26: the wasm is 1.998 MB against 2.530 MB at `-O3` (469 KB against 522 KB with brotli, 613 KB against 711 KB with gzip); walking in game (`flows/perf.steps`, 20 s at each CPU throttle) the main thread's script share was 1.6%, 5.6% and 9.9% at 1x, 4x and 6x against 1.9%, 5.1% and 8.9%, and the game made 6.0, 5.0 and 5.4 frames a second against 5.6, 5.6 and 2.9: the same speed within run-to-run noise.
+The web Release build (and the play build) is optimised for size, `-Oz` at compile and link (`verity-clientdev build
+--opt O3|Os` for another level). Measured on the same source, Nov 26: the wasm is 1.998 MB against 2.530 MB at `-O3`
+(469 KB against 522 KB with brotli, 613 KB against 711 KB with gzip); walking in game (`flows/perf.steps`, 20 s at each
+CPU throttle) the main thread's script share was 1.6%, 5.6% and 9.9% at 1x, 4x and 6x against 1.9%, 5.1% and 8.9%, and
+the game made 6.0, 5.0 and 5.4 frames a second against 5.6, 5.6 and 2.9: the same speed within run-to-run noise.

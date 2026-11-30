@@ -420,7 +420,7 @@ void AssetStep::DrawFonts(const fs::path& fontgen, const std::string& quality)
 {
     if (!IsFile(fontgen)) {
         throw AssetError(Shown(fontgen) +
-                         " not found: run `python -I client/tools/build.py native --target verity_fontgen` first");
+                         " not found: run `verity-clientdev build native --target verity_fontgen` first");
     }
     tools::RunOptions options;
     options.out = [](std::string_view piece) { std::fwrite(piece.data(), 1, piece.size(), stdout); };

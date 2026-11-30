@@ -16,14 +16,14 @@ Run them from the repository's root. The bootstrap build needs no vcpkg, Ninja o
 finds its own compiler), so it works on a fresh clone; rebuild it after a change under `tools/`. `verity-test`
 needs no game data and no browser. A first run builds the server and the client's test programs,
 then runs every test. On Windows the client's tests build natively, both game trees in one tree, test programs
-only (`build.py --client both --tests-only`). `--web` also builds them with Emscripten and runs them under node.
-They are the same tests, so nothing runs only on the web, and the client gate and the release run them anyway.
+only (`verity-clientdev build --client both --tests-only`). `--web` also builds them with Emscripten and runs them under
+node. They are the same tests, so nothing runs only on the web, and the client gate and the release run them anyway.
 Elsewhere the web build is the client's C++ suite.
 
 Measured cold on a 12-core Windows machine, at idle priority, with builds held to 4 jobs and vcpkg's binary cache
 already filled: the server half took 5 minutes and the client half 6, about 11 minutes in all. Builds use every core
-unless `VERITY_BUILD_JOBS` or `build.py --jobs` says otherwise. A later run rebuilds only what changed and takes
-about 2 minutes. The builds print as they go.
+unless `VERITY_BUILD_JOBS` or `verity-clientdev build --jobs` says otherwise. A later run rebuilds only what changed and
+takes about 2 minutes. The builds print as they go.
 
 To split a run, use `--only server` or `--only client`, and pass the client's options after `--` (`--web`,
 `--no-native`). The run ends with every skip and its reason. Green here is the floor for every change.
@@ -47,13 +47,14 @@ Next steps (each needs your own copy of data this repository never holds):
 1. **Play locally with your own 0.0.28 data.**
    1. Build the server: `cmake --preset windows-clang-release && cmake --build --preset windows-clang-release`
       (Linux: `linux-gcc-release`).
-   2. Build the page and the fonts: `python -I client/tools/build.py web --config Release` and
-      `python -I client/tools/build.py native --target verity_fontgen`.
+   2. Build the page and the fonts: `build/bootstrap/bin/verity-clientdev build web --config Release` and
+      `build/bootstrap/bin/verity-clientdev build native --target verity_fontgen`.
    3. Make the site's data: `build/windows-clang-release/client/tools/assets/verity-assets --from <your 0.0.28 client
       folder> --server 127.0.0.1:<ws port>`.
    4. Start the server and serve the page by docs/OPERATING.md, "Run".
 2. **Work on 0.3.29K.**
-   1. Build its trees: `python -I client/tools/build.py web --client 0.3.29k` (and `native --client 0.3.29k`).
+   1. Build its trees: `build/bootstrap/bin/verity-clientdev build web --client 0.3.29k` (and `native --client
+      0.3.29k`).
    2. Make its data: `build/windows-clang-release/client/tools/assets/verity-assets --version 0.3.29k --from <your
       0.0.28 client folder> --update <your 0.3.29K release folder>`.
    3. Follow docs/OPERATING.md, "Choosing a game version", for the server and site settings.
@@ -95,9 +96,9 @@ tools and tests.
 | `client/adapt/` | client features the game code calls through one ledgered line (draw rate, reconnect, prefetch, 0.3.29K fixes, others' TP) | ours |
 | `platform/` | VCL, TDx/DirectX, Win32, Winsock stand-ins over SDL3 and the browser | ours |
 | `client/web/` | the page: loader, touch, controls, settings, presentation, service worker | ours |
-| `client/tools/` | `build.py`, `check.py`, `source_diff.py`; `assets/` (verity-assets, verity-soundfont, verity-egfpatch) | ours |
+| `client/tools/` | `assets/` (verity-assets, verity-soundfont, verity-egfpatch) | ours |
 | `presets/0.0.28/`, `presets/0.3.29k/` | drop-in server fragment and site files per client version | ours |
-| `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
+| `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/client/` (verity-clientdev: the client's build, gate, ledger and generators), `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
 | `tests/e2e/` | the browser harness: `client.mjs`, `mobile.mjs`, `tests/e2e/flows/*.steps`, `tests/e2e/unit/*.test.mjs` | ours |
 | `tests/tools/` | the world tool's tests (`tests/tools/cpp/`, and `test_worldtool.py` on the built program), the migration test's and the repository tools' Python tests | ours |
@@ -123,8 +124,8 @@ What changes together:
 | server build | `cmake --preset windows-clang` (or `linux-clang`, `-release` for operators), `cmake --build --preset ...`, `ctest --preset ...` | vcpkg (`VCPKG_ROOT`) |
 | server gate | `build/windows-tools/tools/check/verity-check --quick` (one compiler; built by the `windows-tools` preset, docs/server/BUILD.md "The check gate"), without `--quick` every compiler of the OS, `--sanitizers` adds ASan and UBSan, `--tidy` | tools; the ledger step needs the archived GameServer source |
 | server live stages | `verity-check --root <server folder>` (`--no-fuzz` leaves out the fuzzer's short run, about twelve minutes) | a server folder with the game's data |
-| client build | `python -I client/tools/build.py native|web [--client 0.3.29k] [--config Release] [--sanitize]` | LLVM, Visual Studio (native); emsdk (web) |
-| client gate | `python -I client/tools/check.py [--only a,b] [--skip a,b]` | tools; inventory, ledger and compat need outside inputs |
+| client build | `build/bootstrap/bin/verity-clientdev build native|web [--client 0.3.29k] [--config Release] [--sanitize]` | LLVM, Visual Studio (native); emsdk (web) |
+| client gate | `build/bootstrap/bin/verity-clientdev check [--only a,b] [--skip a,b]` | tools; inventory, ledger and compat need outside inputs |
 | release | `build/windows-tools/tools/release/verity-release [--no-linux]` (built by the `windows-tools` preset), then `--verify PACKAGE...` | Docker for the Linux package |
 
 The first configure of a server preset builds the vcpkg dependencies, which takes a long time. After that a Debug
@@ -153,10 +154,10 @@ never a pass for the thing skipped: a change to an original-derived tree is not 
 
 1. **Prefer not to.** Put new behaviour in our code (`client/adapt/`, `server/src/v03/`, the stand-ins) and call it
    from the smallest change that can call it: often one line.
-2. **Ledger every hunk.** Client: `python -I client/tools/source_diff.py --archive <GameClient/src> --record
-   A0NN=<file>` (`--tree game-0.3.29k` for K), then add the `| A0NN | ...` row to `docs/client/ADAPTATIONS.md`.
-   Server: add the hunk under `@@ <file> <id>` to `docs/server/adaptations.ledger` and the row to
-   `docs/server/ADAPTATIONS.md`. A row says what, why (what forces it), original vs new, and its test.
+2. **Ledger every hunk.** Client: `build/bootstrap/bin/verity-clientdev ledger --archive <GameClient/src> --record
+   A0NN=<file>` (`--tree game-0.3.29k` for K), then add the `| A0NN | ...` row to `docs/client/ADAPTATIONS.md`. Server:
+   add the hunk under `@@ <file> <id>` to `docs/server/adaptations.ledger` and the row to `docs/server/ADAPTATIONS.md`.
+   A row says what, why (what forces it), original vs new, and its test.
 3. **Mark the evidence.** Every claim about the original, in docs and comments: **[code]** (with file and function),
    **[notes]** (the published patch notes), or **[inferred]** (our reading, proved by neither). See
    `docs/VERSIONS_PLAN.md`, "Evidence marks".
@@ -199,7 +200,7 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
   - The script goes in `tests/server/packets/v03_pairs.json` (`verity-flow packets`, tools/flows/PacketTests.cpp).
   - Add the pair to the fuzzer (`verity-flow fuzz`, tools/flows/FuzzFlow.cpp) and to `docs/VERSIONS_PLAN.md`, section 2.
 - **A client adaptation.** Follow A029:
-  - one added line in `client/game-0.3.29k/Ctrl_game.cpp`, recorded with `source_diff.py --record`;
+  - one added line in `client/game-0.3.29k/Ctrl_game.cpp`, recorded with `verity-clientdev ledger --record`;
   - its row in `docs/client/ADAPTATIONS.md`;
   - its test in `tests/client/game/HunkTest03.cpp`;
   - its line in `docs/client/TEST_COVERAGE.md`.

@@ -37,8 +37,9 @@ using std::string; // NOLINT(google-global-names-in-headers)
 #define USERES(file_name)
 #define USELIB(file_name)
 // USEFORM declared the form class and its global pointer, which is how the project file can name TMainForm without
-// including its header; here it also declares the form's CreateFormOf, which dfm2cpp.py generates. The client's
-// form is declared `struct TMainForm`, and the class key must match it (it is part of the MSVC-ABI symbol names).
+// including its header; here it also declares the form's CreateFormOf, which verity-clientdev dfm2cpp generates. The
+// client's form is declared `struct TMainForm`, and the class key must match it (it is part of the MSVC-ABI symbol
+// names).
 #define USEFORM(file_name, form_name)                                                                                  \
     struct T##form_name;                                                                                               \
     extern T##form_name* form_name;                                                                                    \

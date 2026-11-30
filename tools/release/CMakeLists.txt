@@ -6,6 +6,9 @@ find_package(LibLZMA REQUIRED)
 add_library(verity_release STATIC Archive.cpp Release.cpp Fonts.cpp FontCompare.cpp)
 target_include_directories(verity_release PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(verity_release PUBLIC verity_toollib PRIVATE ZLIB::ZLIB LibLZMA::LibLZMA)
+# the client's page and fonts are built by verity-clientdev build
+target_compile_definitions(verity_release PRIVATE VERITY_CLIENTDEV_PROGRAM="$<TARGET_FILE:verity-clientdev>")
+add_dependencies(verity_release verity-clientdev)
 verity_strict_warnings(verity_release)
 verity_semantics(verity_release)
 

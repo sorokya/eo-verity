@@ -7,8 +7,8 @@ set(VERITY_SDL3_SHA512
 
 add_library(verity_sdl3 INTERFACE)
 
-# OFF (build.py --tests-only): no SDL3 is fetched or configured, and only the targets that need none can be built,
-# the unit test programs among them. A tree configured so never builds the game's executables.
+# OFF (verity-clientdev build --tests-only): no SDL3 is fetched or configured, and only the targets that need none can
+# be built, the unit test programs among them. A tree configured so never builds the game's executables.
 option(VERITY_SDL3 "Fetch and build SDL3 (OFF: the unit test programs only)" ON)
 
 if(NOT VERITY_SDL3)

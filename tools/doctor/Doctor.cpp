@@ -31,7 +31,7 @@ constexpr const char* kBrowsers[] = {
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
 };
-// The vcvars32.bat files client/tools/build.py tries when VERITY_VCVARS is not set.
+// The vcvars32.bat files verity-clientdev build tries when VERITY_VCVARS is not set.
 constexpr const char* kVcvars[] = {
     "C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvars32.bat",
     "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Auxiliary/Build/vcvars32.bat",

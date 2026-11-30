@@ -35,9 +35,8 @@
       ]
     },
     "tools": {
-      "description": "The host tools' library and the tools on it (tools/): SHA-256 (libsodium), TOML (toml++), zlib and brotli for the assets and the release packages, liblzma for the release's font sources, SQLite for the live flows",
+      "description": "The host tools' library and the tools on it (tools/): TOML (toml++), zlib and brotli for the assets and the release packages, liblzma for the release's font sources, SQLite for the live flows",
       "dependencies": [
-        "libsodium",
         "tomlplusplus",
         "zlib",
         "brotli",

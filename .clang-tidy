@@ -1,5 +1,6 @@
 ---
-# New code only (check.py --tidy passes compat/, server/ outside src/game, tests/). The ported units are never tidied.
+# New code only (verity-clientdev check --tidy passes compat/, server/ outside src/game, tests/). The ported units are
+# never tidied.
 Checks: >
   -*,
   bugprone-*,

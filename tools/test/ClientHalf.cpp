@@ -178,13 +178,8 @@ public:
 
     int Tools()
     {
-        for (const fs::path& folder : {fs::path("tests") / "client" / "tools", fs::path("tests") / "tools"}) {
-            const int code = Run({python_, "-I", "-m", "unittest", "discover", "-v", "-s", Utf8(Preferred(folder))});
-            if (code != 0) {
-                return code;
-            }
-        }
-        return 0;
+        return Run(
+            {python_, "-I", "-m", "unittest", "discover", "-v", "-s", Utf8(Preferred(fs::path("tests") / "tools"))});
     }
 
     int Page()
@@ -259,9 +254,7 @@ private:
 
     int BuildAndTest(const std::string& platform)
     {
-        std::vector<std::string> build{
-            python_, "-I",          Utf8(Preferred(fs::path("client") / "tools" / "build.py")), platform, "--client",
-            "both",  "--tests-only"};
+        std::vector<std::string> build{VERITY_CLIENTDEV_PROGRAM, "build", platform, "--client", "both", "--tests-only"};
         for (const char* target : kTestTargets) {
             build.insert(build.end(), {"--target", target});
         }
@@ -291,7 +284,7 @@ private:
             }
             return 0;
         }
-        // build.py lists the folders the tree's programs need on PATH (the ASan runtime DLL).
+        // The build lists the folders the tree's programs need on PATH (the ASan runtime DLL).
         tools::Environment env = env_;
         std::string path;
         for (const std::string& line : tools::SplitLines(tools::ReadFile(tests.parent_path() / "runtime_path.txt"))) {

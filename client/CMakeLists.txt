@@ -1,4 +1,4 @@
-# eo-verity client. Builds on its own (`cmake -S client -B build/client-...`, through client/tools/build.py).
+# eo-verity client. Builds on its own (`cmake -S client -B build/client-...`, through verity-clientdev build).
 cmake_minimum_required(VERSION 3.28)
 # EO Verity's version: the repository's VERSION file, its one source (the root CMakeLists.txt reads the same file).
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../VERSION" VERITY_VERSION LIMIT_COUNT 1)
@@ -33,21 +33,34 @@ endif()
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../platform ${CMAKE_CURRENT_BINARY_DIR}/platform)
 
+# Each game tree's TMainForm.dfm becomes the code that creates the form: verity-clientdev dfm2cpp, the program
+# verity-clientdev build passes itself as (tools/client). A configure without it looks for it on PATH.
+set(VERITY_CLIENT_TOOL "" CACHE FILEPATH "verity-clientdev, which turns each game tree's TMainForm.dfm into code")
+function(verity_form_source tree output)
+    if(NOT VERITY_CLIENT_TOOL)
+        find_program(VERITY_CLIENT_TOOL_FOUND verity-clientdev)
+        if(NOT VERITY_CLIENT_TOOL_FOUND)
+            message(FATAL_ERROR "verity-clientdev is needed for ${tree}/TMainForm.dfm: build the client through "
+                "verity-clientdev build, or set VERITY_CLIENT_TOOL")
+        endif()
+        set(VERITY_CLIENT_TOOL "${VERITY_CLIENT_TOOL_FOUND}" CACHE FILEPATH "" FORCE)
+    endif()
+    get_filename_component(_folder "${output}" DIRECTORY)
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_folder}"
+        COMMAND "${VERITY_CLIENT_TOOL}" dfm2cpp "${tree}/TMainForm.dfm" Tmainform.h "${output}"
+        DEPENDS "${tree}/TMainForm.dfm" "${VERITY_CLIENT_TOOL}"
+        COMMENT "Generating the TMainForm components from ${tree}/TMainForm.dfm"
+        VERBATIM)
+endfunction()
+
 # The 0.0.28 game units, as they are in client/game (each change from the archive is in docs/client/ADAPTATIONS.md).
 option(VERITY_CLIENT_GAME "Build the game units" ON)
 if(VERITY_CLIENT_GAME)
     file(GLOB VERITY_GAME_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/game/*.cpp")
-    # TMainForm.dfm becomes the code that creates the form (platform/tools/dfm2cpp.py).
-    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(VERITY_FORM_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/TMainForm_dfm.cpp")
-    add_custom_command(
-        OUTPUT "${VERITY_FORM_SOURCE}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
-        COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_LIST_DIR}/../platform/tools/dfm2cpp.py"
-            "${CMAKE_CURRENT_LIST_DIR}/game/TMainForm.dfm" Tmainform.h "${VERITY_FORM_SOURCE}"
-        DEPENDS "${CMAKE_CURRENT_LIST_DIR}/game/TMainForm.dfm" "${CMAKE_CURRENT_LIST_DIR}/../platform/tools/dfm2cpp.py"
-        COMMENT "Generating the TMainForm components from TMainForm.dfm"
-        VERBATIM)
+    verity_form_source("${CMAKE_CURRENT_LIST_DIR}/game" "${VERITY_FORM_SOURCE}")
     # client/adapt: what the port adds on top of the game units (each use from a game unit is a recorded hunk).
     file(GLOB VERITY_ADAPT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/adapt/*.cpp")
     add_library(verity_game STATIC ${VERITY_GAME_SOURCES} ${VERITY_ADAPT_SOURCES} "${VERITY_FORM_SOURCE}")
@@ -131,16 +144,8 @@ option(VERITY_CLIENT_GAME_0329K "Build the 0.3.29K game units" OFF)
 if(VERITY_CLIENT_GAME_0329K)
     set(_verity_tree "${CMAKE_CURRENT_LIST_DIR}/game-0.3.29k")
     file(GLOB VERITY_GAME_0329K_SOURCES CONFIGURE_DEPENDS "${_verity_tree}/*.cpp")
-    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(VERITY_FORM_0329K_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated-0.3.29k/TMainForm_dfm.cpp")
-    add_custom_command(
-        OUTPUT "${VERITY_FORM_0329K_SOURCE}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated-0.3.29k"
-        COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_LIST_DIR}/../platform/tools/dfm2cpp.py"
-            "${_verity_tree}/TMainForm.dfm" Tmainform.h "${VERITY_FORM_0329K_SOURCE}"
-        DEPENDS "${_verity_tree}/TMainForm.dfm" "${CMAKE_CURRENT_LIST_DIR}/../platform/tools/dfm2cpp.py"
-        COMMENT "Generating the 0.3.29K TMainForm components from TMainForm.dfm"
-        VERBATIM)
+    verity_form_source("${_verity_tree}" "${VERITY_FORM_0329K_SOURCE}")
     file(GLOB VERITY_ADAPT_0329K_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/adapt/*.cpp")
     # platform/src/legacy-0.3: what the 0.3 units use of Win32 beyond the 0.0.28 client's (verity_legacy_03.h).
     add_library(verity_game_0329k STATIC ${VERITY_GAME_0329K_SOURCES} ${VERITY_ADAPT_0329K_SOURCES}

@@ -1,7 +1,7 @@
-// An operator's private server, played through the operator release build (build.py web --operator) on this machine
-// only: the site has its own host name (game.verity.test, which the browser resolves to 127.0.0.1; nothing is looked
-// up) and serves the page over https with a self-signed certificate (lib/tls.mjs, under out/). Three sessions of
-// client.mjs, each with a game server of its own on a port the OS assigns:
+// An operator's private server, played through the operator release build (verity-clientdev build web --operator) on
+// this machine only: the site has its own host name (game.verity.test, which the browser resolves to 127.0.0.1; nothing
+// is looked up) and serves the page over https with a self-signed certificate (lib/tls.mjs, under out/). Three sessions
+// of client.mjs, each with a game server of its own on a port the OS assigns:
 //   1. wss direct: the game server's own TLS listener (wss_enabled, the same certificate), path "/". The page, being
 //      https, dials wss://game.verity.test:PORT/ and enters the game.
 //   2. proxy path: a path-routing proxy ending TLS (lib/proxy.mjs, as nginx or Caddy would) forwards /game to the

@@ -5,7 +5,7 @@
 //   eo-verity-VERSION-server-linux-x64.tar.gz  verity-server, verity-dbtool, verity-worldtool
 //   (server/docker/Dockerfile,
 //                                              stage release-bin)
-//   eo-verity-VERSION-web.zip                  the operator release of the page (client/tools/build.py web
+//   eo-verity-VERSION-web.zip                  the operator release of the page (verity-clientdev build web
 //                                              --operator): site/ the 0.0.28 client's, site-0.3.29k/ the 0.3.29K
 //                                              client's, each a whole page
 //   eo-verity-VERSION-tools-windows-x64.zip    the world tool and the asset step (verity-worldtool, verity-assets,

@@ -7,9 +7,9 @@ original's toolchain, and by Microsoft's documentation where Windows 11 differs 
 ## The probe
 
 - Source: [client/tools/timing_probe/TimingProbe.cpp](../../client/tools/timing_probe/TimingProbe.cpp).
-- Build: [client/tools/timing_probe/build.py](../../client/tools/timing_probe/build.py). It uses C++Builder 5 Update 1's
-  command-line `bcc32` and `ilink32` (C:/Borland/CBuilder5UP1), with the original project's flags, start-up objects
-  and libraries from `GameClient/src/Endless.mak`:
+- Build: `verity-clientdev timing-probe build` ([tools/client/TimingProbe.cpp](../../tools/client/TimingProbe.cpp)). It
+  uses C++Builder 5 Update 1's command-line `bcc32` and `ilink32` (C:/Borland/CBuilder5UP1), with the original project's
+  flags, start-up objects and libraries from `GameClient/src/Endless.mak`:
   - compile: `-O2 -vi -tWM`, `NO_STRICT`;
   - link: `-Tpe -aa -c -Gn`, `c0w32.obj memmgr.lib sysinit.obj`, then `vcl50.lib cp32mt.lib import32.lib`.
   No IDE and no registry changes.
@@ -31,13 +31,13 @@ original's toolchain, and by Microsoft's documentation where Windows 11 differs 
   - as is;
   - with `optout`: before the phases it calls `SetProcessInformation(ProcessPowerThrottling)` to turn off Windows 11's
     timer-resolution throttling of invisible processes (below), so its `timeBeginPeriod` holds as on XP.
-- Commands:
+- Commands (verity-clientdev is in build/bootstrap/bin):
 
 ```
-python -I client/tools/timing_probe/build.py
+verity-clientdev timing-probe build
 TimingProbe.exe 30 out/timing_probe/default.txt
 TimingProbe.exe 30 out/timing_probe/optout.txt optout
-python -I client/tools/timing_probe/analyze.py out/timing_probe/default.txt out/timing_probe/optout.txt --markdown
+verity-clientdev timing-probe analyze out/timing_probe/default.txt out/timing_probe/optout.txt --markdown
 ```
 
 ## Results (Windows 11, build 10.0.26200, November 24 2026)

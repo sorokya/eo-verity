@@ -25,7 +25,7 @@ tools package) or is only used to build or test it.
 | Boost (Asio, Beast, and their Boost dependencies) | vcpkg (`vcpkg.json`, feature `server`) | Boost Software License 1.0 | yes, compiled into the server |
 | Boost.MySQL (the MariaDB/MySQL backend; no MariaDB or MySQL client library is linked) | vcpkg, feature `mysql` | Boost Software License 1.0 | yes, compiled into the server |
 | SQLite 3 | vcpkg, feature `server` | public domain | yes, compiled into the server and `verity-dbtool` |
-| libsodium (Argon2id password hashing; SHA-256 in the host tools) | vcpkg, features `server` and `tools` | ISC | yes, compiled into the server and `verity-dbtool` |
+| libsodium (Argon2id password hashing) | vcpkg, features `server` and `tools` | ISC | yes, compiled into the server and `verity-dbtool` |
 | toml++ 3.4.0 (`tomlplusplus`, Mark Gillard: REOSERV's `config/Config.toml`) | vcpkg, feature `tools` | MIT | yes, compiled into `verity-dbtool` |
 | zlib 1.4 (Jean-loup Gailly and Mark Adler) | vcpkg, feature `tools` | zlib | listed for the host tools' asset programs; nothing links it yet |
 | Brotli 1.2.1 (Google) | vcpkg, feature `tools` | MIT | listed for the host tools' asset programs; nothing links it yet |

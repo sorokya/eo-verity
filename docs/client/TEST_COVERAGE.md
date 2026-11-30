@@ -1,12 +1,12 @@
 # Client test coverage
 
 Each row of ADAPTATIONS.md and each client item of CHANGELOG.md, with the in-process test that covers it: the file
-and the start of the test case's name (doctest `-tc="<start>*"`, `node --test --test-name-pattern`, or the Python
-method). **gate**: only a browser flow can prove it (the e2e named in ADAPTATIONS.md); **none**: nothing observable
-changes, and the build proves it.
+and the start of the test case's name (doctest `-tc="<start>*"`, `node --test --test-name-pattern`, or the GoogleTest
+name, `--gtest_filter`). **gate**: only a browser flow can prove it (the e2e named in ADAPTATIONS.md); **none**: nothing
+observable changes, and the build proves it.
 
 Files: `G/` tests/client/game, `L/` tests/client/legacy, `R/` tests/client/res, `N/` tests/client/net,
-`A/` tests/client/audio, `T/` tests/client/tools, `U/` tests/e2e/unit (`.test.mjs` left out).
+`A/` tests/client/audio, `T/` tools/client/tests (devtools_tests), `U/` tests/e2e/unit (`.test.mjs` left out).
 Programs: `g` client_game_tests, `k` client_game_tests_0329k, `c` client_tests.
 
 ## Game-code hunks
@@ -48,7 +48,7 @@ Programs: `g` client_game_tests, `k` client_game_tests_0329k, `c` client_tests.
 | A024 | gate: the returns end draw and inventory functions run from the game's forms (K start-up e2e) |
 | A025 | none: a cast where the stand-in's handle type differs; the K build |
 | A026 | none: `class` to `struct` for the MSVC ABI's name; the K native link |
-| A027 | G/MenuTest03.cpp (k) "K's window menu: ..."; T/test_dfm2cpp.py "...oncreate_runs_last" |
+| A027 | G/MenuTest03.cpp (k) "K's window menu: ..."; T/dfm_test.cpp `ClientDevDfm.EventsBindToFormMethodsAndOnCreateRunsLast` |
 | A028 | G/PubTest.cpp (k) "Pub files: the npc file..." (saved in pub/, read back); the separator: gate (*) |
 | A029 | G/HunkTest03.cpp (k) "A029: the player menu names no player until one is opened..." |
 | A030 | G/FixesTest03.cpp (k) "A030 npcBalloonQueue: on, ..." and "A030 npcBalloonQueue: off, ..." |
@@ -57,7 +57,7 @@ Programs: `g` client_game_tests, `k` client_game_tests_0329k, `c` client_tests.
 | A033 | G/FixesTest03.cpp (k) "A033 fkeySpellFallback: ..." (through `UseHotkey` and `UseSlot`) |
 | A034 | G/FixesTest03.cpp (k) "A034 spellIconUntilCast: ..." (`IsTargetIconShown` through `UseSpell`, `Tick`, `CancelCast`); the draw: gate |
 | A035 | G/FixesTest03.cpp (k) "A035: the others' TP shows ..."; the dispatch line: gate |
-| No Forte | T/test_k_font_faces.py `test_forte_is_named_only_in_the_face_mapping` and the two before it |
+| No Forte | T/font_faces_test.cpp `ClientDevKFontFaces.*` |
 
 (*) Windows also opens `.\pub\dtn001.enf` as `pub/dtn001.enf`, natively and in node's NODERAWFS, so only the
 browser's file system shows the old separator failing (k-mobile-controls.steps).
@@ -68,7 +68,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | --- | --- |
 | DirectDraw (TDx) | L/LegacyTest.cpp (c) "BltFast draws nothing...", "Lock exposes..."; gfx/BlitTest.cpp |
 | Desktop and frame | L/LegacyTest.cpp (c) "A 640 x 500 single-border window has a 640 x 480 client area..." |
-| GDI text | gdi_oracle/GdiOracle.cpp (client_gdi_oracle, check.py's native stage) |
+| GDI text | gdi_oracle/GdiOracle.cpp (client_gdi_oracle, verity-clientdev check's native stage) |
 | DirectMusic | A/AudioTest.cpp (c) "MIDI length follows the tempo map" and the three after it |
 | gm.dls | A/AudioTest.cpp (c) "A DLS collection becomes a SoundFont..."; "Windows' gm.dls converts..." |
 | DirectSound | A/AudioTest.cpp (c) "A wave decodes...", "DirectSound volume is an attenuation..." |
@@ -81,7 +81,7 @@ browser's file system shows the old separator failing (k-mobile-controls.steps).
 | Chat log stdio | G/SweepTest.cpp (g) "A-STDIO: the chat log drops its lines when its file cannot be opened" |
 | timeSetEvent | L/LegacyTest.cpp (c) "Multimedia ticks are owed per interval..." and the key-poll cases after it |
 | TTimer | L/LegacyTest.cpp (c) "Timer rates are the ones XP ran..." |
-| Form creation | T/test_dfm2cpp.py `test_events_bind_to_form_methods_and_oncreate_runs_last` |
+| Form creation | T/dfm_test.cpp `ClientDevDfm.EventsBindToFormMethodsAndOnCreateRunsLast` |
 | Large data files | R/AssetEgfTest.cpp (c) "a graphics library opens with LoadLibraryA..."; R/PeResourcesTest.cpp |
 | System menu (K) | G/MenuTest03.cpp (k) "K's window menu: WM_SYSCOMMAND sent to a form..." |
 | K-only Win32 names | none: declarations the K units compile against; the K build and link |

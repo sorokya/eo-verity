@@ -3,8 +3,8 @@
 // The form is a virtual window on the platform's single view (a browser canvas, or SDL's offscreen window
 // natively): its geometry follows the Win32 rules the original relied on (Height = ClientHeight plus caption and
 // borders for the border style), and BoundsRect places the client area on the view (docs/client/ARCHITECTURE.md,
-// "Window"). The DFM is not streamed at run time: platform/tools/dfm2cpp.py turns TMainForm.dfm into the code that
-// creates the components, sets their properties and connects their events, run by Application->CreateForm.
+// "Window"). The DFM is not streamed at run time: verity-clientdev dfm2cpp (tools/client) turns TMainForm.dfm into the
+// code that creates the components, sets their properties and connects their events, run by Application->CreateForm.
 #pragma once
 
 #include "Controls.hpp"
@@ -213,7 +213,7 @@ public:
 
     void __fastcall Initialize();
     // Creates the form and, for the first form, makes it the main form. The work is done by CreateFormOf(T **),
-    // which USEFORM declares and dfm2cpp.py defines from the form's .dfm: the constructor, then the .dfm's
+    // which USEFORM declares and dfm2cpp defines from the form's .dfm: the constructor, then the .dfm's
     // components, properties and events, then OnCreate (SEMANTICS.md #20).
     template <class T> void __fastcall CreateForm(TFormClass<T>, T** reference) { CreateFormOf(*this, reference); }
     void __fastcall Run();

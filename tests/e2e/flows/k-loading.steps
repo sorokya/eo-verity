@@ -1,6 +1,6 @@
 # 0.3.29K asset loading, as flows/loading.steps for 0.0.28 (the same marks), for K's tester/heroine
 # (k-new-player.steps; run with --server-reuse --server-setting game.clients=0.3.29). Cold and with --query
-# prefetch=0 it is the session client/tools/learn_startup.py --version 0.3.29k learns K's start-up list from.
+# prefetch=0 it is the session verity-clientdev learn-startup --version 0.3.29k learns K's start-up list from.
 # K's hit boxes (client/game-0.3.29k/Sys_mouse.cpp).
 
 # The menu is up after the session's start wait.
