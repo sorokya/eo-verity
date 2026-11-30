@@ -29,6 +29,10 @@ target_include_directories(verity_toollib_core PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(verity_toollib_core PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(verity_toollib_core PRIVATE advapi32)
+    # Windows 10, as the server (verity_vcl): MinGW-w64's i686 headers default below Vista and then do not declare the
+    # process attribute list ChildProcess hands its pipes through (InitializeProcThreadAttributeList, STARTUPINFOEXW),
+    # nor, for the tools built on this library, CompareStringOrdinal, inet_pton or WSAPoll. Hence PUBLIC.
+    target_compile_definitions(verity_toollib_core PUBLIC _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 endif()
 verity_strict_warnings(verity_toollib_core)
 verity_semantics(verity_toollib_core)
