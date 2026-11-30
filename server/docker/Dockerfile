@@ -8,7 +8,7 @@
 #   toolchain  gcc, clang, CMake, Ninja and vcpkg at the manifest's baseline
 #   deps       the vcpkg dependencies (Boost, SQLite, OpenSSL, libsodium, GoogleTest), built once and cached
 #   build      the server, preset linux-gcc-image (Release, MySQL and wss built in, no tests)
-#   release-bin  the two stripped binaries alone, for the release packages (tools/release.py:
+#   release-bin  the two stripped binaries alone, for the release packages (verity-release:
 #              docker build --target release-bin --output type=local,dest=DIR)
 #   runtime    (default) verity-server and verity-dbtool on a plain Ubuntu, as an unprivileged user
 #

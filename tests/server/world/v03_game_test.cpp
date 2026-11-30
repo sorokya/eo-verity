@@ -1,4 +1,4 @@
-// The 0.3.29K client's features in the game, in the in-process world (the live twins: v03_flow.py in_game_pairs,
+// The 0.3.29K client's features in the game, in the in-process world (the live twins: verity-flow v03's InGamePairs,
 // captcha): A-V03-PAIRS's requests taken without a reply, A-V03-CAPTCHA's captcha.
 #include "world/Game.h"
 #include "world/Protocol.h"

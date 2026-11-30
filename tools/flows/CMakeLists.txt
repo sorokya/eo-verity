@@ -6,7 +6,7 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
 add_library(verity_flowlib STATIC EoClient.cpp Net.cpp Server.cpp Flow.cpp Sqlite.cpp SeededRandom.cpp
     ImportSource.cpp AccountFlow.cpp Play.cpp DbtoolFlow.cpp FolderFlow.cpp ProxyFlow.cpp
-    ResumeFlow.cpp Walk.cpp WalkFlow.cpp SqlFlow.cpp)
+    ResumeFlow.cpp Walk.cpp WalkFlow.cpp SqlFlow.cpp V03Flow.cpp)
 target_include_directories(verity_flowlib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(verity_flowlib PUBLIC verity_toollib PRIVATE unofficial::sqlite3::sqlite3)
 if(WIN32)

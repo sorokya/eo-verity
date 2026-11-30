@@ -1,4 +1,4 @@
-// The character create for the 0.3.29K client, in the in-process world (the live twins: v03_flow.py create_limits,
+// The character create for the 0.3.29K client, in the in-process world (the live twins: verity-flow v03's CreateLimits,
 // names): A-V03-CREATE's limits from [v03] for a 0.3 connection and the original's for a 0.0.28 one, and
 // A-V03-NAMES's capitals.
 #include "world/Flows.h"

@@ -1,4 +1,4 @@
-// The barber and a quest's level-up, in the in-process world (the live twins: v03_flow.py barber, quest_level):
+// The barber and a quest's level-up, in the in-process world (the live twins: verity-flow v03's Barber, QuestLevel):
 // A-V03-BARBER and A-V03-GAMEBAR.
 #include "world/Game.h"
 #include "world/Protocol.h"
@@ -79,7 +79,7 @@ TEST(WorldV03Barber, AZeroZeroPlayerGetsTheSessionAloneAndPaysTheOriginals200ALe
     EXPECT_EQ(cut.paid, 3 * 200);
 }
 
-// Quest 1 (version 7) gives 5000 experience at any event (v03_flow.py QUEST_LEVEL), with CRLF line ends as
+// Quest 1 (version 7) gives 5000 experience at any event (verity-flow v03's kQuestLevel), with CRLF line ends as
 // a quest file has them.
 constexpr const char* kQuestLevel =
     "Main\r\n{\r\n\tquestname\t\"Verity level-up\"\r\n\tversion\t\t7\r\n}\r\n\r\n"

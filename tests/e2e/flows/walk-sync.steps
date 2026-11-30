@@ -4,7 +4,7 @@
 # server refused (an npc on the tile that the client had not yet seen arrive) left her a tile off. With [server]
 # refused_step_refresh = on the server answers such a step with that same refresh at once, so F12 never moves her
 # (docs/server/ADAPTATIONS.md A-STEPSYNC). At full speed such a refusal is rare (about 1 step in 45 was measured);
-# server/tools/walk_flow.py makes one on purpose and checks the server's answer with the setting on and off.
+# verity-flow walk makes one on purpose and checks the server's answer with the setting on and off.
 
 # The game screen up; the snakes spawn 30 s after the server starts (map 1's file).
 ingame

@@ -14,7 +14,7 @@ address guards, which the fuzzing trips on purpose, do not stop the run. --admin
 first, to reach the admin commands. Listeners on 127.0.0.1 only, proved-free high ports (never 8078).
 
 --version 0.3.29 or both runs a mixed server ([game] clients = 0.0.28, 0.3.29) on a copy of the server folder whose
-item file has the 0.3 item types (v03_flow.retyped_root) and whose characters hold them; with both, the connections
+item file has the 0.3 item types (retyped_root) and whose characters hold them; with both, the connections
 alternate between a 0.0.28 and a 0.3.29K init. It adds, per 0.3 connection:
   - before the game, on a connection that has only had its init and on one that has logged in, every 0.3 pair that
     comes before the game (eoproto.V03_REQUESTS: LOGIN GET, NEW, CONFIRM, UPDATE and ACCOUNT CONFIRM), with the
@@ -56,7 +56,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eoproto as eo  # noqa: E402
 from account_flow import create, login, settle  # noqa: E402
 from smoke_listeners import FORBIDDEN, Server, free_port  # noqa: E402
-from v03_flow import retyped_root  # noqa: E402
 
 OP_CHARACTER, OP_PLAY = 3, 5
 AC_PLAY = 15
@@ -82,6 +81,45 @@ HANG_S = 10.0  # eoproto Session.hello's wait for the init reply
 SLOW_S = 5.0  # a packet (with the new login and enter before it, if any) that takes longer is printed
 ACCOUNTS = [f"fuzz{c}{c}" for c in "abcdefgh"]
 PASSWORD = b"fuzzpass1"
+
+
+def free_items(pub: Path, item_type: int) -> list[tuple[int, int]]:
+    """The items of a type with no level, class or stat requirement in the server's first item file, as (id, the
+    offset of its fields), read as the server reads it (Itemvalues.cpp Load): a 10-byte header with the count, then
+    each record as a name length, the name and 58 bytes of fields."""
+    data = (pub / "dat001.eif").read_bytes()
+    total = eo.dec_number(data[7:9])
+    found = []
+    offset = 10
+    for item_id in range(1, min(total, 900) + 1):
+        fields = offset + 1 + eo.dec_number(data[offset:offset + 1])
+        record = data[fields:fields + 58]
+        requirements = record[37:53]
+        if eo.dec_number(record[2:3]) == item_type and all(
+                eo.dec_number(requirements[i:i + 1]) == 0 for i in range(len(requirements))):
+            found.append((item_id, fields))
+        offset = fields + 58
+    return found
+
+
+def retyped_root(a, types: list[tuple[int, int]]) -> tuple[argparse.Namespace, dict]:
+    """A copy of the server folder beside it (<root>-v03items, as verity-flow v03 makes it) whose item file gives
+    static items (type 0) the 0.3 types: each of `types` is (type, spec value), the record's third field byte and its
+    3-byte number at 32 (Itemvalues.cpp Load). Returns the arguments with the copy as the root, and the item id given
+    each type (the first of it) and each (type, spec value)."""
+    root = a.root.with_name(a.root.name + "-v03items")
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(a.root, root, ignore=shutil.ignore_patterns("*.sqlite*"))
+    eif = root / "pub" / "dat001.eif"
+    data = bytearray(eif.read_bytes())
+    ids = {}
+    for (item_id, fields), (item_type, spec) in zip(free_items(root / "pub", 0), types):
+        data[fields + 2:fields + 3] = eo.enc_number(item_type, 1)
+        data[fields + 32:fields + 35] = eo.enc_number(spec, 3)
+        ids.setdefault(item_type, item_id)
+        ids[(item_type, spec)] = item_id
+    eif.write_bytes(bytes(data))
+    return argparse.Namespace(**{**vars(a), "root": root}), ids
 
 
 def payloads(rng: random.Random) -> list[bytes]:

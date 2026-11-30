@@ -142,7 +142,7 @@ or make up a stand-in for it.
 | `VERITY_GAME_DATA_03` (or `--update`) | the 0.3.29K release's files | `assets.py --version 0.3.29k` | no 0.3.29K site |
 | `VERITY_RELEASE_1_0_0` (or `--release-1.0.0`) | the EO Verity 1.0.0 packages and `SHA256SUMS` | the client gate's `compat` stage | `compat SKIPPED` |
 | `--oracle` | captures of the original server's runs (default: an `oracle-out` folder beside the checkout) | the packet tests that name a capture, and `--replays` | see `docs/server/BUILD.md`, "The packet tests" |
-| `--root` | a server folder with the game's data | the server's live stages, `v03_flow.py` among them | not run (opt-in) |
+| `--root` | a server folder with the game's data | the server's live stages, `verity-flow v03` among them | not run (opt-in) |
 | `VERITY_TEST_MYSQL` (`host:port`, with `VERITY_TEST_MYSQL_USER`, `VERITY_TEST_MYSQL_PASSWORD`) | a throwaway MariaDB or MySQL server | the database suite's mysql half | `SKIPPED: 15 tests (...): needs VERITY_TEST_MYSQL=host:port` |
 | `VERITY_ASSETS` | a folder with your own 0.0.28 client data (its gfx folder) | one client test that parses every bitmap of the real `.egf` files | `SKIPPED: 1 case(s) in client_tests: ...` |
 
@@ -185,7 +185,7 @@ walk (`client/game/Sys_mouse.cpp`, `tests/e2e/lib/tiles.mjs` `npcTakesClick`), t
     `README.txt` when the preset sets its siblings (`presets/0.3.29k/`);
   - its row in `docs/server/CONFIG.md`, and for a ranged key its line in the start-up error table;
   - the ADAPTATIONS row of the feature it switches, and `docs/VERSIONS_PLAN.md` 3.1's switch list for `[v03]`;
-  - `tests/server/app/settings_test.cpp` (in the developer suite), and the behaviour in `server/tools/v03_flow.py`
+  - `tests/server/app/settings_test.cpp` (in the developer suite), and the behaviour in `verity-flow v03` (tools/flows/V03Flow.cpp)
     (a live stage: it needs `verity-check --root` and game data);
   - a CHANGELOG line (see "Hard rules" for where it goes).
   - Red before green: write the test and the struct field first, then run the server half. The new test fails, and

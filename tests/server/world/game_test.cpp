@@ -1,5 +1,5 @@
 // In the game, in the in-process world: A-STEPSYNC's refused step and A-V03-BOSS's boss bars, on a test map whose
-// npc stands still (the live twins: verity-flow walk's refused step, v03_flow.py boss_bar).
+// npc stands still (the live twins: verity-flow walk's refused step, verity-flow v03's BossBar).
 #include "world/Game.h"
 #include "world/Protocol.h"
 

@@ -1,4 +1,4 @@
-// What a 0.3.29K player is shown and does, in the in-process world (the live twins: v03_flow.py looks,
+// What a 0.3.29K player is shown and does, in the in-process world (the live twins: verity-flow v03's LooksSection,
 // admin_replies, paperdoll_swap): A-V03-LOOKS, A-V03-ADMINCMD and A-V03-SWAP.
 #include "world/Game.h"
 #include "world/Protocol.h"

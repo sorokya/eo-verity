@@ -12,6 +12,7 @@
 #include "ProxyFlow.h"
 #include "ResumeFlow.h"
 #include "SqlFlow.h"
+#include "V03Flow.h"
 #include "WalkFlow.h"
 
 #include "verity/tools/ToolMain.h"
@@ -49,6 +50,8 @@ const std::vector<FlowCommand>& Flows()
          verity::flows::sql::SqlFlow},
         {"walk", "steps and swings beside npcs: the refused step's refresh, and the first swing answered",
          verity::flows::walk::WalkFlow},
+        {"v03", "the 0.3.29K client's own requests in the game: item types, boss bars, the barber, lookups",
+         verity::flows::v03::V03Flow},
         {"import-source", "write the import tests' EOSERV and etheos source databases (run from the repository)",
          verity::flows::importsource::ImportSourceCommand},
     };

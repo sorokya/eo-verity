@@ -398,7 +398,7 @@ int RunGate(const Options& options, const fs::path& repo, Environment env)
         Line("== walk flow");
         live("walk");
         Line("== v03 flow");
-        flow("v03_flow.py");
+        live("v03");
         if (options.fuzz) {
             Line("== fuzz");
             const fs::path fuzzed = repo / "build" / (options.sanitizers ? primary + "-asan" : primary) / "server";
