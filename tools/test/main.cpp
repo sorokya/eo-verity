@@ -31,11 +31,7 @@ int Run(int argc, char** argv)
     if (!fs::exists(repo / "CMakePresets.json")) {
         throw std::runtime_error("no CMakePresets.json here: run from the repository's root");
     }
-    // A missing Python is reported by the preflight, with the doctor's fix, before anything runs.
-    const auto python = verity::tools::FindPython(verity::tools::CurrentEnvironment());
-    const std::u8string pythonText = python ? python->u8string() : u8"python";
-    const std::vector<verity::suite::Half> halves =
-        verity::suite::Halves(std::string(pythonText.begin(), pythonText.end()));
+    const std::vector<verity::suite::Half> halves = verity::suite::Halves();
     verity::suite::Options options;
     try {
         options = verity::suite::ParseOptions(std::vector<std::string>(argv + 1, argv + argc), halves);

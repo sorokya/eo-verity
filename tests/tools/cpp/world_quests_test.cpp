@@ -1,6 +1,6 @@
 // verity-worldtool's quests: EOSERV's quest language as eoplus reads it, the original's quest reader, and the
 // translation of the fixture quests (tests/fixtures/import/quests: source/ against the golden translated/). The
-// whole import on the fixture worlds is tests/tools/test_worldtool.py's, on the built program.
+// whole import on the fixture worlds is worldtool_program_tests', on the built program.
 #include "tools/world/Eqf.h"
 #include "tools/world/Files.h"
 #include "tools/world/Quests.h"

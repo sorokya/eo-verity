@@ -2,8 +2,6 @@
 //
 // Stages, in order:
 //   format     clang-format --dry-run -Werror over new code (platform/, client/ outside client/game/, tests/client/)
-//   tools      the repository's Python tool tests (tests/tools); the client tools' own (devtools_tests' ClientDev
-//              cases) and the asset tools' (assets_tests) are the host build's, in the server gate's ctest
 //   inventory  the inventory finds no unclassified name in either archived client's source
 //   ledger     client/game/ and client/game-0.3.29k/ differ from their archived clients only in recorded hunks
 //   native     clang-cl build + unit tests + the GDI oracle (Windows), for each game tree (0.0.28, 0.3.29K)

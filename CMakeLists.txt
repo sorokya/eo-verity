@@ -77,8 +77,10 @@ if(VERITY_BUILD_TOOLS)
     add_subdirectory(server/src/tools/world)
     # verity-assets, verity-soundfont and verity-egfpatch: the asset step the tools packages ship, and its tests.
     add_subdirectory(client/tools/assets)
+    # the world fixtures (verity-worldfixture; verity-flow's migration sandbox writes its worlds with them), and the
+    # world tool's tests
+    add_subdirectory(tests/tools/cpp)
     if(VERITY_BUILD_TESTS)
-        add_subdirectory(tests/tools/cpp)
         # the fresh-agent migration test's harness, on the world and asset tools above
         add_subdirectory(tests/migration)
     endif()

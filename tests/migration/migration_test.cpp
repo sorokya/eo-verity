@@ -538,10 +538,6 @@ class ScriptedWorldHalf : public ::testing::Test {
 protected:
     static void SetUpTestSuite()
     {
-        if (!verity::tools::FindPython(verity::tools::CurrentEnvironment())) {
-            skip_ = "the world fixtures' writer needs Python (VERITY_PYTHON, or python on PATH)";
-            return;
-        }
         scratch_ = verity::flows::TemporaryFolder("verity-migration-test-");
         box_ = scratch_ / "box";
         migration::SandboxOptions options;
@@ -555,13 +551,6 @@ protected:
     {
         if (!scratch_.empty()) {
             verity::flows::Remove(scratch_);
-        }
-    }
-
-    void SetUp() override
-    {
-        if (!skip_.empty()) {
-            GTEST_SKIP() << skip_;
         }
     }
 
@@ -579,7 +568,6 @@ protected:
     static inline fs::path box_;
     static inline int code_ = -1;
     static inline std::string output_;
-    static inline std::string skip_;
 };
 
 TEST_F(ScriptedWorldHalf, TheScriptedWorldHalfPasses)

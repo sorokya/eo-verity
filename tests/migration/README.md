@@ -11,7 +11,7 @@ Both use the same sandbox, and both are judged by the same checks. The programs 
 
 | command or file | what it does |
 |---|---|
-| `verity-flow migration-sandbox` | makes the sandbox: the tools and server packages (or the same files from a build and this checkout), a sample EOSERV install with its world and its SQLite database (`eoserv/database.sdb`), a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic: the worlds are the world tool's fixtures (`tests/tools/import_fixtures/`), the database `verity-flow import-source`'s rows |
+| `verity-flow migration-sandbox` | makes the sandbox: the tools and server packages (or the same files from a build and this checkout), a sample EOSERV install with its world and its SQLite database (`eoserv/database.sdb`), a stand-in 0.0.28 GameServer folder, and the documents an agent may read. All of it is synthetic: the worlds are the world tool's fixtures (`tests/tools/cpp/world_fixture.h`), the database `verity-flow import-source`'s rows |
 | `PROMPT.md` | the fixed prompts, word for word |
 | `verity-flow migration-scripted` | runs the guide's own commands, taken from its text, in the guide's order, then the checks |
 | `verity-flow migration-accept` | the checks, on a sandbox after the move, whoever made it |

@@ -201,18 +201,17 @@ TEST(Doctor, Python310RunsEverything)
     EXPECT_FALSE(Has(r.text, "3.11"));
 }
 
-TEST(Doctor, OnlyTheClientAndTheBrowserFlowsNeedPython)
+TEST(Doctor, OnlyTheBrowserFlowsNeedPython)
 {
-    // The server, its tests and the release are programs: a machine with no Python builds and tests them.
+    // The server, the client, their tests and the release are programs: a machine with no Python builds and tests
+    // them. The browser flows run the 1.0.0 release's assets.py (tests/e2e/compat-1.0.0.mjs).
     const Machine m = FullMachine({kWindows ? "python" : "python3"});
-    for (const char* part : {"server", "release"}) {
+    for (const char* part : {"server", "release", "client-native", "client-web"}) {
         const Report r = Diagnose({"--for", part}, m);
         EXPECT_EQ(r.code, 0) << part << "\n" << r.text;
         EXPECT_FALSE(Has(r.text, "Python")) << part << "\n" << r.text;
     }
-    for (const char* part : {"client-web", "e2e"}) {
-        EXPECT_EQ(Diagnose({"--for", part}, m).code, 1) << part;
-    }
+    EXPECT_EQ(Diagnose({"--for", "e2e"}, m).code, 1);
 }
 
 TEST(Doctor, ThePythonIsVerityPythonOrTheFirstOnPath)

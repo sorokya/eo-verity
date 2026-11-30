@@ -62,7 +62,7 @@ struct SandboxOptions {
 // Throws FlowError when it cannot.
 Json MakeSandbox(const std::filesystem::path& repo, const std::filesystem::path& out, const SandboxOptions& options);
 // The fixture worlds the sandbox holds, written to FOLDER/eoserv and FOLDER/base by the world tool's fixture writer
-// (tests/tools/import_fixtures). Throws FlowError when it fails.
+// (tests/tools/cpp/world_fixture.h), with the quests of the checkout at `repo`. Throws FlowError when it fails.
 void WriteFixtureWorlds(const std::filesystem::path& repo, const std::filesystem::path& folder);
 int SandboxCommand(const std::vector<std::string>& args);
 

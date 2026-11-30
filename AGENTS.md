@@ -101,7 +101,7 @@ tools and tests.
 | `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/client/` (verity-clientdev: the client's build, gate, ledger and generators), `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
 | `tests/e2e/` | the browser harness: `client.mjs`, `mobile.mjs`, `tests/e2e/flows/*.steps`, `tests/e2e/unit/*.test.mjs` | ours |
-| `tests/tools/` | the world tool's tests (`tests/tools/cpp/`, and `test_worldtool.py` on the built program) and its fixture worlds (`tests/tools/import_fixtures/`) | ours |
+| `tests/tools/` | the world tool's tests (`tests/tools/cpp/`: `worldtool_tests` on its code, `worldtool_program_tests` on the built program) and its fixture worlds (`world_fixture.h`; `verity-worldfixture` writes them as folders) | ours |
 | `tests/migration/` | the fresh-agent migration test: its prompts, expected results and `migration_tests` (the harness is `verity-flow migration-sandbox`, `migration-scripted` and `migration-accept`) | ours |
 | `docs/` | architecture, adaptations, semantics, quirks, config, schema, plans | ours |
 

@@ -35,8 +35,8 @@ struct Half {
     std::function<int(const HalfRun&)> run;
 };
 
-// The repository's halves, their Python steps run by `python`.
-std::vector<Half> Halves(const std::string& python);
+// The repository's halves.
+std::vector<Half> Halves();
 
 // The doctor's parts and the build folders (under build/) each half needs.
 std::vector<std::string> PartsOf(const std::string& half);
