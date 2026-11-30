@@ -7,6 +7,7 @@ verity_strict_warnings(verity_doctor)
 verity_semantics(verity_doctor)
 
 add_executable(verity-doctor main.cpp)
+verity_utf8_code_page(verity-doctor)
 target_link_libraries(verity-doctor PRIVATE verity_doctor)
 verity_strict_warnings(verity-doctor)
 verity_semantics(verity-doctor)

@@ -151,6 +151,7 @@ verity_strict_warnings(verity_import)
 verity_semantics(verity_import)
 
 add_executable(verity-dbtool src/tools/dbtool.cpp)
+verity_utf8_code_page(verity-dbtool)
 target_link_libraries(verity-dbtool PRIVATE verity_import verity_vcl verity_schema)
 target_compile_definitions(verity-dbtool PRIVATE VERITY_VERSION="${VERITY_VERSION}")
 verity_strict_warnings(verity-dbtool)

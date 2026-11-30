@@ -10,6 +10,7 @@ verity_strict_warnings(verity_suite)
 verity_semantics(verity_suite)
 
 add_executable(verity-test main.cpp)
+verity_utf8_code_page(verity-test)
 target_link_libraries(verity-test PRIVATE verity_suite)
 verity_strict_warnings(verity-test)
 verity_semantics(verity-test)
