@@ -19,6 +19,18 @@ std::string ReadFile(const std::filesystem::path& path);
 // that fails removes its new file and leaves the old one as it was.
 void WriteFile(const std::filesystem::path& path, std::string_view bytes);
 
+// Copies the file `from` to `to`, replacing a file already there, and every file and folder under the folder `from`
+// into the folder `to` (made if missing), replacing a file of the same name and keeping what only `to` holds: what
+// std::filesystem::copy_file and copy do with copy_options::overwrite_existing, which MinGW's libstdc++ 13 refuses
+// with "File exists" whenever the target file is there. Throws std::filesystem::filesystem_error.
+void CopyFileOver(const std::filesystem::path& from, const std::filesystem::path& to);
+void CopyFolderInto(const std::filesystem::path& from, const std::filesystem::path& to);
+
+// std::filesystem::remove_all, read-only files too (git's objects are): MSVC's library removes those on Windows,
+// MinGW's libstdc++ stops at the first with "Access is denied". The second form reports in `ec` instead of throwing.
+void RemoveAll(const std::filesystem::path& path);
+void RemoveAll(const std::filesystem::path& path, std::error_code& ec);
+
 // A path from UTF-8 text (an argument, a JSON or TOML value), and a path as UTF-8 text, its separators as the system
 // writes them. std::filesystem::path(std::string) and path::string() take and give the narrow encoding instead (on
 // Windows the ANSI code page, which throws for a character it lacks); these hold every name.

@@ -1,6 +1,7 @@
 #include "world_fixture.h"
 
 #include "verity/tools/Json.h"
+#include "verity/tools/Text.h"
 
 #include <algorithm>
 #include <fstream>
@@ -85,8 +86,7 @@ void CopyQuests(const fs::path& quests, const fs::path& folder, const std::map<s
     for (const fs::directory_entry& entry : fs::directory_iterator(quests / "source")) {
         const std::string name = entry.path().filename().string();
         const auto renamed = rename.find(name);
-        fs::copy_file(entry.path(), folder / (renamed == rename.end() ? name : renamed->second),
-                      fs::copy_options::overwrite_existing);
+        tools::CopyFileOver(entry.path(), folder / (renamed == rename.end() ? name : renamed->second));
     }
 }
 

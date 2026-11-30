@@ -77,6 +77,57 @@ void WriteFile(const std::filesystem::path& path, std::string_view bytes)
     }
 }
 
+void CopyFileOver(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    namespace fs = std::filesystem;
+    if (fs::is_regular_file(fs::symlink_status(to)) && !fs::equivalent(from, to)) {
+        fs::remove(to);
+    }
+    fs::copy_file(from, to, fs::copy_options::overwrite_existing);
+}
+
+void CopyFolderInto(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    namespace fs = std::filesystem;
+    fs::create_directories(to);
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(from)) {
+        const fs::path target = to / entry.path().lexically_relative(from);
+        if (entry.is_directory()) {
+            fs::create_directories(target);
+        } else {
+            CopyFileOver(entry.path(), target);
+        }
+    }
+}
+
+void RemoveAll(const std::filesystem::path& path, std::error_code& ec)
+{
+    namespace fs = std::filesystem;
+    ec.clear();
+    std::error_code ignored;
+    if (fs::is_directory(fs::symlink_status(path, ignored))) {
+        std::error_code walking;
+        for (fs::recursive_directory_iterator it(path, fs::directory_options::skip_permission_denied, walking), end;
+             !walking && it != end; it.increment(walking)) {
+            if (it->is_regular_file(ignored)) {
+                fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, ignored);
+            }
+        }
+    } else if (fs::is_regular_file(fs::symlink_status(path, ignored))) {
+        fs::permissions(path, fs::perms::owner_write, fs::perm_options::add, ignored);
+    }
+    fs::remove_all(path, ec);
+}
+
+void RemoveAll(const std::filesystem::path& path)
+{
+    std::error_code ec;
+    RemoveAll(path, ec);
+    if (ec) {
+        throw std::filesystem::filesystem_error("cannot remove all", path, ec);
+    }
+}
+
 std::filesystem::path PathFromUtf8(std::string_view text)
 {
     return std::filesystem::path(std::u8string(text.begin(), text.end()));

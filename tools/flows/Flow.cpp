@@ -177,7 +177,7 @@ ToolRun RunTool(const std::vector<std::string>& args, const ToolOptions& options
 void Remove(const fs::path& path)
 {
     std::error_code ignored;
-    fs::remove_all(path, ignored);
+    tools::RemoveAll(path, ignored);
 }
 
 fs::path TemporaryFolder(const std::string& prefix)

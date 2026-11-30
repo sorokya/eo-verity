@@ -527,7 +527,7 @@ void ResetCache(const fs::path& root, const fs::path& source)
     }
     for (const auto& file : fs::directory_iterator(source)) {
         if (file.is_regular_file() && file.path().filename() != ".gitkeep") {
-            fs::copy_file(file.path(), cache / file.path().filename(), fs::copy_options::overwrite_existing);
+            tools::CopyFileOver(file.path(), cache / file.path().filename());
         }
     }
 }
