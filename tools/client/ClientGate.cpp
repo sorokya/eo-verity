@@ -450,6 +450,20 @@ int Command(const std::vector<std::string>& args, const fs::path& repo)
                                                    : NonEmpty(Env(env, "VERITY_RELEASE_1_0_0"));
     const std::vector<std::string> only = List(parsed.value("--only").value_or(""));
     const std::vector<std::string> skip = List(parsed.value("--skip").value_or(""));
+    // A name that is no stage is refused before any stage runs, never taken as a run of nothing.
+    const auto refuseUnknown = [](const std::string& option, const std::vector<std::string>& names) {
+        for (const std::string& name : names) {
+            if (std::find(Stages().begin(), Stages().end(), name) == Stages().end()) {
+                std::string known;
+                for (const std::string& stage : Stages()) {
+                    known += (known.empty() ? "" : ", ") + stage;
+                }
+                throw UsageError(option + ": no stage " + name + " (the stages: " + known + ")");
+            }
+        }
+    };
+    refuseUnknown("--only", only);
+    refuseUnknown("--skip", skip);
     std::vector<std::string> selected;
     for (const std::string& stage : Stages()) {
         const bool chosen = only.empty() || std::find(only.begin(), only.end(), stage) != only.end();

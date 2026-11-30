@@ -52,6 +52,7 @@ if(VERITY_BUILD_TESTS)
         flows/tests/server_test.cpp
         branding/tests/branding_test.cpp
         client/tests/dfm_test.cpp
+        client/tests/gate_test.cpp
         client/tests/ledger_test.cpp
         client/tests/font_faces_test.cpp)
     target_include_directories(devtools_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/tests")
