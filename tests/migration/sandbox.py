@@ -49,7 +49,7 @@ except ImportError:
 FORMAT = 1
 # The documents an agent may read: the guide, what it links to, and AGENTS.md.
 DOCS = ("docs/MIGRATING_FROM_EOSERV.md", "docs/OPERATING.md", "docs/server/EOSERV_IMPORT.md", "docs/server/CONFIG.md")
-TOOLS_FROM_CHECKOUT = ("assets.py", "soundfont.py", "startup-assets.json", "verity_worldtool.py")
+TOOLS_FROM_CHECKOUT = ("startup-assets.json", "verity_worldtool.py")
 SOURCES = ("eoserv", "gameserver")
 DATABASE = "eoserv/database.sdb"  # where EOSERV's sqlite driver keeps it by default, as the guide's step 6 names it
 SCHEMA = "eoserv-0.7.0"

@@ -690,49 +690,6 @@ TEST(ReleaseTools, AProgramNotBuiltIsNamed)
         std::string::npos);
 }
 
-// A pin of client/tools/soundfont.py: the string a line `NAME = "..."` (or f"...", whose {OTHER} is another pin) gives.
-std::string PythonPin(const std::string& source, const std::string& name)
-{
-    for (const std::string& line : tools::SplitLines(source)) {
-        if (!line.starts_with(name + " = ")) {
-            continue;
-        }
-        std::string value = line.substr(name.size() + 3);
-        const bool formatted = value.starts_with("f");
-        value = value.substr(formatted ? 2 : 1);
-        value.pop_back();
-        for (std::size_t open = value.find('{'); formatted && open != std::string::npos; open = value.find('{')) {
-            const std::size_t close = value.find('}', open);
-            value.replace(open, close - open + 1, PythonPin(source, value.substr(open + 1, close - open - 1)));
-        }
-        return value;
-    }
-    ADD_FAILURE() << "client/tools/soundfont.py has no " << name;
-    return {};
-}
-
-// Until the C++ soundfont reads client/tools/soundfont-pins.json too, the script's own pins must be the file's.
-TEST(ReleaseTools, TheMusicPinsFileIsSoundfontPysPins)
-{
-    const std::string script = tools::ReadFile(Repo() / "client" / "tools" / "soundfont.py");
-    const tools::JsonValue pins =
-        tools::ParseJson(tools::ReadFile(Repo() / "client" / "tools" / "soundfont-pins.json"));
-    ASSERT_NE(pins.find("commit"), nullptr);
-    EXPECT_EQ(pins.find("commit")->text, PythonPin(script, "COMMIT"));
-    for (const auto& [part, prefix] :
-         std::vector<std::pair<std::string, std::string>>{{"bank", "BANK"}, {"licence", "LICENSE"}}) {
-        const tools::JsonValue* entry = pins.find(part);
-        ASSERT_NE(entry, nullptr) << part;
-        for (const auto& [key, suffix] : std::vector<std::pair<std::string, std::string>>{
-                 {"name", "_NAME"}, {"url", "_URL"}, {"sha256", "_SHA256"}}) {
-            ASSERT_NE(entry->find(key), nullptr) << part << "." << key;
-            EXPECT_EQ(entry->find(key)->text, PythonPin(script, prefix + suffix)) << part << "." << key;
-        }
-    }
-    const MusicPins licence = LicencePins(Layout(Repo()));
-    EXPECT_EQ(licence.name, "LICENSE-GeneralUser-GS.txt");
-    EXPECT_EQ(licence.url, PythonPin(script, "LICENSE_URL"));
-}
 TEST(ReleasePresets, TheLinuxTarballShipsTheDockerFilesAndTheWindowsZipDoesNot)
 {
     const std::vector<std::string> docker = {".dockerignore", "docker/compose.yml", "docker/compose.release.yml",

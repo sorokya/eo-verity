@@ -1,12 +1,12 @@
 """Writes client/tools/startup-assets.json from a measured session: what the original asked for, in order, before its
-menu and from the menu into the game (client/tools/assets.py turns each stage into one start-up pack).
+menu and from the menu into the game (verity-assets turns each stage into one start-up pack).
 
 Usage: python -I client/tools/learn_startup.py [--version 0.3.29k] out/e2e-items/ld-cold-noprefetch-marks.json
 
 The session is tests/e2e/flows/loading.steps (0.3.29K: k-loading.steps), cold and without the idle prefetch, so every
 read the game makes is logged (the page's verityAskedLog: path, bitmap id or null, time); its marks "menu" and
 "in-game" end the two stages. A read already in an earlier stage is not repeated. --version 0.3.29k writes
-client/tools/startup-assets-0.3.29k.json, the list assets.py --version 0.3.29k reads.
+client/tools/startup-assets-0.3.29k.json, the list verity-assets --version 0.3.29k reads.
 """
 
 import json

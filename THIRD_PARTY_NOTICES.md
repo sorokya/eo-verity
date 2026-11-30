@@ -94,7 +94,7 @@ either font.
 
 | Component | Fetched by | License | Notes |
 | --- | --- | --- | --- |
-| GeneralUser GS 2.0.3 SoundFont, S. Christian Collins | `client/tools/soundfont.py` (pinned commit, SHA-256 checked) | GeneralUser GS License v2.0: use, modification and redistribution allowed, commercial use included; no attribution required | the step cuts it down to the presets the game plays and writes it, with its license text (`LICENSE-GeneralUser-GS.txt`), into the operator's `assets/`, which the operator then serves to players; the tools package carries that license text too, so the step needs no download for it. Its author asks that websites not link directly to his download files; the step downloads from his GitHub repository at a pinned commit |
+| GeneralUser GS 2.0.3 SoundFont, S. Christian Collins | `verity-soundfont` (the commit and SHA-256 pinned in `client/tools/soundfont-pins.json`, checked) | GeneralUser GS License v2.0: use, modification and redistribution allowed, commercial use included; no attribution required | the step cuts it down to the presets the game plays and writes it, with its license text (`LICENSE-GeneralUser-GS.txt`), into the operator's `assets/`, which the operator then serves to players; the tools package carries that license text too, so the step needs no download for it. Its author asks that websites not link directly to his download files; the step downloads from his GitHub repository at a pinned commit |
 
 ## Made by the operator from their own copies (not distributed by this project)
 

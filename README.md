@@ -84,13 +84,13 @@ ctest --preset windows-clang-release
 ```
 
 The browser client (built with Emscripten), then its data from your own 0.0.28 client. `verity_fontgen` is the tool
-`assets.py` runs to draw the game's fonts; `assets.py` copies your data beside the page and points the page at the
-server's own WebSocket listener (port 8079 by default):
+`verity-assets` runs to draw the game's fonts; `verity-assets` (built with the server) copies your data beside the
+page and points the page at the server's own WebSocket listener (port 8079 by default):
 
 ```
 python -I client/tools/build.py web --config Release
 python -I client/tools/build.py native --target verity_fontgen
-python -I client/tools/assets.py --from <your 0.0.28 client folder> --server 127.0.0.1:8079
+build/windows-clang-release/client/tools/assets/verity-assets --from <your 0.0.28 client folder> --server 127.0.0.1:8079
 ```
 
 `127.0.0.1` serves this machine only; for players, the page points at your server's public address

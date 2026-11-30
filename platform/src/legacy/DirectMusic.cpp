@@ -60,7 +60,7 @@ namespace {
 
 constexpr HRESULT kClassNotRegistered = static_cast<HRESULT>(0x80040154U); // REGDB_E_CLASSNOTREG
 
-// The synthesizer's bank (GeneralUser GS, cut to what the music plays: client/tools/soundfont.py). It is fetched when
+// The synthesizer's bank (GeneralUser GS, cut to what the music plays: verity-soundfont). It is fetched when
 // music first plays, so a player with music off never downloads it; until it is here the music keeps its timing in
 // silence, and the synthesizer then joins the tune where it has got to (Music::AttachSynthesizer).
 constexpr const char* kMusicBank = "verity/music/GeneralUser-GS.sf2";

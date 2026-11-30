@@ -21,7 +21,7 @@ Your own copy of the game's data. None of it is in this repository or in the rel
 - **The 0.0.28 GameServer's folder:** `config/`, `maps/`, `pub/`, `quests/`, and an empty `logs/` (see "Run").
 - **For 0.3.29K,** also the 0.3.29K release's folder ([Choosing a game version](#choosing-a-game-version)).
 
-The release packages (below) need nothing else for the server, and Python 3 for the asset step. To build from source
+The release packages (below) need nothing else installed, for the server or the asset step. To build from source
 instead, see the build documents above.
 
 ## Run
@@ -66,7 +66,7 @@ python -I client/tools/build.py web --config Release --play-lan    # into build/
 
 The play build connects to a private or link-local IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16), so a
 phone on the same network can play against a server bound to this machine's LAN address. Point setup.ini at that
-address (`assets.py --site-server 192.168.x.y:8079`) and serve the page on the same address.
+address (`verity-assets --site-server 192.168.x.y:8079`) and serve the page on the same address.
 
 ## Run a private server for players
 
@@ -217,18 +217,19 @@ Each step's source-build form follows it.
    unpacked tools package:
 
    ```
-   python3 assets.py --version 0.3.29k --from <0.0.28 client folder> --update <0.3.29K release folder> \
+   verity-assets --version 0.3.29k --from <0.0.28 client folder> --update <0.3.29K release folder> \
      --out <site>/assets-0.3.29k
    ```
 
    `--from` is the same 0.0.28 client data as for 0.0.28; `--update` is the 0.3.29K release's folder (the one
    holding its `gfx/`, `gfx-update/`, `data/` and `sfx/`; `VERITY_GAME_DATA_03` can name it instead). The output
-   has 0.3.29K's start-up packs (`startup-assets-0.3.29k.json`). From the repository the script is
-   `python -I client/tools/assets.py`, and `--out` defaults to `assets-0.3.29k/`.
+   has 0.3.29K's start-up packs (`startup-assets-0.3.29k.json`). From the repository the program is
+   `build/<preset>/client/tools/assets/verity-assets`, run from the repository's root, and `--out` defaults to
+   `assets-0.3.29k/`.
 3. **The client's settings.** Copy the web package's `presets/0.3.29k/setup.ini` over
    `<site>/assets-0.3.29k/config/setup.ini`, set its `Host=` and `Port=` lines to your server's WebSocket listener
    (as for 0.0.28: [Operator configuration](#operator-configuration)), then run
-   `python3 assets.py --version 0.3.29k --out <site>/assets-0.3.29k --manifest-only` so the `.br` and `.gz` copies
+   `verity-assets --version 0.3.29k --out <site>/assets-0.3.29k --manifest-only` so the `.br` and `.gz` copies
    beside it are written again (a server that sends those would otherwise send the old file). A full asset run
    copies the 0.0.28 `setup.ini` back, so repeat this step after one. 0.3.29K also reads a 0.0.28 `setup.ini`; its
    own keys then keep their defaults.
@@ -254,7 +255,7 @@ new folder's client pubs and maps again under `client-overlay/`; build the site'
 client's data, then check the two match byte for byte:
 
 ```
-python3 assets.py --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay [--site-server HOST:PORT]
+verity-assets --from CLIENT_DIR --out ASSETS_DIR --overlay NEW_DIR/client-overlay [--site-server HOST:PORT]
 python3 verity_worldtool.py verify --server NEW_DIR --site ASSETS_DIR
 ```
 
@@ -324,6 +325,6 @@ step by step. A program that is not built, or has no CMake target, stops the rel
 Its fonts are the client's two faces drawn from freely licensed fonts (`verity-release fonts`,
 `tools/release/Fonts.cpp`: Wine's MS Sans Serif replacement and Liberation Sans, from pinned Debian packages, through
 the same GDI path, Liberation set in Arial's cells), with their licences; no original font ships. From the
-repository, without `--fonts`, `assets.py` still draws the machine's own MS Sans Serif and Arial.
+repository, without `--fonts`, `verity-assets` still draws the machine's own MS Sans Serif and Arial.
 `verity-release font-compare ORIGINAL OTHER [--png FILE] [--json FILE]` measures the difference
 ([docs/client/ADAPTATIONS.md](client/ADAPTATIONS.md), "The release's fonts").

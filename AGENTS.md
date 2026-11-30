@@ -49,13 +49,13 @@ Next steps (each needs your own copy of data this repository never holds):
       (Linux: `linux-gcc-release`).
    2. Build the page and the fonts: `python -I client/tools/build.py web --config Release` and
       `python -I client/tools/build.py native --target verity_fontgen`.
-   3. Make the site's data: `python -I client/tools/assets.py --from <your 0.0.28 client folder> --server
-      127.0.0.1:<ws port>`.
+   3. Make the site's data: `build/windows-clang-release/client/tools/assets/verity-assets --from <your 0.0.28 client
+      folder> --server 127.0.0.1:<ws port>`.
    4. Start the server and serve the page by docs/OPERATING.md, "Run".
 2. **Work on 0.3.29K.**
    1. Build its trees: `python -I client/tools/build.py web --client 0.3.29k` (and `native --client 0.3.29k`).
-   2. Make its data: `python -I client/tools/assets.py --version 0.3.29k --from <your 0.0.28 client folder> --update
-      <your 0.3.29K release folder>`.
+   2. Make its data: `build/windows-clang-release/client/tools/assets/verity-assets --version 0.3.29k --from <your
+      0.0.28 client folder> --update <your 0.3.29K release folder>`.
    3. Follow docs/OPERATING.md, "Choosing a game version", for the server and site settings.
 
 ## What this project is
@@ -95,7 +95,7 @@ tools and tests.
 | `client/adapt/` | client features the game code calls through one ledgered line (draw rate, reconnect, prefetch, 0.3.29K fixes, others' TP) | ours |
 | `platform/` | VCL, TDx/DirectX, Win32, Winsock stand-ins over SDL3 and the browser | ours |
 | `client/web/` | the page: loader, touch, controls, settings, presentation, service worker | ours |
-| `client/tools/` | `build.py`, `check.py`, `assets.py`, `egfpatch.py`, `source_diff.py` | ours |
+| `client/tools/` | `build.py`, `check.py`, `source_diff.py`; `assets/` (verity-assets, verity-soundfont, verity-egfpatch) | ours |
 | `presets/0.0.28/`, `presets/0.3.29k/` | drop-in server fragment and site files per client version | ours |
 | `tools/` | the C++ developer tools, one folder each (`tools/doctor/`, `tools/test/`, `tools/check/`, `tools/release/` and the rest) | ours |
 | `tests/client/`, `tests/server/` | unit tests (client: doctest; server: GoogleTest), packet scripts, golden files | ours |
@@ -137,9 +137,9 @@ or make up a stand-in for it.
 
 | input | what | used by | without it |
 |---|---|---|---|
-| `VERITY_GAME_DATA` (or `--archive`, `VERITY_ARCHIVE`) | a folder laid out as the 0.0.28 archive: `GameClient/src`, `GameServer/src` | both ledgers, the client inventory, `assets.py`, the server's live stages, the browser flows | client gate: `SKIPPED: needs ...` per stage, last line names them; server gate: `ledger SKIPPED`, ends `check: OK (skipped: ledger)` |
+| `VERITY_GAME_DATA` (or `--archive`, `VERITY_ARCHIVE`) | a folder laid out as the 0.0.28 archive: `GameClient/src`, `GameServer/src` | both ledgers, the client inventory, `verity-assets`, the server's live stages, the browser flows | client gate: `SKIPPED: needs ...` per stage, last line names them; server gate: `ledger SKIPPED`, ends `check: OK (skipped: ledger)` |
 | `VERITY_ARCHIVE_03` (or `--archive-03`) | the archived 0.3.29K client's `GameClient/src` | the 0.3.29K halves of inventory and ledger | those halves skipped, as above |
-| `VERITY_GAME_DATA_03` (or `--update`) | the 0.3.29K release's files | `assets.py --version 0.3.29k` | no 0.3.29K site |
+| `VERITY_GAME_DATA_03` (or `--update`) | the 0.3.29K release's files | `verity-assets --version 0.3.29k` | no 0.3.29K site |
 | `VERITY_RELEASE_1_0_0` (or `--release-1.0.0`) | the EO Verity 1.0.0 packages and `SHA256SUMS` | the client gate's `compat` stage | `compat SKIPPED` |
 | `--oracle` | captures of the original server's runs (default: an `oracle-out` folder beside the checkout) | the packet tests that name a capture, and `--replays` | see `docs/server/BUILD.md`, "The packet tests" |
 | `--root` | a server folder with the game's data | the server's live stages, `v03_flow.py` among them | not run (opt-in) |

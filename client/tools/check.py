@@ -2,7 +2,8 @@
 
 Stages, in order:
   format     clang-format --dry-run -Werror over new code (platform/, client/ outside client/game/, tests/client/)
-  tools      the Python tool tests (tests/client/tools, tests/tools) and the release packages' (tests/release)
+  tools      the Python tool tests (tests/client/tools, tests/tools); the asset tools' own (assets_tests) are the host
+             build's, in the server gate's ctest
   inventory  client/tools/inventory.py finds no unclassified name in either archived client's source
   ledger     client/tools/source_diff.py: client/game/ and client/game-0.3.29k/ differ from their archived clients
              only in recorded hunks
@@ -87,11 +88,7 @@ def stage_tools(_args) -> int:
     if code:
         return code
     # The repository's own Python tests: its docs, the migration harness and the world tool.
-    code = run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "tools")])
-    if code:
-        return code
-    # The tools package's asset step as verity-release lays it out (the packages' own checks are tools/release/tests).
-    return run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "release")])
+    return run([sys.executable, "-I", "-m", "unittest", "discover", "-s", os.path.join("tests", "tools")])
 
 
 # What a stage needs from outside the repository and could not have: the stage (or that half of it) is skipped, said so

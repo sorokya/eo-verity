@@ -31,9 +31,9 @@ How to apply it:
 
   1. Server: merge verity.ini.fragment into config/verity.ini and restart the server. Its start-up log
      says "clients: 0.3.29".
-  2. Assets: build assets-0.3.29k/ with the tools package's assets.py --version 0.3.29k (README.md).
+  2. Assets: build assets-0.3.29k/ with the tools package's verity-assets --version 0.3.29k (README.md).
   3. Site: serve the web package's site-0.3.29k/ with assets-0.3.29k/ inside it, and put setup.ini in
-     assets-0.3.29k/config/ (with Host= and Port= set). Then run assets.py --manifest-only, as README.md
+     assets-0.3.29k/config/ (with Host= and Port= set). Then run verity-assets --manifest-only, as README.md
      says, so the compressed copies match.
 
 Email PIN at signup and password recovery stay off: they need a mail service the server does not have.
