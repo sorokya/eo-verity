@@ -5,10 +5,11 @@
 // CheckEndpoint first, and a refused endpoint is never dialled. Three policies, one per kind of build:
 //
 // - LoopbackOnly (every development and test build): this machine only.
-// - PrivateLan (the play build: build.py web --play-lan, CMake VERITY_GUARD_ALLOW_LAN): also a private or link-local
-//   IPv4 literal, so a phone on the same network can play against a server bound to this machine's LAN address.
-// - Operator (the operator release: build.py web --operator, CMake VERITY_OPERATOR_BUILD): any host the operator's
-//   setup.ini names, a DNS name or an address, for a private server on the public internet.
+// - PrivateLan (the play build: verity-clientdev build web --play-lan, CMake VERITY_GUARD_ALLOW_LAN): also a private or
+//   link-local IPv4 literal, so a phone on the same network can play against a server bound to this machine's LAN
+//   address.
+// - Operator (the operator release: verity-clientdev build web --operator, CMake VERITY_OPERATOR_BUILD): any host the
+//   operator's setup.ini names, a DNS name or an address, for a private server on the public internet.
 //
 // Under every policy the host must be a well-formed name or address (it becomes part of a URL) and port 8078 is never
 // dialled: it is the author's own service and the official servers' port.

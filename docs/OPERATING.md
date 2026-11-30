@@ -61,7 +61,7 @@ instead, see the build documents above.
 ## Play on a phone on the same network
 
 ```
-python -I client/tools/build.py web --config Release --play-lan    # into build/client-web-release-play
+build/bootstrap/bin/verity-clientdev build web --config Release --play-lan    # into build/client-web-release-play
 ```
 
 The play build connects to a private or link-local IPv4 address (10/8, 172.16/12, 192.168/16, 169.254/16), so a
@@ -74,7 +74,7 @@ The operator release is the client a private server's site serves to its players
 or from source:
 
 ```
-python -I client/tools/build.py web --config Release --operator    # into build/client-web-release-operator
+build/bootstrap/bin/verity-clientdev build web --config Release --operator    # into build/client-web-release-operator
 ```
 
 It differs from the other builds in one thing: its connection guard dials whatever host the site's `setup.ini` names,
@@ -237,8 +237,8 @@ Each step's source-build form follows it.
    and a `verity-site.json` that loads that client (`"client": { "version": "0.3.29k" }`), beside the same page
    files as `site/`. Use it as `<site>`: serve it as the site root, with `assets-0.3.29k/` inside it (the 0.3.29K
    page reads its data from there, and keeps it in its own browser cache, `verity-assets-0.3.29k`, apart from a
-   0.0.28 page's). From the repository, `python -I client/tools/build.py web --config Release --operator --client
-   0.3.29k` builds the same page into `build/client-web-release-operator-0.3.29k/` (without `--operator`, the
+   0.0.28 page's). From the repository, `build/bootstrap/bin/verity-clientdev build web --config Release --operator
+   --client 0.3.29k` builds the same page into `build/client-web-release-operator-0.3.29k/` (without `--operator`, the
    development build: loopback servers only, with test hooks).
 
 ### `[game] clients`

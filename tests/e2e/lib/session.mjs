@@ -326,8 +326,8 @@ export async function runSession({ repo, root, outDir, name, steps, overrides = 
           .then(() => log(`[message answered] ${answer}`))
           .catch((error) => log(`[message not answered] ${error.message}`));
       }
-      // A sanitizer build's report (build.py --sanitize) fails the session: ASan prints and aborts the program,
-      // which the page does not see as an error.
+      // A sanitizer build's report (verity-clientdev build --sanitize) fails the session: ASan prints and aborts the
+      // program, which the page does not see as an error.
       if (/ERROR: AddressSanitizer|runtime error: /.test(text)) {
         errors.push(text);
         failed();

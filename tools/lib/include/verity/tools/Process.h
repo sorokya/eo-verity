@@ -56,6 +56,16 @@ ProcessOutput CaptureProcess(const std::vector<std::string>& arguments, RunOptio
 // The command as a log shows it: the arguments joined with spaces, a long list (a formatter's files) cut.
 std::string ShownCommand(const std::vector<std::string>& arguments);
 
+// The environment a Visual Studio vcvars*.bat sets up: `env` with what `vcvars` adds and changes (Windows only;
+// elsewhere `env` as it is). Throws std::runtime_error when the batch file fails.
+Environment VcvarsEnvironment(const std::filesystem::path& vcvars, Environment env);
+
+// This program's own file (its absolute path).
+std::filesystem::path ProgramPath();
+
+// Runs this process itself at the lowest CPU priority: Idle on Windows, nice 19 elsewhere.
+void LowerOwnPriority();
+
 // On Windows, `env` with the MSVC x64 environment (vcvars64.bat of the latest Visual Studio, by vswhere) when it has
 // none yet (no VCINSTALLDIR); `env` as it is elsewhere. Throws std::runtime_error when Visual Studio is not found.
 Environment WithMsvcEnvironment(Environment env);

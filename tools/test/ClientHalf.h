@@ -3,9 +3,9 @@
 //   verity-test --only client [-- --web --no-native]
 //
 // Steps, in order (the first failure stops the half with exit code 1):
-//   tools   the Python tests: tests/client/tools, tests/tools (unittest -v, so a skip prints its reason)
+//   tools   the Python tests in tests/tools (unittest -v, so a skip prints its reason)
 //   page    the page scripts' unit tests under node (tests/e2e/unit/*.test.mjs: fake clock and page, no browser)
-//   native  one native Debug build of both game trees' test programs (client/tools/build.py --client both
+//   native  one native Debug build of both game trees' test programs (verity-clientdev build --client both
 //           --tests-only: the platform built once, no SDL3, no game executables), and their unit tests (Windows only)
 //   web     the same unit tests built with Emscripten and run under node: with --web, and always where there is no
 //           native build. They are the native tests compiled for wasm, so nothing runs only there; the client gate and

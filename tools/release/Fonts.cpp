@@ -333,8 +333,8 @@ void Make(const fs::path& out, const fs::path& fontgen, const fs::path& repo,
 {
     std::error_code error;
     if (!fs::is_regular_file(fontgen, error)) {
-        throw std::runtime_error(PathText(fontgen) + ": not built (python -I client/tools/build.py native --config "
-                                                     "Release --target verity_fontgen)");
+        throw std::runtime_error(PathText(fontgen) + ": not built (verity-clientdev build native --config Release "
+                                                     "--target verity_fontgen)");
     }
     const fs::path cache = repo / "out" / "release-cache";
     const std::vector<Entry> wine = DebFiles(Fetch(kWine, cache));

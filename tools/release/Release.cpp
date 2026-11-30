@@ -328,15 +328,6 @@ void Run(const Layout& layout, const std::vector<std::string>& command, const to
     }
 }
 
-std::string PythonFor(const tools::Environment& env)
-{
-    const auto python = tools::FindPython(env);
-    if (!python) {
-        throw ReleaseError("no Python on PATH for client/tools/build.py (set VERITY_PYTHON)");
-    }
-    return PathText(*python);
-}
-
 std::string JoinedNames(const Names& names)
 {
     std::string out;
@@ -381,9 +372,7 @@ void BuildWeb(const Layout& layout, const std::function<void(const std::string&)
 {
     const tools::Environment env = tools::CurrentEnvironment();
     for (const char* client : {"0.0.28", "0.3.29k"}) {
-        Run(layout,
-            {PythonFor(env), "-I", PathText(layout.repo / "client" / "tools" / "build.py"), "web", "--config",
-             "Release", "--operator", "--client", client},
+        Run(layout, {VERITY_CLIENTDEV_PROGRAM, "build", "web", "--config", "Release", "--operator", "--client", client},
             env, say);
     }
 }
@@ -391,10 +380,8 @@ void BuildWeb(const Layout& layout, const std::function<void(const std::string&)
 void BuildFontgen(const Layout& layout, const std::function<void(const std::string&)>& say)
 {
     const tools::Environment env = tools::CurrentEnvironment();
-    Run(layout,
-        {PythonFor(env), "-I", PathText(layout.repo / "client" / "tools" / "build.py"), "native", "--config", "Release",
-         "--target", "verity_fontgen"},
-        env, say);
+    Run(layout, {VERITY_CLIENTDEV_PROGRAM, "build", "native", "--config", "Release", "--target", "verity_fontgen"}, env,
+        say);
 }
 
 void BuildLinux(const Layout& layout, const std::function<void(const std::string&)>& say)

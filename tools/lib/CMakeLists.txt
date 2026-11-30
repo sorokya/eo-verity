@@ -1,11 +1,11 @@
 # The host tools' shared code (namespace verity::tools), in two libraries:
 # - verity_toollib_core: the standard library and the system only. Child processes, text and the client's code page,
-#   JSON, the issue codes and the accepted losses (docs/server/accept-loss.schema.json), the report's JSON envelope
-#   (docs/server/import-report.schema.json), owner-only files, the tools' main and its exit line, the original's
-#   numbers (base 253) and packet scramble, and difflib's matcher. The bootstrap preset builds verity-doctor and
-#   verity-test on it alone, before vcpkg is set up.
+#   JSON, SHA-256 and the fingerprint, the issue codes and the accepted losses (docs/server/accept-loss.schema.json),
+#   the report's JSON envelope (docs/server/import-report.schema.json), owner-only files, the tools' main and its exit
+#   line, the original's numbers (base 253) and packet scramble, and difflib's matcher. The bootstrap preset builds
+#   verity-doctor, verity-test and verity-clientdev on it alone, before vcpkg is set up.
 # - verity_toollib: the core, and what needs vcpkg's libraries: the source servers' settings (EOSERV's INI; REOSERV's
-#   TOML, through toml++), SHA-256 and the fingerprint (libsodium).
+#   TOML, through toml++).
 # Neither uses server or client code, so tools of both sides link them.
 find_package(Threads REQUIRED)
 add_library(verity_toollib_core STATIC
@@ -13,11 +13,13 @@ add_library(verity_toollib_core STATIC
     src/Diff.cpp
     src/EoNumber.cpp
     src/EoPacket.cpp
+    src/Fingerprint.cpp
     src/Issues.cpp
     src/Json.cpp
     src/OwnerOnlyFile.cpp
     src/Process.cpp
     src/ReportEnvelope.cpp
+    src/Sha256.cpp
     src/Terminal.cpp
     src/Text.cpp
     src/TextLines.cpp
@@ -35,14 +37,12 @@ if(VERITY_TOOLS_BOOTSTRAP)
     return()
 endif()
 
-find_package(unofficial-sodium CONFIG REQUIRED)
 find_package(tomlplusplus CONFIG REQUIRED)
 
 add_library(verity_toollib STATIC
-    src/Config.cpp
-    src/Fingerprint.cpp)
+    src/Config.cpp)
 target_link_libraries(verity_toollib PUBLIC verity_toollib_core)
-target_link_libraries(verity_toollib PRIVATE unofficial-sodium::sodium tomlplusplus::tomlplusplus)
+target_link_libraries(verity_toollib PRIVATE tomlplusplus::tomlplusplus)
 verity_strict_warnings(verity_toollib)
 verity_semantics(verity_toollib)
 

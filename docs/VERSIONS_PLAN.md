@@ -347,7 +347,7 @@ No new timers or keepalives are needed: the only periodic exchange is still the 
   - its own ADAPTATIONS section;
   - each 1.0.0 adaptation (A001 onwards) carried forward where the 0.3 unit still has the same code, and recorded
     again where it differs.
-- **`client/tools/source_diff.py` checks both trees.** It takes `--tree game --archive 0.0.28` and
+- **`verity-clientdev ledger` checks both trees.** It takes `--tree game --archive 0.0.28` and
   `--tree game-0.3.29k --archive 0.3.x`.
 - **Shared code stays shared:** `platform/` (the VCL, TDx, Win32 and GDI stand-ins, net, gfx, audio) and `client/adapt/`
   (DrawRate, MapPrefetch, Reconnect).
@@ -358,7 +358,7 @@ No new timers or keepalives are needed: the only periodic exchange is still the 
   - the registry key shape with `host:port`;
   - more `PlaySound` variants.
 
-  `client/tools/inventory.py` lists the exact API set per tree.
+  `verity-clientdev inventory` lists the exact API set per tree.
 - **The build makes one wasm per tree:**
   - `verity_client.js` and `.wasm` for 0.0.28. **The names do not change**, so 1.0.0 sites keep working.
   - `verity_client-0.3.29k.js` and `.wasm` for 0.3.29K.
@@ -447,7 +447,7 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
        did (SEMANTICS.md #25), so the first draw is Arial.
    - **Decided:** no Forte look-alike ships. A font no code path reaches would break the minimal-includes rule.
      - An unknown face name keeps the platform's fallback: the canvas draws nothing, and its width and height are 0.
-     - `tests/client/tools/test_k_font_faces.py` pins all three facts. A new face value in the source fails it, and
+     - `tools/client/tests/font_faces_test.cpp` pins all three facts. A new face value in the source fails it, and
        the release would then need that face.
 3. **Behaviour of the default server toward 0.3 clients changes.**
    - 1.0.0 lets a 0.3.29 client in, then disconnects it on the first new pair.
@@ -477,9 +477,9 @@ presets/0.3.29k/  verity.ini.fragment  ([game] clients = 0.3.29; [v03] keys at t
 
 - **`client/game-0.3.29k/`** (new; copy, ledger and adaptations) and its section in docs/client/ADAPTATIONS.md.
 - **`client/tools/`:**
-  - source_diff.py and inventory.py, per tree;
+  - verity-clientdev ledger and inventory, per tree;
   - verity-assets, with `--version` and the per-version start-up lists;
-  - build.py and `client/CMakeLists.txt`: the second target.
+  - verity-clientdev build and `client/CMakeLists.txt`: the second target.
 - **`platform/`:** the API gaps from 3.2. These are shared, so they must leave the 0.0.28 tree's behaviour exactly as
   it is, proved by the unit tests and e2e flows.
 - **`client/web/`:**
@@ -521,8 +521,8 @@ client in the web package), README and CHANGELOG.
      - storage keys are unchanged.
    - Lives in tests/e2e as `compat-1.0.0` and in CI.
 2. **Parity, per tree:**
-   - `source_diff.py`: every hunk in each tree is recorded;
-   - `inventory.py`;
+   - `verity-clientdev ledger`: every hunk in each tree is recorded;
+   - `verity-clientdev inventory`;
    - the client unit tests, run for both builds;
    - for 0.3, the 1.0.0 parity probes that apply (timing probe, GDI oracle).
 3. **Server:**

@@ -88,8 +88,8 @@ The browser client (built with Emscripten), then its data from your own 0.0.28 c
 page and points the page at the server's own WebSocket listener (port 8079 by default):
 
 ```
-python -I client/tools/build.py web --config Release
-python -I client/tools/build.py native --target verity_fontgen
+build/bootstrap/bin/verity-clientdev build web --config Release
+build/bootstrap/bin/verity-clientdev build native --target verity_fontgen
 build/windows-clang-release/client/tools/assets/verity-assets --from <your 0.0.28 client folder> --server 127.0.0.1:8079
 ```
 

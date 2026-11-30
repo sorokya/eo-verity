@@ -68,7 +68,8 @@ if(TARGET verity_game_0329k)
     add_test(NAME client_game_tests_0329k COMMAND client_game_tests_0329k)
 endif()
 
-# The GDI oracle: compares the platform's GDI rules with this machine's GDI (Windows only, run by check.py).
+# The GDI oracle: compares the platform's GDI rules with this machine's GDI (Windows only, run by verity-clientdev
+# check).
 if(WIN32 AND NOT EMSCRIPTEN)
     add_executable(client_gdi_oracle gdi_oracle/GdiOracle.cpp)
     target_link_libraries(client_gdi_oracle PRIVATE verity_platform_gfx gdi32)

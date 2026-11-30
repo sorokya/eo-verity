@@ -28,8 +28,8 @@ if(VERITY_SANITIZE AND MSVC)
     string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
     string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
     # lld-link is called directly, so the runtimes are named explicitly: the dynamic ASan runtime (which carries the
-    # UBSan handlers too) with ASan, the static UBSan runtime without it. Native builds are x86 (build.py); the i386
-    # runtimes come with the MSVC toolset, on its LIB path.
+    # UBSan handlers too) with ASan, the static UBSan runtime without it. Native builds are x86 (verity-clientdev
+    # build); the i386 runtimes come with the MSVC toolset, on its LIB path.
     if(CMAKE_SIZEOF_VOID_P EQUAL 4)
         set(VERITY_SANITIZER_ARCH i386)
     else()

@@ -22,7 +22,7 @@ SQLite or MariaDB/MySQL              the original schema and SQL text
 ## Rules the code keeps
 
 - **The game code is the original's.** `client/game/` and `server/src/game/` are the archive's units. The ledgers
-  hold every difference: `docs/client/ADAPTATIONS.md` (checked by `client/tools/source_diff.py`) and
+  hold every difference: `docs/client/ADAPTATIONS.md` (checked by `verity-clientdev ledger`, tools/client) and
   `docs/server/ADAPTATIONS.md` (checked by `verity-source-ledger`, tools/ledger). New behaviour lives outside those
   folders (`client/adapt/`, `server/src/resume/`) and is called from the smallest possible recorded change.
 - **The stand-ins behave as the originals did.** Each one has the original's names and interfaces, and is tested
@@ -66,7 +66,7 @@ Details: [docs/client/ARCHITECTURE.md](docs/client/ARCHITECTURE.md).
 - **End to end** (`tests/e2e`): the real wasm client in headless Chrome against a real local server, walking the
   features in [docs/client/FEATURES.md](docs/client/FEATURES.md) with screenshots and packet logs. Duos cover what
   needs two players. Also: presentation at many screen sizes, loading on slow networks, reconnects, phones.
-- **Gates**: `client/tools/check.py` and `verity-check` (tools/check) run before every commit.
+- **Gates**: `verity-clientdev check` (tools/client) and `verity-check` (tools/check) run before every commit.
 
 ## Documents
 

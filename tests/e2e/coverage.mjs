@@ -1,6 +1,6 @@
 // Which of the client's packet handlers and send operations the e2e runs reached: reads the NAME-packets.json files
 // that lib/session.mjs writes and checks them against docs/client/FEATURES.generated.md (the lists generated from the
-// archive source by client/tools/features.py).
+// archive source by verity-clientdev features).
 //
 // Usage: node coverage.mjs <packets.json>... [--missing]
 // Prints the counts reached, and with --missing every handler and send operation no run reached.

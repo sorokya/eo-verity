@@ -18,13 +18,13 @@ The Endless Online 0.0.28 GameClient, from `endless-online-archive/0.0.x/0.0.28/
 ## Build
 
 ```
-python -I client/tools/build.py web            # build/client-web-debug
-python -I client/tools/build.py native         # build/client-native-debug (clang-cl)
-python -I client/tools/build.py native --sanitize
-python -I client/tools/build.py web --config Release   # build/client-web-release: the page a site serves
+build/bootstrap/bin/verity-clientdev build web            # build/client-web-debug
+build/bootstrap/bin/verity-clientdev build native         # build/client-native-debug (clang-cl)
+build/bootstrap/bin/verity-clientdev build native --sanitize
+build/bootstrap/bin/verity-clientdev build web --config Release   # build/client-web-release: the page a site serves
 ```
 
-`build.py web` writes the page and the program: `index.html`, `verity_client.js`, `verity_client.wasm` and
+`verity-clientdev build web` writes the page and the program: `index.html`, `verity_client.js`, `verity_client.wasm` and
 `verity-*.js`. `--client 0.3.29k` builds the 0.3.29K client instead, `--operator` the operator release and
 `--play-lan` the LAN play build ([docs/OPERATING.md](../docs/OPERATING.md)). Every build runs its processes at Idle
 priority. The tests need Node 22+ (`npm ci` in `tests/e2e/`) and an installed Chrome or Edge (`VERITY_BROWSER`
@@ -48,7 +48,7 @@ The game's data files are copyrighted and never committed. The asset step copies
 at the repository root (gitignored), and takes the fonts from GDI on your machine into `assets/verity/fonts`:
 
 ```
-python -I client/tools/build.py native --target verity_fontgen
+build/bootstrap/bin/verity-clientdev build native --target verity_fontgen
 verity-assets --from <your 0.0.28 client folder> [--text-quality nonantialiased]
 verity-assets --fonts-only --server 127.0.0.1:<port>   # point setup.ini at a local server
 ```
@@ -69,7 +69,7 @@ asset step takes `--from` instead, and `VERITY_SERVER_DATA`, `VERITY_ARCHIVE` an
 
 ## Checks
 
-`python -I client/tools/check.py` is the client's gate. It runs:
+`build/bootstrap/bin/verity-clientdev check` is the client's gate. It runs:
 
 - the format check, the tool tests and the source ledger;
 - the native, sanitizer and web builds, with their unit tests;
@@ -82,7 +82,7 @@ gate is `verity-check` ([docs/server/BUILD.md](../docs/server/BUILD.md), "The ch
 ## Run natively
 
 ```
-python -I client/tools/build.py native --target verity_client
+build/bootstrap/bin/verity-clientdev build native --target verity_client
 build/client-native-debug/verity_client.exe assets
 ```
 
@@ -91,7 +91,7 @@ The window is SDL's offscreen one.
 ## Run in a browser
 
 ```
-python -I client/tools/build.py web --config Release --target verity_client
+build/bootstrap/bin/verity-clientdev build web --config Release --target verity_client
 cd tests/e2e && node client.mjs ../../build/client-web-release --server --steps-file flows/new-player.steps
 ```
 

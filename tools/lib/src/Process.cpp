@@ -30,6 +30,10 @@
 #include <unistd.h>
 extern char** environ;
 #endif
+#ifdef __APPLE__
+#include <climits>
+#include <mach-o/dyld.h>
+#endif
 
 namespace verity::tools {
 
@@ -357,6 +361,68 @@ std::string ShownCommand(const std::vector<std::string>& arguments)
     return text.substr(0, 300) + " ... (" + std::to_string(arguments.size()) + " arguments)";
 }
 
+Environment VcvarsEnvironment(const fs::path& vcvars, Environment env)
+{
+#ifdef _WIN32
+    RunOptions options;
+    options.environment = &env;
+    // cmd /u: the variables come as UTF-16, whatever the code page
+    options.windowsCommandLine = "cmd /u /d /c \"\"" + Utf8Of(vcvars) + "\" >nul && set\"";
+    const ProcessOutput dump = CaptureProcess({"cmd"}, options);
+    if (dump.code != 0) {
+        throw std::runtime_error(Utf8Of(vcvars.filename()) + " failed (" + std::to_string(dump.code) + ")");
+    }
+    std::wstring wide(dump.output.size() / 2, L'\0');
+    std::memcpy(wide.data(), dump.output.data(), wide.size() * sizeof(wchar_t));
+    for (const std::string& raw : SplitAt(Narrow(wide), '\n')) {
+        const std::string line = raw.empty() || raw.back() != '\r' ? raw : raw.substr(0, raw.size() - 1);
+        const std::size_t eq = line.find('=');
+        if (eq != std::string::npos && eq > 0) {
+            env[line.substr(0, eq)] = line.substr(eq + 1);
+        }
+    }
+#else
+    (void)vcvars;
+#endif
+    return env;
+}
+
+fs::path ProgramPath()
+{
+#ifdef _WIN32
+    std::wstring buffer(32768, L'\0');
+    const DWORD size = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+    buffer.resize(size);
+    return fs::path(buffer);
+#elif defined(__APPLE__)
+    char buffer[PATH_MAX];
+    std::uint32_t size = sizeof buffer;
+    if (_NSGetExecutablePath(buffer, &size) != 0) {
+        throw std::runtime_error("this program's path is not known");
+    }
+    std::error_code error;
+    const fs::path real = fs::canonical(buffer, error);
+    return error ? fs::absolute(buffer) : real;
+#else
+    std::error_code error;
+    const fs::path self = fs::read_symlink("/proc/self/exe", error);
+    if (error) {
+        throw std::runtime_error("this program's path is not known (/proc/self/exe)");
+    }
+    return self;
+#endif
+}
+
+void LowerOwnPriority()
+{
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+#else
+    errno = 0;
+    (void)!nice(19);
+#endif
+}
+
 Environment WithMsvcEnvironment(Environment env)
 {
 #ifdef _WIN32
@@ -378,24 +444,10 @@ Environment WithMsvcEnvironment(Environment env)
     if (found.code != 0 || install.empty()) {
         throw std::runtime_error("Visual Studio not found (vswhere found no installation)");
     }
-    const fs::path vcvars = PathFromUtf8(install) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat";
-    // cmd /u: the variables come as UTF-16, whatever the code page
-    options.windowsCommandLine = "cmd /u /d /c \"\"" + Utf8Of(vcvars) + "\" >nul && set\"";
-    const ProcessOutput dump = CaptureProcess({"cmd"}, options);
-    if (dump.code != 0) {
-        throw std::runtime_error("vcvars64.bat failed (" + std::to_string(dump.code) + ")");
-    }
-    std::wstring wide(dump.output.size() / 2, L'\0');
-    std::memcpy(wide.data(), dump.output.data(), wide.size() * sizeof(wchar_t));
-    for (const std::string& raw : SplitAt(Narrow(wide), '\n')) {
-        const std::string line = raw.empty() || raw.back() != '\r' ? raw : raw.substr(0, raw.size() - 1);
-        const std::size_t eq = line.find('=');
-        if (eq != std::string::npos && eq > 0) {
-            env[line.substr(0, eq)] = line.substr(eq + 1);
-        }
-    }
-#endif
+    return VcvarsEnvironment(PathFromUtf8(install) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat", std::move(env));
+#else
     return env;
+#endif
 }
 
 } // namespace verity::tools

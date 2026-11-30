@@ -1,5 +1,6 @@
 // Compares two runs of the same flows: a normal build (zero-filled heap) against the uninitialised-memory probe build
-// (build.py --probe: locals 0xAA, operator new 0xA5). Any difference is a read of memory before it was written.
+// (verity-clientdev build --probe: locals 0xAA, operator new 0xA5). Any difference is a read of memory before it was
+// written.
 //
 // Usage: node probe-compare.mjs <out dir A> <out dir B> NAME...
 // Both runs should use the same fixed random seed (client.mjs --query seed=N, a test build's Entry.cpp).
