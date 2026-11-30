@@ -53,23 +53,47 @@ Server::Server(const fs::path& exe, const fs::path& root, const std::map<std::st
 {
 }
 
-bool Server::WaitFor(std::string_view text, Seconds timeout)
+Server::Found Server::ReadUntil(std::string_view text, Seconds timeout)
 {
     const auto end = Clock::now() + std::chrono::duration_cast<Clock::duration>(timeout);
     for (;;) {
         const Seconds left = std::chrono::duration_cast<Seconds>(end - Clock::now());
         if (left <= Seconds(0)) {
-            return false;
+            return Found::Timeout;
         }
         const auto read = child_.ReadLine(Stream::Err, left);
         if (read.status != Status::Line) {
-            return false;
+            return read.status == Status::Ended ? Found::Ended : Found::Timeout;
         }
         log_.push_back(read.line);
         if (read.line.find(text) != std::string::npos) {
-            return true;
+            return Found::Line;
         }
     }
+}
+
+bool Server::WaitFor(std::string_view text, Seconds timeout)
+{
+    return ReadUntil(text, timeout) == Found::Line;
+}
+
+bool Server::WaitForListening(Seconds slice)
+{
+    constexpr int kSlices = 10;
+    const Seconds working = slice / 600; // 0.1 s a minute
+    auto before = child_.CpuTime();
+    for (int i = 0; i < kSlices; ++i) {
+        const Found found = ReadUntil("listening:", slice);
+        if (found != Found::Timeout) {
+            return found == Found::Line;
+        }
+        const auto now = child_.CpuTime();
+        if (!before || !now || *now - *before < working) {
+            return false;
+        }
+        before = now;
+    }
+    return false;
 }
 
 std::string Server::Command(std::string_view line, Seconds timeout)

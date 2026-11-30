@@ -72,4 +72,25 @@ TEST(Child, AProgramThatIsNotThereIsAnError)
     EXPECT_THROW(ChildProcess({"verity-no-such-program-here"}, ChildOptions{}), std::runtime_error);
 }
 
+TEST(Child, ItsCpuTimeGrowsWhileItWorksAndNotWhileItWaits)
+{
+    ChildProcess child({kEcho}, ChildOptions{{}, nullptr, ChildPriority::BelowNormal});
+    ASSERT_TRUE(child.Write("sleep 300\n"));
+    ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: sleep 300");
+    const auto rested = child.CpuTime();
+#if defined(_WIN32) || defined(__linux__)
+    ASSERT_TRUE(rested.has_value());
+    ASSERT_TRUE(child.Write("spin 600\n"));
+    ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: spin 600");
+    const auto worked = child.CpuTime();
+    ASSERT_TRUE(worked.has_value());
+    EXPECT_GE((*worked - *rested).count(), 0.3);
+    ASSERT_TRUE(child.Write("sleep 600\n"));
+    ASSERT_EQ(child.ReadLine(Stream::Out, Seconds(30)).line, "out: sleep 600");
+    EXPECT_LT((*child.CpuTime() - *worked).count(), 0.1);
+#endif
+    ASSERT_TRUE(child.Write("exit 0\n"));
+    EXPECT_EQ(child.Wait(Seconds(10)), 0);
+}
+
 } // namespace

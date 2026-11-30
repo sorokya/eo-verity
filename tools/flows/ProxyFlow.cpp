@@ -79,7 +79,7 @@ int ProxyFlow(const std::vector<std::string>& args)
             bool started = false;
             Finally(
                 [&] {
-                    if (!server.WaitFor("listening:")) {
+                    if (!server.WaitForListening()) {
                         return;
                     }
                     started = true;

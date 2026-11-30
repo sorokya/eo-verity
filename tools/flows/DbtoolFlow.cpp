@@ -914,7 +914,7 @@ void Flow::MysqlFlow()
                            {"VERITY_SECURITY_PASSWORD_HASH", "argon2id"}});
             Finally(
                 [&] {
-                    const bool up = server.WaitFor("listening:");
+                    const bool up = server.WaitForListening();
                     std::string log;
                     if (!up) {
                         const auto& lines = server.log();
